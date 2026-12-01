@@ -4539,12 +4539,15 @@ async function _notifySOActionPlanDecision(e, t, n) {
     sendGmailViaAppsScript(e.email, e.name, v, t)
   }), auditLog(`SO ${d?"Approved":"Returned"} Action Plan`, `${e.incidentNo} — HOD notified via magic link, ${g.length} observers notified`);
   {
-    let _re = e.reporterEmail, _rn = e.reporterName || e.reportedBy || "Reporter";
-    if (!_re && e.reportedBy) { const _ru = (DB.users||[]).find(u => u.name === e.reportedBy); if (_ru?.email) { _re = _ru.email; _rn = _ru.name || _rn; } }
+    // Only notify reporter if they explicitly provided their email at reporting time
+    const _re = e.reporterEmail, _rn = e.reporterName || e.reportedBy || "Reporter";
     if (_re && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(_re)) {
-      const _rt = generateToken(e.id, "reporter_" + e.id, _rn, _re, "reporter-update");
-      saveDB();
-      dispatchAllEmails(buildEmailList(e, [{name: _rn, email: _re, action: "reporter-update", tokenUrl: getTokenURL(_rt)}]));
+      const _observerEmails = new Set([...(m ? [m.email] : []), ...g.map(x => x.email)].map(x => (x||"").toLowerCase()));
+      if (!_observerEmails.has(_re.toLowerCase())) {
+        const _rt = generateToken(e.id, "reporter_" + e.id, _rn, _re, "reporter-update");
+        saveDB();
+        dispatchAllEmails(buildEmailList(e, [{name: _rn, email: _re, action: "reporter-update", tokenUrl: getTokenURL(_rt)}]));
+      }
     }
   }
 }
@@ -6337,7 +6340,12 @@ async function notifyIncidentCreated(e) {
     })
   }), saveDB(), auditLog("Notification Sent", `${e.isHazardReport ? "Hazard Report" : "New incident"} ${e.incidentNo} → ${l.length} recipients (${e.isHazardReport ? "SO, Admin, SuperAdmin only" : "incl. Plant Head"})`), dispatchAllEmails(buildEmailList(e, l));
   if (e.reporterEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e.reporterEmail)) {
-    dispatchAllEmails(buildEmailList(e, [{name: e.reporterName || e.reportedBy || "Reporter", email: e.reporterEmail, action: "reporter-ack", tokenUrl: getTokenURL(getOrCreateReporterToken(e, "reporter-ack"))}]));
+    // Only send reporter-ack if reporter's email is NOT already in the main notification batch
+    // (prevents "Dear Satish" arriving in Sushil's inbox when they share the same email address)
+    const _mainEmails = new Set(l.map(x => (x.email || "").toLowerCase()));
+    if (!_mainEmails.has(e.reporterEmail.toLowerCase())) {
+      dispatchAllEmails(buildEmailList(e, [{name: e.reporterName || e.reportedBy || "Reporter", email: e.reporterEmail, action: "reporter-ack", tokenUrl: getTokenURL(getOrCreateReporterToken(e, "reporter-ack"))}]));
+    }
   }
   const d = !0 === e.isAccident,
     r = ["major", "minor"].includes(e.accidentCategory);
@@ -6407,12 +6415,15 @@ async function notifyHODAssigned(e, t) {
     })
   }), await persistDBNow(), await persistHODTokenCloud(hodToken), addNotification(e, "update", `🔗 HOD assigned: ${t.name} — notifications sent to HOD, Plant Admin, Plant Head & SuperAdmin`), auditLog("HOD Assigned", `${e.incidentNo} assigned to HOD ${t.name} — ${s.length} notifications sent`), dispatchAllEmails(buildEmailList(e, s));
   {
-    let _re = e.reporterEmail, _rn = e.reporterName || e.reportedBy || "Reporter";
-    if (!_re && e.reportedBy) { const _ru = (DB.users||[]).find(u => u.name === e.reportedBy); if (_ru?.email) { _re = _ru.email; _rn = _ru.name || _rn; } }
+    // Only notify reporter if they explicitly provided their email at reporting time
+    const _re = e.reporterEmail, _rn = e.reporterName || e.reportedBy || "Reporter";
     if (_re && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(_re)) {
-      const _rt = generateToken(e.id, "reporter_" + e.id, _rn, _re, "reporter-update");
-      saveDB();
-      dispatchAllEmails(buildEmailList(e, [{name: _rn, email: _re, action: "reporter-update", tokenUrl: getTokenURL(_rt)}]));
+      const _mainEmails = new Set(s.map(x => (x.email || "").toLowerCase()));
+      if (!_mainEmails.has(_re.toLowerCase())) {
+        const _rt = generateToken(e.id, "reporter_" + e.id, _rn, _re, "reporter-update");
+        saveDB();
+        dispatchAllEmails(buildEmailList(e, [{name: _rn, email: _re, action: "reporter-update", tokenUrl: getTokenURL(_rt)}]));
+      }
     }
   }
 }
@@ -6441,13 +6452,22 @@ async function notifyHODSubmission(e, t) {
     l.push({ name: hodName, email: hodEmail, action: "hod-submission-ack", tokenUrl: getTokenURL(hodToken) });
   }
   {
-    let _re = e.reporterEmail, _rn = e.reporterName || e.reportedBy || "Reporter";
-    if (!_re && e.reportedBy) { const _ru = (DB.users||[]).find(u => u.name === e.reportedBy); if (_ru?.email) { _re = _ru.email; _rn = _ru.name || _rn; } }
+    // Only notify reporter if they explicitly provided their email at reporting time
+    const _re = e.reporterEmail, _rn = e.reporterName || e.reportedBy || "Reporter";
     if (_re && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(_re)) {
       l.push({name: _rn, email: _re, action: "reporter-update", tokenUrl: getTokenURL(generateToken(e.id, "reporter_" + e.id, _rn, _re, "reporter-update"))});
     }
   }
-  saveDB(), auditLog("HOD Submission Notified", `${e.incidentNo} — ${l.length} recipients (SO, Admin, SuperAdmin, Plant Head, HOD, Reporter)`), dispatchAllEmails(buildEmailList(e, l));
+  // Deduplicate by email — if reporter email matches any existing recipient, drop the reporter entry
+  const _seenEmails = new Set();
+  const _dedupedL = l.filter(x => {
+    const key = (x.email || "").toLowerCase();
+    if (!key) return true;
+    if (_seenEmails.has(key)) return false;
+    _seenEmails.add(key);
+    return true;
+  });
+  saveDB(), auditLog("HOD Submission Notified", `${e.incidentNo} — ${_dedupedL.length} recipients (SO, Admin, SuperAdmin, Plant Head, HOD, Reporter)`), dispatchAllEmails(buildEmailList(e, _dedupedL));
 }
 async function notifyIncidentClosed(e, t) {
   const {
@@ -6479,12 +6499,15 @@ async function notifyIncidentClosed(e, t) {
     })
   }), saveDB(), auditLog("Closure Notified", `${e.incidentNo} closed by ${t} — ${s.length} emails`), dispatchAllEmails(buildEmailList(e, s));
   {
-    let _re = e.reporterEmail, _rn = e.reporterName || e.reportedBy || "Reporter";
-    if (!_re && e.reportedBy) { const _ru = (DB.users||[]).find(u => u.name === e.reportedBy); if (_ru?.email) { _re = _ru.email; _rn = _ru.name || _rn; } }
+    // Only notify reporter if they explicitly provided their email at reporting time
+    const _re = e.reporterEmail, _rn = e.reporterName || e.reportedBy || "Reporter";
     if (_re && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(_re)) {
-      const _rt = generateToken(e.id, "reporter_" + e.id, _rn, _re, "reporter-update");
-      saveDB();
-      dispatchAllEmails(buildEmailList(e, [{name: _rn, email: _re, action: "reporter-update", tokenUrl: getTokenURL(_rt)}]));
+      const _mainEmails = new Set(s.map(x => (x.email || "").toLowerCase()));
+      if (!_mainEmails.has(_re.toLowerCase())) {
+        const _rt = generateToken(e.id, "reporter_" + e.id, _rn, _re, "reporter-update");
+        saveDB();
+        dispatchAllEmails(buildEmailList(e, [{name: _rn, email: _re, action: "reporter-update", tokenUrl: getTokenURL(_rt)}]));
+      }
     }
   }
 }
