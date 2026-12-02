@@ -832,7 +832,10 @@ function setupSidebar() {
 
   // Restore state on load
   const startCollapsed = localStorage.getItem("sidebarCollapsed") === "true";
-  if (startCollapsed) sidebar.classList.add("collapsed");
+  if (startCollapsed) {
+    sidebar.classList.add("collapsed");
+    document.body.classList.add("sidebar-collapsed");
+  }
   applySidebarLayout(startCollapsed);
 
   document.getElementById("menuToggle").addEventListener("click", () => {
@@ -842,6 +845,7 @@ function setupSidebar() {
 
   document.getElementById("sidebarToggle").addEventListener("click", () => {
     const isCollapsed = sidebar.classList.toggle("collapsed");
+    document.body.classList.toggle("sidebar-collapsed", isCollapsed);
     applySidebarLayout(isCollapsed);
     localStorage.setItem("sidebarCollapsed", String(isCollapsed));
     document.getElementById("sidebarToggle").title = isCollapsed ? "Expand sidebar" : "Collapse sidebar";
@@ -1230,10 +1234,13 @@ function renderDocTable(docs) {
       <td class="fw-semibold">${d.officialDocNumber || "—"}</td>
       <td>${d.assignmentDate ? toIST(d.assignmentDate) : (d.dmsUploadDate || "—")}</td>
       <td>${statusBadge(d.status)}</td>
+      <td style="white-space:nowrap;padding:4px 6px">
+        <button class="btn-act-view view-doc-btn" data-id="${d.id}" title="View Details"><i class="bi bi-eye"></i></button>
+        ${d.fileUrl ? `<a class="btn-act-open ms-1" href="${d.fileUrl}" target="_blank" title="Open Attachment"><i class="bi bi-paperclip"></i></a>` : `<span class="ms-1 text-muted" title="No attachment"><i class="bi bi-paperclip opacity-25"></i></span>`}
+      </td>
       <td style="min-width:260px;padding:4px 8px">${buildHorizontalTimeline(d)}</td>
       <td>
         <div class="action-btns">
-          <button class="btn-act-view view-doc-btn" data-id="${d.id}" title="View Details"><i class="bi bi-eye"></i></button>
           ${d.fileUrl ? `<a class="btn-act-open" href="${d.fileUrl}" target="_blank" title="Open Document"><i class="bi bi-box-arrow-up-right"></i></a>` : ""}
           ${d.fileUrl ? `<a class="btn-act-dl" href="${d.fileUrl}" download title="Download"><i class="bi bi-download"></i></a>` : ""}
           ${(isCorporateMR() || isSuperadmin()) && ["submitted","pending_with_mr","under_process","resubmitted"].includes(d.status) ? `
@@ -1325,10 +1332,13 @@ async function loadMyDocuments() {
       <td>${dmsDateDisplay}</td>
       <td>${timeTakenDisplay}</td>
       <td>${statusBadge(d.status)}</td>
+      <td style="white-space:nowrap;padding:4px 6px">
+        <button class="btn-act-view view-doc-btn" data-id="${d.id}" title="View Details"><i class="bi bi-eye"></i></button>
+        ${d.fileUrl ? `<a class="btn-act-open ms-1" href="${d.fileUrl}" target="_blank" title="Open Attachment"><i class="bi bi-paperclip"></i></a>` : `<span class="ms-1 text-muted" style="font-size:13px;" title="No attachment"><i class="bi bi-paperclip opacity-25"></i></span>`}
+      </td>
       <td style="min-width:280px;padding:6px 10px">${buildHorizontalTimeline(d)}</td>
       <td>
         <div class="action-btns">
-          <button class="btn-act-view view-doc-btn" data-id="${d.id}" title="View Details"><i class="bi bi-eye"></i></button>
           ${d.fileUrl ? `<a class="btn-act-open" href="${d.fileUrl}" target="_blank" title="Open Document"><i class="bi bi-box-arrow-up-right"></i></a>` : ""}
           ${d.fileUrl ? `<a class="btn-act-dl" href="${d.fileUrl}" download title="Download"><i class="bi bi-download"></i></a>` : ""}
           ${["draft","returned_for_correction"].includes(d.status) ? `
@@ -1668,8 +1678,15 @@ async function openDocModal(docId) {
 function openAssignModal(docId) {
   assignModalDocId = docId;
   document.getElementById("dmsDocNumber").value = "";
-  document.getElementById("dmsDate").value = new Date().toISOString().split("T")[0];
-  document.getElementById("dmsTime").value = "";
+  // Auto-fill date + notification time (IST); upload time is manual
+  const nowIST = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Kolkata" }));
+  const pad = n => String(n).padStart(2, "0");
+  const isoDate = `${nowIST.getFullYear()}-${pad(nowIST.getMonth()+1)}-${pad(nowIST.getDate())}`;
+  const isoTime = `${pad(nowIST.getHours())}:${pad(nowIST.getMinutes())}`;
+  document.getElementById("dmsDate").value = isoDate;
+  document.getElementById("dmsTime").value = "";           // manual — user enters upload time
+  const notifEl = document.getElementById("dmsNotifTime");
+  if (notifEl) notifEl.value = isoTime;                   // auto — time modal opened
   document.getElementById("dmsRemarks").value = "";
   document.getElementById("dmsNumCheckResult").innerHTML = "";
   hideError("assignNumError");
@@ -1713,7 +1730,8 @@ document.getElementById("confirmAssignBtn").addEventListener("click", async () =
     documentId:        assignModalDocId,
     officialDocNumber: num,
     dmsUploadDate:     document.getElementById("dmsDate").value,
-    dmsUploadTime:     document.getElementById("dmsTime").value,
+    dmsUploadTime:     document.getElementById("dmsTime").value,          // manual
+    notificationTime:  document.getElementById("dmsNotifTime")?.value || "", // auto
     remarks:           document.getElementById("dmsRemarks").value,
     dmsAssignedAt:     new Date().toISOString(),   // ISO string for accurate time-taken calc
   };
@@ -1978,10 +1996,13 @@ function renderMRQueue() {
       <td>${mrDmsDate}</td>
       <td>${mrTimeTaken}</td>
       <td>${statusBadge(d.status)}</td>
+      <td style="white-space:nowrap;padding:4px 6px">
+        <button class="btn-act-view view-doc-btn" data-id="${d.id}" title="View Details"><i class="bi bi-eye"></i></button>
+        ${d.fileUrl ? `<a class="btn-act-open ms-1" href="${d.fileUrl}" target="_blank" title="Open Attachment"><i class="bi bi-paperclip"></i></a>` : `<span class="ms-1 text-muted" title="No attachment"><i class="bi bi-paperclip opacity-25"></i></span>`}
+      </td>
       <td style="min-width:260px;padding:4px 8px">${buildHorizontalTimeline(d)}</td>
       <td>
         <div class="action-btns">
-          <button class="btn-act-view view-doc-btn" data-id="${d.id}" title="View Details"><i class="bi bi-eye"></i></button>
           ${d.fileUrl ? `<a class="btn-act-open" href="${d.fileUrl}" target="_blank" title="Open Document"><i class="bi bi-box-arrow-up-right"></i></a>` : ""}
           ${d.fileUrl ? `<a class="btn-act-dl" href="${d.fileUrl}" download title="Download"><i class="bi bi-download"></i></a>` : ""}
           ${["submitted","pending_with_mr","under_process","resubmitted"].includes(d.status) ? `
@@ -2178,8 +2199,14 @@ function buildMRAllRow(d) {
     <td class="fw-semibold text-success">${d.officialDocNumber || "—"}</td>
     <td>${dmsDate}</td>
     <td>${statusBadge(d.status)}</td>
+    <td style="white-space:nowrap;padding:4px 6px">
+      <button class="btn-act-view view-doc-btn" data-id="${d.id}" title="View Details"><i class="bi bi-eye"></i></button>
+      ${d.fileUrl ? `<a class="btn-act-open ms-1" href="${d.fileUrl}" target="_blank" title="Open Attachment"><i class="bi bi-paperclip"></i></a>` : `<span class="ms-1 text-muted" title="No attachment"><i class="bi bi-paperclip opacity-25"></i></span>`}
+    </td>
     <td style="min-width:260px;padding:4px 8px">${buildHorizontalTimeline(d)}</td>
-    <td><button class="btn-act-view view-doc-btn" data-id="${d.id}" title="View"><i class="bi bi-eye"></i></button></td>
+    <td>
+      ${d.fileUrl ? `<a class="btn-act-dl" href="${d.fileUrl}" download title="Download"><i class="bi bi-download"></i></a>` : ""}
+    </td>
   </tr>`;
 }
 
