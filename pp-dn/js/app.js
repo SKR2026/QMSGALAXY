@@ -1235,12 +1235,9 @@ function renderDocTable(docs) {
       <td>${d.assignmentDate ? toIST(d.assignmentDate) : (d.dmsUploadDate || "—")}</td>
       <td>${statusBadge(d.status)}</td>
       <td style="white-space:nowrap;padding:4px 6px">
-        <button class="btn-act-view view-doc-btn" data-id="${d.id}" title="View Details"><i class="bi bi-eye"></i></button>
-        ${d.fileUrl ? `<a class="btn-act-open ms-1" href="${d.fileUrl}" target="_blank" title="Open Attachment"><i class="bi bi-paperclip"></i></a>` : `<span class="ms-1 text-muted" title="No attachment"><i class="bi bi-paperclip opacity-25"></i></span>`}
-      </td>
-      <td style="min-width:260px;padding:4px 8px">${buildHorizontalTimeline(d)}</td>
-      <td>
         <div class="action-btns">
+          <button class="btn-act-view view-doc-btn" data-id="${d.id}" title="View Details"><i class="bi bi-eye"></i></button>
+          ${d.fileUrl ? `<a class="btn-act-open" href="${d.fileUrl}" target="_blank" title="Open Attachment"><i class="bi bi-paperclip"></i></a>` : `<span class="btn-act-view" style="opacity:0.25;cursor:default;" title="No attachment"><i class="bi bi-paperclip"></i></span>`}
           ${d.fileUrl ? `<a class="btn-act-open" href="${d.fileUrl}" target="_blank" title="Open Document"><i class="bi bi-box-arrow-up-right"></i></a>` : ""}
           ${d.fileUrl ? `<a class="btn-act-dl" href="${d.fileUrl}" download title="Download"><i class="bi bi-download"></i></a>` : ""}
           ${(isCorporateMR() || isSuperadmin()) && ["submitted","pending_with_mr","under_process","resubmitted"].includes(d.status) ? `
@@ -1248,6 +1245,7 @@ function renderDocTable(docs) {
             <button class="btn-act-return return-btn" data-id="${d.id}" title="Return for Correction"><i class="bi bi-arrow-return-left"></i></button>` : ""}
         </div>
       </td>
+      <td style="min-width:260px;padding:4px 8px">${buildHorizontalTimeline(d)}</td>
     </tr>
   `).join("");
 
@@ -1333,18 +1331,16 @@ async function loadMyDocuments() {
       <td>${timeTakenDisplay}</td>
       <td>${statusBadge(d.status)}</td>
       <td style="white-space:nowrap;padding:4px 6px">
-        <button class="btn-act-view view-doc-btn" data-id="${d.id}" title="View Details"><i class="bi bi-eye"></i></button>
-        ${d.fileUrl ? `<a class="btn-act-open ms-1" href="${d.fileUrl}" target="_blank" title="Open Attachment"><i class="bi bi-paperclip"></i></a>` : `<span class="ms-1 text-muted" style="font-size:13px;" title="No attachment"><i class="bi bi-paperclip opacity-25"></i></span>`}
-      </td>
-      <td style="min-width:280px;padding:6px 10px">${buildHorizontalTimeline(d)}</td>
-      <td>
         <div class="action-btns">
+          <button class="btn-act-view view-doc-btn" data-id="${d.id}" title="View Details"><i class="bi bi-eye"></i></button>
+          ${d.fileUrl ? `<a class="btn-act-open" href="${d.fileUrl}" target="_blank" title="Open Attachment"><i class="bi bi-paperclip"></i></a>` : `<span class="btn-act-view" style="opacity:0.25;cursor:default;" title="No attachment"><i class="bi bi-paperclip"></i></span>`}
           ${d.fileUrl ? `<a class="btn-act-open" href="${d.fileUrl}" target="_blank" title="Open Document"><i class="bi bi-box-arrow-up-right"></i></a>` : ""}
           ${d.fileUrl ? `<a class="btn-act-dl" href="${d.fileUrl}" download title="Download"><i class="bi bi-download"></i></a>` : ""}
           ${["draft","returned_for_correction"].includes(d.status) ? `
             <button class="btn-act-edit edit-doc-btn" data-id="${d.id}" title="Edit"><i class="bi bi-pencil"></i></button>` : ""}
         </div>
       </td>
+      <td style="min-width:280px;padding:6px 10px">${buildHorizontalTimeline(d)}</td>
     </tr>`;
   }).join("");
 
@@ -1997,12 +1993,9 @@ function renderMRQueue() {
       <td>${mrTimeTaken}</td>
       <td>${statusBadge(d.status)}</td>
       <td style="white-space:nowrap;padding:4px 6px">
-        <button class="btn-act-view view-doc-btn" data-id="${d.id}" title="View Details"><i class="bi bi-eye"></i></button>
-        ${d.fileUrl ? `<a class="btn-act-open ms-1" href="${d.fileUrl}" target="_blank" title="Open Attachment"><i class="bi bi-paperclip"></i></a>` : `<span class="ms-1 text-muted" title="No attachment"><i class="bi bi-paperclip opacity-25"></i></span>`}
-      </td>
-      <td style="min-width:260px;padding:4px 8px">${buildHorizontalTimeline(d)}</td>
-      <td>
         <div class="action-btns">
+          <button class="btn-act-view view-doc-btn" data-id="${d.id}" title="View Details"><i class="bi bi-eye"></i></button>
+          ${d.fileUrl ? `<a class="btn-act-open" href="${d.fileUrl}" target="_blank" title="Open Attachment"><i class="bi bi-paperclip"></i></a>` : `<span class="btn-act-view" style="opacity:0.25;cursor:default;" title="No attachment"><i class="bi bi-paperclip"></i></span>`}
           ${d.fileUrl ? `<a class="btn-act-open" href="${d.fileUrl}" target="_blank" title="Open Document"><i class="bi bi-box-arrow-up-right"></i></a>` : ""}
           ${d.fileUrl ? `<a class="btn-act-dl" href="${d.fileUrl}" download title="Download"><i class="bi bi-download"></i></a>` : ""}
           ${["submitted","pending_with_mr","under_process","resubmitted"].includes(d.status) ? `
@@ -2010,6 +2003,7 @@ function renderMRQueue() {
             <button class="btn-act-return return-btn" data-id="${d.id}" title="Return for Correction"><i class="bi bi-arrow-return-left"></i></button>` : ""}
         </div>
       </td>
+      <td style="min-width:260px;padding:4px 8px">${buildHorizontalTimeline(d)}</td>
     </tr>`;
   }).join("");
 
@@ -2200,13 +2194,14 @@ function buildMRAllRow(d) {
     <td>${dmsDate}</td>
     <td>${statusBadge(d.status)}</td>
     <td style="white-space:nowrap;padding:4px 6px">
-      <button class="btn-act-view view-doc-btn" data-id="${d.id}" title="View Details"><i class="bi bi-eye"></i></button>
-      ${d.fileUrl ? `<a class="btn-act-open ms-1" href="${d.fileUrl}" target="_blank" title="Open Attachment"><i class="bi bi-paperclip"></i></a>` : `<span class="ms-1 text-muted" title="No attachment"><i class="bi bi-paperclip opacity-25"></i></span>`}
+      <div class="action-btns">
+        <button class="btn-act-view view-doc-btn" data-id="${d.id}" title="View Details"><i class="bi bi-eye"></i></button>
+        ${d.fileUrl ? `<a class="btn-act-open" href="${d.fileUrl}" target="_blank" title="Open Attachment"><i class="bi bi-paperclip"></i></a>` : `<span class="btn-act-view" style="opacity:0.25;cursor:default;" title="No attachment"><i class="bi bi-paperclip"></i></span>`}
+        ${d.fileUrl ? `<a class="btn-act-open" href="${d.fileUrl}" target="_blank" title="Open Document"><i class="bi bi-box-arrow-up-right"></i></a>` : ""}
+        ${d.fileUrl ? `<a class="btn-act-dl" href="${d.fileUrl}" download title="Download"><i class="bi bi-download"></i></a>` : ""}
+      </div>
     </td>
     <td style="min-width:260px;padding:4px 8px">${buildHorizontalTimeline(d)}</td>
-    <td>
-      ${d.fileUrl ? `<a class="btn-act-dl" href="${d.fileUrl}" download title="Download"><i class="bi bi-download"></i></a>` : ""}
-    </td>
   </tr>`;
 }
 
