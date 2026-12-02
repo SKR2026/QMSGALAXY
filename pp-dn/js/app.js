@@ -3761,3 +3761,110 @@ document.addEventListener('click', () => {
   const d = document.getElementById('notifDropdown');
   if (d) d.style.display = 'none';
 });
+
+// ═══════════════════════════════════════════════════════════════════════════
+// BULK UPLOAD — row submission handler
+// Listens for 'cdrts:bulkSubmitRow' events fired by the bulk upload module
+// in index.html. Each event carries { row, file, resolve, reject }.
+// Reuses the same Firestore + Firebase Storage logic as saveDocument().
+// ═══════════════════════════════════════════════════════════════════════════
+document.addEventListener('cdrts:bulkSubmitRow', async (e) => {
+  const { row, file, resolve, reject } = e.detail;
+
+  try {
+    // ── Resolve department & category IDs from names (case-insensitive) ──
+    const dept = departments.find(d =>
+      d.name.toLowerCase() === (row.department || '').toLowerCase()
+    );
+    const cat = categories.find(c =>
+      c.name.toLowerCase() === (row.category || '').toLowerCase()
+    );
+
+    if (!dept) throw new Error(`Department not found: "${row.department}"`);
+    if (!cat)  throw new Error(`Category not found: "${row.category}"`);
+
+    const plantId   = currentUserData?.plantId   || '';
+    const plantName = currentUserData?.plantName  || '';
+    const submitterName  = currentUserData?.displayName || currentUser.email;
+    const submitterEmail = currentUser.email;
+
+    // ── Upload file to Firebase Storage ──────────────────────────────────
+    const tempId     = 'bulk_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+    const storageRef = ref(storage, `documents/${currentUser.uid}/${tempId}/${file.name}`);
+    const uploadTask = uploadBytesResumable(storageRef, file);
+
+    await new Promise((res, rej) => {
+      uploadTask.on('state_changed', null, rej, res);
+    });
+
+    const fileUrl  = await getDownloadURL(storageRef);
+    const fileName = file.name;
+    const fileSize = file.size;
+
+    // ── Create Firestore document ─────────────────────────────────────────
+    const docData = {
+      documentTitle:       row.title,
+      categoryId:          cat.id,
+      categoryName:        cat.name,
+      plantId,
+      plantName,
+      departmentId:        dept.id,
+      departmentName:      dept.name,
+      documentDescription: row.description || '',
+      documentRevision:    row.revision    || '',
+      submittedBy:         currentUser.uid,
+      submittedByName:     submitterName,
+      submittedByEmail:    submitterEmail,
+      requestedByName:     row.requestedBy,
+      requestedByEmail:    row.requesterEmail,
+      status:              'submitted',
+      fileUrl,
+      fileName,
+      fileSize,
+      createdAt:           serverTimestamp(),
+      updatedAt:           serverTimestamp(),
+      isBulkUpload:        true,
+      statusHistory: [{
+        status:        'submitted',
+        changedBy:     currentUser.uid,
+        changedByName: submitterName,
+        changedAt:     nowIST(),
+        note:          'Submitted via bulk upload',
+      }],
+    };
+
+    const newRef = await addDoc(collection(db, 'documents'), docData);
+
+    // ── Assign ref number via transaction (same as single submit) ─────────
+    const refNo = await runTransaction(db, async (txn) => {
+      const counterRef  = doc(db, 'appSettings', 'refCounter');
+      const counterSnap = await txn.get(counterRef);
+      const seq = (counterSnap.exists() ? (counterSnap.data().lastSeq || 0) : 0) + 1;
+      txn.set(counterRef, { lastSeq: seq }, { merge: true });
+      const year = new Date().getFullYear();
+      return `CDRTS/${year}/${String(seq).padStart(5, '0')}`;
+    });
+
+    await updateDoc(doc(db, 'documents', newRef.id), {
+      submissionRefNo: refNo,
+      submittedAt:     serverTimestamp(),
+      submissionDate:  serverTimestamp(),
+    });
+
+    // ── Rename storage file to real doc id (best effort) ─────────────────
+    // (not strictly required; path is only for organisation)
+
+    logActivity({
+      activity:        'bulk_document_submitted',
+      documentId:      newRef.id,
+      submissionRefNo: refNo,
+      details:         `Bulk upload – ${row.title}`,
+    });
+
+    resolve({ status: 'submitted', ref: refNo, docId: newRef.id });
+
+  } catch (err) {
+    console.error('Bulk row submit error:', err);
+    reject(err);
+  }
+});
