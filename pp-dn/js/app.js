@@ -1237,8 +1237,7 @@ function renderDocTable(docs) {
       <td style="white-space:nowrap;padding:4px 6px">
         <div class="action-btns">
           <button class="btn-act-view view-doc-btn" data-id="${d.id}" title="View Details"><i class="bi bi-eye"></i></button>
-          ${d.fileUrl ? `<a class="btn-act-open" href="${d.fileUrl}" target="_blank" title="Open Attachment"><i class="bi bi-paperclip"></i></a>` : `<span class="btn-act-view" style="opacity:0.25;cursor:default;" title="No attachment"><i class="bi bi-paperclip"></i></span>`}
-          ${d.fileUrl ? `<a class="btn-act-open" href="${d.fileUrl}" target="_blank" title="Open Document"><i class="bi bi-box-arrow-up-right"></i></a>` : ""}
+          ${d.fileUrl ? `<a class="btn-act-open" href="${d.fileUrl}" target="_blank" title="Open Document"><i class="bi bi-paperclip"></i></a>` : `<span class="btn-act-view" style="opacity:0.25;cursor:default;" title="No attachment"><i class="bi bi-paperclip"></i></span>`}
           ${d.fileUrl ? `<a class="btn-act-dl" href="${d.fileUrl}" download title="Download"><i class="bi bi-download"></i></a>` : ""}
           ${(isCorporateMR() || isSuperadmin()) && ["submitted","pending_with_mr","under_process","resubmitted"].includes(d.status) ? `
             <button class="btn-act-assign assign-btn" data-id="${d.id}" title="Assign DMS Number"><i class="bi bi-hash"></i></button>
@@ -1333,8 +1332,7 @@ async function loadMyDocuments() {
       <td style="white-space:nowrap;padding:4px 6px">
         <div class="action-btns">
           <button class="btn-act-view view-doc-btn" data-id="${d.id}" title="View Details"><i class="bi bi-eye"></i></button>
-          ${d.fileUrl ? `<a class="btn-act-open" href="${d.fileUrl}" target="_blank" title="Open Attachment"><i class="bi bi-paperclip"></i></a>` : `<span class="btn-act-view" style="opacity:0.25;cursor:default;" title="No attachment"><i class="bi bi-paperclip"></i></span>`}
-          ${d.fileUrl ? `<a class="btn-act-open" href="${d.fileUrl}" target="_blank" title="Open Document"><i class="bi bi-box-arrow-up-right"></i></a>` : ""}
+          ${d.fileUrl ? `<a class="btn-act-open" href="${d.fileUrl}" target="_blank" title="Open Document"><i class="bi bi-paperclip"></i></a>` : `<span class="btn-act-view" style="opacity:0.25;cursor:default;" title="No attachment"><i class="bi bi-paperclip"></i></span>`}
           ${d.fileUrl ? `<a class="btn-act-dl" href="${d.fileUrl}" download title="Download"><i class="bi bi-download"></i></a>` : ""}
           ${["draft","returned_for_correction"].includes(d.status) ? `
             <button class="btn-act-edit edit-doc-btn" data-id="${d.id}" title="Edit"><i class="bi bi-pencil"></i></button>` : ""}
@@ -1995,8 +1993,7 @@ function renderMRQueue() {
       <td style="white-space:nowrap;padding:4px 6px">
         <div class="action-btns">
           <button class="btn-act-view view-doc-btn" data-id="${d.id}" title="View Details"><i class="bi bi-eye"></i></button>
-          ${d.fileUrl ? `<a class="btn-act-open" href="${d.fileUrl}" target="_blank" title="Open Attachment"><i class="bi bi-paperclip"></i></a>` : `<span class="btn-act-view" style="opacity:0.25;cursor:default;" title="No attachment"><i class="bi bi-paperclip"></i></span>`}
-          ${d.fileUrl ? `<a class="btn-act-open" href="${d.fileUrl}" target="_blank" title="Open Document"><i class="bi bi-box-arrow-up-right"></i></a>` : ""}
+          ${d.fileUrl ? `<a class="btn-act-open" href="${d.fileUrl}" target="_blank" title="Open Document"><i class="bi bi-paperclip"></i></a>` : `<span class="btn-act-view" style="opacity:0.25;cursor:default;" title="No attachment"><i class="bi bi-paperclip"></i></span>`}
           ${d.fileUrl ? `<a class="btn-act-dl" href="${d.fileUrl}" download title="Download"><i class="bi bi-download"></i></a>` : ""}
           ${["submitted","pending_with_mr","under_process","resubmitted"].includes(d.status) ? `
             <button class="btn-act-assign assign-btn" data-id="${d.id}" title="Assign DMS Number"><i class="bi bi-hash"></i></button>
@@ -2196,8 +2193,7 @@ function buildMRAllRow(d) {
     <td style="white-space:nowrap;padding:4px 6px">
       <div class="action-btns">
         <button class="btn-act-view view-doc-btn" data-id="${d.id}" title="View Details"><i class="bi bi-eye"></i></button>
-        ${d.fileUrl ? `<a class="btn-act-open" href="${d.fileUrl}" target="_blank" title="Open Attachment"><i class="bi bi-paperclip"></i></a>` : `<span class="btn-act-view" style="opacity:0.25;cursor:default;" title="No attachment"><i class="bi bi-paperclip"></i></span>`}
-        ${d.fileUrl ? `<a class="btn-act-open" href="${d.fileUrl}" target="_blank" title="Open Document"><i class="bi bi-box-arrow-up-right"></i></a>` : ""}
+        ${d.fileUrl ? `<a class="btn-act-open" href="${d.fileUrl}" target="_blank" title="Open Document"><i class="bi bi-paperclip"></i></a>` : `<span class="btn-act-view" style="opacity:0.25;cursor:default;" title="No attachment"><i class="bi bi-paperclip"></i></span>`}
         ${d.fileUrl ? `<a class="btn-act-dl" href="${d.fileUrl}" download title="Download"><i class="bi bi-download"></i></a>` : ""}
       </div>
     </td>
