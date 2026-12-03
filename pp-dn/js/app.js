@@ -567,10 +567,14 @@ function buildSidebar() {
   }
 
   if (isSuperadmin()) {
+    addSection("Documents");
+    addLink("submit",  "bi-cloud-upload",    "Submit Document");
+    addLink("mydocs",  "bi-folder2-open",    "My Documents");
+    addLink("mr",      "bi-clipboard-check", "Document Queue");
+    addLink("mr-all",  "bi-archive",         "All Documents");
     addSection("Administration");
-    addLink("mr", "bi-clipboard-check", "Document Queue");
-    addLink("audit", "bi-journal-text", "Audit Logs");
-    addLink("settings", "bi-gear", "Settings");
+    addLink("audit",    "bi-journal-text", "Audit Logs");
+    addLink("settings", "bi-gear",         "Settings");
   }
 
   if (isTopManagement()) {
@@ -1739,7 +1743,7 @@ document.getElementById("confirmAssignBtn").addEventListener("click", async () =
     await assignFn(payload);
     showToast(`DMS Number "${num}" assigned & document completed.`, "success");
     loadDashboard();
-    if (isCorporateMR()) loadMRQueue();
+    if (isCorporateMR() || isSuperadmin()) loadMRQueue();
   } catch (e) {
     // Re-open modal on error so user can retry
     showToast("Assignment failed: " + (e.message || "Unknown error"), "danger");
@@ -1775,7 +1779,7 @@ document.getElementById("confirmReturnBtn").addEventListener("click", async () =
     bootstrap.Modal.getInstance(document.getElementById("returnModal")).hide();
     showToast("Document returned for correction.", "warning");
     loadDashboard();
-    if (isCorporateMR()) loadMRQueue();
+    if (isCorporateMR() || isSuperadmin()) loadMRQueue();
   } catch (e) {
     showError("returnError", e.message);
   } finally {
