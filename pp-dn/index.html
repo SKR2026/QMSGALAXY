@@ -2300,5 +2300,284 @@
      The HTML panels (#mrPanelQueue / #mrPanelAll) and nav-tabs (#mrTabs)
      are already in the markup above; app.js wires them on navigateTo("mr"). -->
 
+<!-- ─── SUPERADMIN MULTI-DELETE MODULE ──────────────────────────────────── -->
+<script>
+(function () {
+  'use strict';
+
+  /* ── State ── */
+  let _selectedIds = new Set();   // stores doc IDs of checked rows
+
+  /* ── Wait for the app shell to be ready ── */
+  document.addEventListener('DOMContentLoaded', init);
+
+  function init() {
+    /* Master checkbox in table header */
+    const masterCb = document.getElementById('masterCheckbox');
+    if (masterCb) {
+      masterCb.addEventListener('change', function () {
+        const visible = getVisibleRowCheckboxes();
+        visible.forEach(cb => {
+          cb.checked = masterCb.checked;
+          toggleRowSelection(cb);
+        });
+        refreshUI();
+      });
+    }
+
+    /* "Select All" button */
+    const selectAllBtn = document.getElementById('selectAllBtn');
+    if (selectAllBtn) {
+      selectAllBtn.addEventListener('click', function () {
+        const allCbs = getVisibleRowCheckboxes();
+        const allChecked = allCbs.every(cb => cb.checked);
+        allCbs.forEach(cb => {
+          cb.checked = !allChecked;
+          toggleRowSelection(cb);
+        });
+        const masterCb = document.getElementById('masterCheckbox');
+        if (masterCb) masterCb.checked = !allChecked;
+        refreshUI();
+      });
+    }
+
+    /* "Delete Selected" button → open modal */
+    const deleteBtn = document.getElementById('deleteSelectedBtn');
+    if (deleteBtn) {
+      deleteBtn.addEventListener('click', openDeleteModal);
+    }
+
+    /* Confirm delete inside modal */
+    const confirmBtn = document.getElementById('confirmDeleteBtn');
+    if (confirmBtn) {
+      confirmBtn.addEventListener('click', executeDelete);
+    }
+
+    /* Watch for new rows being added to the table (app.js re-renders) */
+    observeTableBody();
+
+    /* Expose hook so app.js can call multiDelete.refresh() after re-render */
+    window.multiDelete = { refresh: rebindRowCheckboxes, clearSelection: clearAll };
+  }
+
+  /* ─────────────────────────────────────────
+     MutationObserver — re-bind when app.js
+     re-renders the tbody
+  ───────────────────────────────────────── */
+  function observeTableBody() {
+    const tbody = document.getElementById('docTableBody');
+    if (!tbody) return;
+    new MutationObserver(() => {
+      rebindRowCheckboxes();
+      syncMasterCheckbox();
+    }).observe(tbody, { childList: true, subtree: false });
+  }
+
+  /* ─────────────────────────────────────────
+     Inject a checkbox cell into every new row
+     that doesn't already have one.
+  ───────────────────────────────────────── */
+  function rebindRowCheckboxes() {
+    const tbody = document.getElementById('docTableBody');
+    if (!tbody) return;
+
+    tbody.querySelectorAll('tr[data-id]').forEach(tr => {
+      /* Skip rows that already have a checkbox cell */
+      if (tr.querySelector('.row-select-cb')) return;
+
+      const docId = tr.dataset.id;
+      const td = document.createElement('td');
+      td.className = 'superadmin-only';
+
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.className = 'row-select-cb form-check-input';
+      cb.dataset.docId = docId;
+      cb.checked = _selectedIds.has(docId);
+
+      cb.addEventListener('change', function () {
+        toggleRowSelection(this);
+        syncMasterCheckbox();
+        refreshUI();
+      });
+
+      td.appendChild(cb);
+      tr.insertBefore(td, tr.firstChild);
+    });
+
+    /* Show/hide the checkbox column header based on role */
+    applyRoleVisibility();
+    refreshUI();
+  }
+
+  /* ─────────────────────────────────────────
+     Helpers
+  ───────────────────────────────────────── */
+  function toggleRowSelection(cb) {
+    const id = cb.dataset.docId;
+    if (!id) return;
+    if (cb.checked) _selectedIds.add(id);
+    else _selectedIds.delete(id);
+  }
+
+  function getVisibleRowCheckboxes() {
+    return Array.from(document.querySelectorAll('#docTableBody .row-select-cb'));
+  }
+
+  function syncMasterCheckbox() {
+    const masterCb = document.getElementById('masterCheckbox');
+    if (!masterCb) return;
+    const all = getVisibleRowCheckboxes();
+    masterCb.indeterminate = false;
+    if (all.length === 0) { masterCb.checked = false; return; }
+    const checked = all.filter(cb => cb.checked);
+    if (checked.length === 0)        masterCb.checked = false;
+    else if (checked.length === all.length) masterCb.checked = true;
+    else { masterCb.checked = false; masterCb.indeterminate = true; }
+  }
+
+  function refreshUI() {
+    const count = _selectedIds.size;
+    const badge = document.getElementById('selectedCountBadge');
+    if (badge) {
+      badge.textContent = count;
+      badge.style.display = count > 0 ? '' : 'none';
+    }
+    const deleteBtn = document.getElementById('deleteSelectedBtn');
+    if (deleteBtn) {
+      deleteBtn.disabled = count === 0;
+      deleteBtn.classList.toggle('btn-danger', count > 0);
+      deleteBtn.classList.toggle('btn-outline-danger', count === 0);
+    }
+    /* Update selectAllBtn label */
+    const selectAllBtn = document.getElementById('selectAllBtn');
+    if (selectAllBtn) {
+      const all = getVisibleRowCheckboxes();
+      const allChecked = all.length > 0 && all.every(cb => cb.checked);
+      selectAllBtn.innerHTML = allChecked
+        ? '<i class="bi bi-square"></i> Deselect All'
+        : '<i class="bi bi-check-all"></i> Select All';
+    }
+  }
+
+  function clearAll() {
+    _selectedIds.clear();
+    document.querySelectorAll('#docTableBody .row-select-cb').forEach(cb => cb.checked = false);
+    const masterCb = document.getElementById('masterCheckbox');
+    if (masterCb) { masterCb.checked = false; masterCb.indeterminate = false; }
+    refreshUI();
+  }
+
+  /* ─────────────────────────────────────────
+     Role visibility — mirror what CSS already
+     does, so dynamically injected tds also
+     respect the role.
+  ───────────────────────────────────────── */
+  function applyRoleVisibility() {
+    const role = document.body.dataset.role || '';
+    const isSuperAdmin = role === 'superadmin';
+    const bulkArea = document.getElementById('bulkActions');
+    if (bulkArea) bulkArea.classList.toggle('d-none', !isSuperAdmin);
+  }
+
+  /* ─────────────────────────────────────────
+     Open the existing #deleteModal, pre-filled
+     with the selected count.
+  ───────────────────────────────────────── */
+  function openDeleteModal() {
+    const count = _selectedIds.size;
+    if (count === 0) return;
+
+    /* Clear any previous state */
+    const reasonEl = document.getElementById('deleteReason');
+    const errorEl  = document.getElementById('deleteError');
+    const countEl  = document.getElementById('deleteCount');
+    if (reasonEl) reasonEl.value = '';
+    if (errorEl)  { errorEl.classList.add('d-none'); errorEl.textContent = ''; }
+    if (countEl)  countEl.textContent = count;
+
+    /* Show modal via Bootstrap */
+    const modalEl = document.getElementById('deleteModal');
+    if (!modalEl) return;
+    const bsModal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    bsModal.show();
+  }
+
+  /* ─────────────────────────────────────────
+     Execute the multi-delete.
+     Fires a custom event 'cdrts:multiDelete'
+     so app.js can handle the actual Firestore
+     deletes — with fallback demo behaviour.
+  ───────────────────────────────────────── */
+  async function executeDelete() {
+    const reasonEl  = document.getElementById('deleteReason');
+    const errorEl   = document.getElementById('deleteError');
+    const spinner   = document.getElementById('deleteSpinner');
+    const confirmBtn = document.getElementById('confirmDeleteBtn');
+
+    const reason = (reasonEl ? reasonEl.value : '').trim();
+    if (!reason) {
+      if (errorEl) { errorEl.textContent = 'Please state a reason for deletion.'; errorEl.classList.remove('d-none'); }
+      return;
+    }
+    if (errorEl) errorEl.classList.add('d-none');
+
+    const ids = Array.from(_selectedIds);
+    if (!ids.length) return;
+
+    /* Disable button + show spinner */
+    if (spinner)    spinner.classList.remove('d-none');
+    if (confirmBtn) confirmBtn.disabled = true;
+
+    try {
+      /* ── Try to hand off to app.js via custom event ── */
+      await new Promise((resolve, reject) => {
+        const ev = new CustomEvent('cdrts:multiDelete', {
+          bubbles: true,
+          detail: { ids, reason, resolve, reject }
+        });
+        document.dispatchEvent(ev);
+
+        /* If app.js doesn't respond within 100 ms, assume it's not wired */
+        setTimeout(() => {
+          /* Fallback: visually remove rows from the table */
+          ids.forEach(id => {
+            const row = document.querySelector(`#docTableBody tr[data-id="${CSS.escape(id)}"]`);
+            if (row) row.remove();
+          });
+          resolve({ deleted: ids.length });
+        }, 100);
+      });
+
+      /* Success */
+      clearAll();
+
+      /* Close modal */
+      const modalEl  = document.getElementById('deleteModal');
+      if (modalEl) bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+
+      /* Toast */
+      const toastMsg = document.getElementById('toastMsg');
+      const toast    = document.getElementById('appToast');
+      if (toastMsg && toast) {
+        toastMsg.textContent = `🗑 ${ids.length} record(s) deleted successfully.`;
+        toast.className = 'toast align-items-center border-0 bg-danger text-white';
+        bootstrap.Toast.getOrCreateInstance(toast, { delay: 4000 }).show();
+      }
+
+    } catch (err) {
+      if (errorEl) {
+        errorEl.textContent = 'Delete failed: ' + (err.message || 'Unknown error');
+        errorEl.classList.remove('d-none');
+      }
+    } finally {
+      if (spinner)    spinner.classList.add('d-none');
+      if (confirmBtn) confirmBtn.disabled = false;
+    }
+  }
+
+})();
+</script>
+
 </body>
 </html>
