@@ -2050,48 +2050,63 @@
 <script type="module" src="js/firebase-config.js"></script>
 <script type="module" src="js/app.js"></script>
 
-<!-- ─── MULTI-DELETE FIRESTORE HANDLER ──────────────────────────────────── -->
-<script type="module">
-import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-functions.js";
-import { getApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+<!-- ─── MULTI-DELETE HANDLER — delegates to app.js via row-checkbox injection ── -->
+<script>
+/* When cdrts:multiDelete fires:
+   1. Inject hidden .row-checkbox inputs so app.js's selectedDocIds gets populated.
+   2. Pre-fill #deleteReason with our reason.
+   3. Click #confirmDeleteBtn — app.js's handleDeleteRecords() runs (correct CORS context).
+   4. Watch modal close → resolve/reject → reload current view.
+*/
+document.addEventListener('cdrts:multiDelete', function (e) {
+  var ids = e.detail.ids, reason = e.detail.reason,
+      resolve = e.detail.resolve, reject = e.detail.reject;
 
-document.addEventListener('cdrts:multiDelete', async function (e) {
-  const { ids, reason, resolve, reject } = e.detail;
-  try {
-    const functions = getFunctions(getApp());
-    const deleteFn  = httpsCallable(functions, 'deleteRecords');
-    const result    = await deleteFn({ documentIds: ids, reason });
-    const count     = result.data?.count ?? ids.length;
+  /* Inject fake row-checkboxes so app.js populates selectedDocIds */
+  var tbody = document.getElementById('docTableBody');
+  var fakes = ids.map(function (id) {
+    var cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.className = 'row-checkbox';
+    cb.dataset.id = id; cb.checked = true; cb.style.display = 'none';
+    if (tbody) tbody.appendChild(cb);
+    cb.dispatchEvent(new Event('change', { bubbles: true }));
+    return cb;
+  });
 
-    /* Remove deleted ids from app.js in-memory caches so re-render hides them.
-       app.js uses module-scoped vars; we patch via the global refs it exposes. */
-    const idSet = new Set(ids);
+  /* Pre-fill the reason field that app.js's handleDeleteRecords reads */
+  var reasonEl = document.getElementById('deleteReason');
+  if (reasonEl) reasonEl.value = reason;
 
-    if (Array.isArray(window._mrAllTabDocs)) {
-      window._mrAllTabDocs = window._mrAllTabDocs.filter(d => !idSet.has(d.id));
+  var confirmBtn = document.getElementById('confirmDeleteBtn');
+  if (!confirmBtn) { fakes.forEach(function(c){c.remove();}); reject(new Error('No confirmDeleteBtn')); return; }
+
+  /* Watch for modal to close — app.js hides it on success or error */
+  var modalEl = document.getElementById('deleteModal');
+  function onHidden() {
+    modalEl.removeEventListener('hidden.bs.modal', onHidden);
+    fakes.forEach(function(c){c.remove();});
+    var errEl = document.getElementById('deleteError');
+    if (errEl && !errEl.classList.contains('d-none') && errEl.textContent.trim()) {
+      reject(new Error(errEl.textContent.trim()));
+    } else {
+      resolve({ deleted: ids.length });
+      /* Reload current view from Firestore */
+      setTimeout(function () {
+        var activeView = document.querySelector('.view.active');
+        if (activeView) {
+          var viewId = activeView.id.replace('view-', '');
+          var navLink = document.querySelector('#sidebarNav a[data-view="' + viewId + '"]');
+          if (navLink) { navLink.click(); return; }
+        }
+        var anyLink = document.querySelector('#sidebarNav a[data-view]');
+        if (anyLink) anyLink.click();
+      }, 300);
     }
-    if (Array.isArray(window.allDocuments)) {
-      window.allDocuments = window.allDocuments.filter(d => !idSet.has(d.id));
-    }
-
-    resolve({ deleted: count });
-
-    /* Re-fetch data from Firestore by re-clicking the active sidebar nav link.
-       This triggers app.js's navigateTo() which reloads the current view cleanly. */
-    setTimeout(() => {
-      const activeLink = document.querySelector('#sidebarNav a.active, #sidebarNav a[data-view]');
-      /* Find which view is currently shown */
-      const activeView = document.querySelector('.view.active');
-      if (activeView) {
-        const viewId = activeView.id.replace('view-', '');
-        const navLink = document.querySelector(`#sidebarNav a[data-view="${viewId}"]`);
-        if (navLink) { navLink.click(); return; }
-      }
-      if (activeLink) activeLink.click();
-    }, 400);
-  } catch (err) {
-    reject(err);
   }
+  modalEl.addEventListener('hidden.bs.modal', onHidden);
+
+  /* Fire app.js's delete — it uses httpsCallable with correct CORS context */
+  confirmBtn.click();
 });
 </script>
 <!-- Bootstrap JS -->
@@ -3475,16 +3490,8 @@ document.addEventListener('cdrts:multiDelete', async function (e) {
         });
         document.dispatchEvent(ev);
 
-        /* Fallback only if the real handler doesn't respond within 30 s */
-        setTimeout(() => {
-          ids.forEach(id => {
-            ['docTableBody','mrAllTableBody','mrAllViewTableBody'].forEach(tbId => {
-              const row = document.querySelector(`#${tbId} tr[data-id="${CSS.escape(id)}"], #${tbId} tr[data-doc-id="${CSS.escape(id)}"], #${tbId} tr[data-resolved-id="${CSS.escape(id)}"]`);
-              if (row) row.remove();
-            });
-          });
-          resolve({ deleted: ids.length });
-        }, 30000);
+        /* Safety fallback — 60 s; real delete is handled by the cdrts:multiDelete listener */
+        setTimeout(() => { resolve({ deleted: 0 }); }, 60000);
       });
 
       /* Success — clear the right selection */
