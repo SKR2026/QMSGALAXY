@@ -1183,6 +1183,8 @@
                     <tr>
                       <th>Ref. No.</th>
                       <th>Title</th>
+                      <th>Doc No.</th>
+                      <th>Rev No.</th>
                       <th>Category</th>
                       <th>Plant / Dept</th>
                       <th>Submitted By</th>
@@ -1269,6 +1271,8 @@
                       <th id="mrAllCbTh" class="superadmin-only d-none" style="width:36px;"><input type="checkbox" id="mrAllMasterCb" /></th>
                       <th data-col="submissionRefNo">Ref. No. <i class="bi bi-arrow-down-up sort-icon"></i></th>
                       <th data-col="documentTitle">Title <i class="bi bi-arrow-down-up sort-icon"></i></th>
+                      <th>Doc No.</th>
+                      <th>Rev No.</th>
                       <th data-col="categoryName">Category</th>
                       <th data-col="plantName">Plant</th>
                       <th data-col="departmentName">Department</th>
@@ -2106,7 +2110,7 @@
 <script type="module">
   import { getApp } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js';
   import { getAuth } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js';
-  import { getFirestore, addDoc, updateDoc, doc, collection, serverTimestamp, runTransaction } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js';
+  import { getFirestore, addDoc, updateDoc, doc, getDoc, collection, serverTimestamp, runTransaction } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js';
   import { getStorage, ref, uploadBytesResumable, getDownloadURL } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-storage.js';
 
   /* Wait for app.js to initialize Firebase, then expose on window */
@@ -2116,7 +2120,7 @@
       const auth    = getAuth(app);
       const db      = getFirestore(app);
       const storage = getStorage(app);
-      window._cdrtsFB = { auth, db, storage, ref, uploadBytesResumable, getDownloadURL, addDoc, updateDoc, doc, collection, serverTimestamp, runTransaction };
+      window._cdrtsFB = { auth, db, storage, ref, uploadBytesResumable, getDownloadURL, addDoc, updateDoc, doc, getDoc, collection, serverTimestamp, runTransaction };
     } catch (e) {
       if (attempts > 0) setTimeout(() => tryExpose(attempts - 1), 300);
     }
@@ -2488,8 +2492,8 @@ document.addEventListener('cdrts:multiDelete', function (e) {
 
     const plantId   = document.getElementById('docPlant')?.value || '';
     const plantName = document.getElementById('docPlantDisplay')?.value || '';
-    const submitterName  = window.currentUserData?.displayName || currentUser.email;
     const submitterEmail = currentUser.email;
+    const submitterName  = currentUser.displayName || window.currentUserData?.displayName || submitterEmail.split('@')[0];
 
     /* Upload file */
     let fileUrl = null, fileName = null, fileSize = null;
@@ -2506,7 +2510,7 @@ document.addEventListener('cdrts:multiDelete', function (e) {
 
     /* Build Firestore doc — same schema as app.js */
     const docData = {
-      documentTitle:       row.isExisting ? `[${row.docNo} Rev ${row.revNo}] ${row.title}` : row.title,
+      documentTitle:       row.title,
       categoryId:          catId,
       categoryName:        catName,
       plantId,
@@ -3129,8 +3133,8 @@ document.addEventListener('cdrts:multiDelete', function (e) {
       const catName  = catEl?.options[catEl.selectedIndex]?.text || '';
       const reqName  = document.getElementById('reqByName')?.value.trim() || '';
       const reqEmail = document.getElementById('reqByEmail')?.value.trim() || '';
-      const submitterName  = window.currentUserData?.displayName || currentUser.email;
       const submitterEmail = currentUser.email;
+      const submitterName  = currentUser.displayName || window.currentUserData?.displayName || submitterEmail.split('@')[0];
 
       const attachments = _selectedFiles.length ? _selectedFiles : [];
       const plants = _selectedPlants.length
@@ -3187,10 +3191,8 @@ document.addEventListener('cdrts:multiDelete', function (e) {
           }
 
           /* Build Firestore doc */
-          /* For existing docs, prefix title with Doc No. + Rev so MR can see them in the table */
-          const displayTitle = isExisting ? `[${docNo} Rev ${revNo}] ${title}` : title;
           const docData = {
-            documentTitle:       displayTitle,
+            documentTitle:       title,
             categoryId:          catId,
             categoryName:        catName,
             plantId:             plant.id,
@@ -3409,6 +3411,14 @@ document.addEventListener('cdrts:multiDelete', function (e) {
     observeMrAllTableBody();
     observeMrAllViewTableBody();
 
+    /* MR Queue table (mrTableBody) — inject Doc No./Rev No. columns */
+    const mrQueueTbody = document.getElementById('mrTableBody');
+    if (mrQueueTbody) {
+      new MutationObserver(function () {
+        enhanceMrRows(mrQueueTbody);
+      }).observe(mrQueueTbody, { childList: true, subtree: true });
+    }
+
     /* ── mrAllTable Select All / Delete buttons ── */
     const mrAllMasterCb = document.getElementById('mrAllMasterCb');
     if (mrAllMasterCb) {
@@ -3464,6 +3474,63 @@ document.addEventListener('cdrts:multiDelete', function (e) {
     };
   }
 
+  /* ═══════════════════════════════════════════════════════
+     Inject Doc No. / Rev No. cells + fix Submitted By name
+     into MR queue rows after app.js renders them.
+     App.js stores existingDocNo / existingRevNo on the doc;
+     we read them from window._cdrtsMrDocs cache or Firestore.
+  ═══════════════════════════════════════════════════════ */
+  function enhanceMrRows(tbody) {
+    if (!tbody) return;
+    tbody.querySelectorAll('tr').forEach(function (tr) {
+      if (tr.dataset.mrEnhanced) return; // already done
+      tr.dataset.mrEnhanced = '1';
+
+      /* Find doc id from view/assign buttons */
+      const btn = tr.querySelector('[data-id]');
+      if (!btn) return;
+      const docId = btn.dataset.id;
+
+      /* Position 2 = after Title (index 1), insert Doc No. + Rev No. at index 2,3 */
+      const cells = tr.children;
+      if (cells.length < 2) return;
+
+      const tdDocNo = document.createElement('td');
+      const tdRevNo = document.createElement('td');
+      tdDocNo.style.whiteSpace = 'nowrap';
+      tdRevNo.style.whiteSpace = 'nowrap';
+      tdDocNo.textContent = '—';
+      tdRevNo.textContent = '—';
+
+      /* Insert after index 1 (Title cell) */
+      const titleCell = cells[1];
+      tr.insertBefore(tdRevNo, titleCell.nextSibling);
+      tr.insertBefore(tdDocNo, titleCell.nextSibling);
+
+      /* Fix Submitted By — cells shift after insert; find by text pattern */
+      /* Submitted By is now at index 6 in mrQueue, 7 in mrAll (has checkbox col) */
+      /* Use data from Firestore via _cdrtsFB */
+      const fb = window._cdrtsFB;
+      if (fb && docId) {
+        fb.getDoc
+          ? fb.getDoc(fb.doc(fb.db, 'documents', docId)).then(function (snap) {
+              if (!snap.exists()) return;
+              const d = snap.data();
+              if (d.existingDocNo) tdDocNo.textContent = d.existingDocNo;
+              if (d.existingRevNo) tdRevNo.textContent = d.existingRevNo;
+              /* Fix Submitted By — show name not email */
+              tr.querySelectorAll('td').forEach(function (td) {
+                const txt = td.textContent.trim();
+                if (txt && txt.includes('@') && d.submittedByName && txt === (d.submittedByEmail || '')) {
+                  td.textContent = d.submittedByName;
+                }
+              });
+            }).catch(function () {})
+          : null;
+      }
+    });
+  }
+
   /* ── State for mrAllTable and mrAllViewTable ── */
   let _mrAllSelectedIds = new Set();
   let _mrAllViewSelectedIds = new Set();
@@ -3477,6 +3544,7 @@ document.addEventListener('cdrts:multiDelete', function (e) {
     new MutationObserver(function () {
       rebindMrAllCheckboxes();
       syncMrAllMasterCheckbox();
+      enhanceMrRows(tbody);
     }).observe(tbody, { childList: true, subtree: true });
   }
 
