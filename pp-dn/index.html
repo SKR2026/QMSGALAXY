@@ -896,7 +896,7 @@
                 <div class="row g-2">
                   <div class="col-4">
                     <label class="form-label form-label-sm mb-1 fw-semibold">Doc No. <span class="text-danger">*</span></label>
-                    <input type="text" id="existingDocNo" class="form-control form-control-sm" placeholder="e.g. QMS-001" />
+                    <input type="text" id="existingDocNo" class="form-control form-control-sm" placeholder="e.g. QMS-001" style="text-transform:uppercase;" oninput="this.value=this.value.toUpperCase()" />
                   </div>
                   <div class="col-3">
                     <label class="form-label form-label-sm mb-1 fw-semibold">Rev No. <span class="text-danger">*</span></label>
@@ -2082,6 +2082,14 @@
 <script type="module" src="js/firebase-config.js"></script>
 <script type="module" src="js/app.js"></script>
 
+<!-- Expose Firebase services on window so plain scripts can upload files -->
+<script type="module">
+  import { auth, db, storage } from './js/firebase-config.js';
+  import { ref, uploadBytesResumable, getDownloadURL } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-storage.js';
+  import { addDoc, updateDoc, doc, collection, serverTimestamp, runTransaction } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js';
+  window._cdrtsFB = { auth, db, storage, ref, uploadBytesResumable, getDownloadURL, addDoc, updateDoc, doc, collection, serverTimestamp, runTransaction };
+</script>
+
 <!-- ─── MULTI-DELETE HANDLER — delegates to app.js via row-checkbox injection ── -->
 <script>
 /* When cdrts:multiDelete fires:
@@ -2903,36 +2911,86 @@ document.addEventListener('cdrts:multiDelete', function (e) {
       const multiFile  = _selectedFiles.length > 1;
       const multiPlant = _selectedPlants.length > 1;
 
-      /* For existing docs, always intercept so we can inject doc/rev fields */
-      if (!isExisting && !multiFile && !multiPlant) return;  // let app.js handle normally
-
-      e.preventDefault();
-      e.stopImmediatePropagation();
-
-      /* If Existing: validate doc no, rev no, title */
+      /* If Existing: validate and copy fields before anything else */
       if (isExisting) {
-        const docNo  = document.getElementById('existingDocNo')?.value.trim();
-        const revNo  = document.getElementById('existingRevNo')?.value.trim();
-        const eTitle = document.getElementById('existingDocTitle')?.value.trim();
+        const docNoEl  = document.getElementById('existingDocNo');
+        const revNoEl  = document.getElementById('existingRevNo');
+        const eTitleEl = document.getElementById('existingDocTitle');
+        const docNo    = docNoEl?.value.trim().toUpperCase() || '';
+        const revNo    = revNoEl?.value.trim() || '';
+        const eTitle   = eTitleEl?.value.trim() || '';
+
+        /* Force CAPS on Doc No field */
+        if (docNoEl) docNoEl.value = docNo;
+
         if (!docNo || !revNo || !eTitle) {
           const msgEl = document.getElementById('submitDocMsg');
           if (msgEl) {
             msgEl.className = 'mt-1 alert alert-sm py-1 alert-danger';
             msgEl.innerHTML = '<i class="bi bi-exclamation-circle me-1"></i>Please fill in Doc No., Rev No. and Title for the existing document.';
           }
+          e.preventDefault();
+          e.stopImmediatePropagation();
           return;
         }
+
         /* Copy existing title into #docTitle so app.js picks it up */
         const docTitleEl = document.getElementById('docTitle');
         if (docTitleEl) docTitleEl.value = eTitle;
+
+        /* Also copy rev no into #docRevision so app.js stores it */
+        const revEl = document.getElementById('docRevision');
+        if (revEl && !revEl.value.trim()) revEl.value = revNo;
+
+        /* Single plant + single file + existing doc → let app.js handle natively */
+        if (!multiFile && !multiPlant) return;
+      } else {
+        /* New doc, single plant, single file → let app.js handle normally */
+        if (!multiFile && !multiPlant) return;
       }
 
-      /* All attachments go into every plant record */
-      const attachments = _selectedFiles.length ? _selectedFiles : [null];
+      e.preventDefault();
+      e.stopImmediatePropagation();
+
+      /* Wait for Firebase to be available */
+      const fb = window._cdrtsFB;
+      if (!fb) {
+        const msgEl = document.getElementById('submitDocMsg');
+        if (msgEl) { msgEl.className = 'mt-1 alert alert-sm py-1 alert-danger'; msgEl.textContent = 'Firebase not ready. Please try again.'; }
+        return;
+      }
+
+      const currentUser = fb.auth.currentUser;
+      if (!currentUser) {
+        const msgEl = document.getElementById('submitDocMsg');
+        if (msgEl) { msgEl.className = 'mt-1 alert alert-sm py-1 alert-danger'; msgEl.textContent = 'Not signed in.'; }
+        return;
+      }
+
+      /* Collect form values */
+      const title    = isExisting
+        ? (document.getElementById('existingDocTitle')?.value.trim() || '')
+        : (document.getElementById('docTitle')?.value.trim() || '');
+      const docNo    = isExisting ? (document.getElementById('existingDocNo')?.value.trim().toUpperCase() || '') : '';
+      const revNo    = isExisting ? (document.getElementById('existingRevNo')?.value.trim() || '') : '';
+      const rev      = document.getElementById('docRevision')?.value.trim() || revNo;
+      const desc     = document.getElementById('docDesc')?.value.trim() || '';
+      const deptEl   = document.getElementById('docDept');
+      const catEl    = document.getElementById('docCategory');
+      const deptId   = deptEl?.value || '';
+      const deptName = deptEl?.options[deptEl.selectedIndex]?.text || '';
+      const catId    = catEl?.value || '';
+      const catName  = catEl?.options[catEl.selectedIndex]?.text || '';
+      const reqName  = document.getElementById('reqByName')?.value.trim() || '';
+      const reqEmail = document.getElementById('reqByEmail')?.value.trim() || '';
+      const submitterName  = window.currentUserData?.displayName || currentUser.email;
+      const submitterEmail = currentUser.email;
+
+      const attachments = _selectedFiles.length ? _selectedFiles : [];
       const plants = _selectedPlants.length
         ? _selectedPlants
-        : [{ id: document.getElementById('docPlant')?.value,
-             name: document.getElementById('docPlantDisplay')?.value }];
+        : [{ id: document.getElementById('docPlant')?.value || '',
+             name: document.getElementById('docPlantDisplay')?.value || '' }];
 
       const submitBtn = document.getElementById('submitDocBtn');
       const spinner   = document.getElementById('submitSpinner');
@@ -2947,47 +3005,113 @@ document.addEventListener('cdrts:multiDelete', function (e) {
 
       let done = 0, failed = 0;
       const errors = [];
+      const totalOps = plants.length;
+      let lastRefNo = '';
 
       for (let i = 0; i < plants.length; i++) {
         const plant = plants[i];
-        const pct = Math.round((i / plants.length) * 100);
-        if (progBar)   progBar.style.width = pct + '%';
-        if (progPct)   progPct.textContent = pct + '%';
-        if (progLabel) progLabel.textContent =
-          `Submitting to ${plant.name} (${i + 1}/${plants.length})…`;
+        if (progLabel) progLabel.textContent = `Uploading for ${plant.name} (${i+1}/${totalOps})…`;
 
         try {
-          await new Promise((resolve, reject) => {
-            const ev = new CustomEvent('cdrts:submitDoc', {
-              bubbles: true,
-              detail: {
-                plantId:     plant.id,
-                plantName:   plant.name,
-                /* Primary file (first) for backward-compat */
-                file:        attachments[0] || null,
-                /* Full attachments array for multi-attach support */
-                attachments: attachments.filter(Boolean),
-                /* Existing doc fields */
-                isExisting:  isExisting || false,
-                docNo:       isExisting ? (document.getElementById('existingDocNo')?.value.trim() || '') : '',
-                revNo:       isExisting ? (document.getElementById('existingRevNo')?.value.trim() || '') : '',
-                resolve, reject
-              }
+          /* Upload all attachments to Storage */
+          const docIdForPath = 'new_' + Date.now() + '_' + i;
+          const uploadedFiles = [];
+
+          for (let f = 0; f < attachments.length; f++) {
+            const file = attachments[f];
+            const pct = Math.round(((i * attachments.length + f) / (totalOps * Math.max(attachments.length, 1))) * 90);
+            if (progBar) progBar.style.width = pct + '%';
+            if (progPct) progPct.textContent = pct + '%';
+
+            const storageRef = fb.ref(fb.storage, `documents/${currentUser.uid}/${docIdForPath}/${file.name}`);
+            const uploadTask = fb.uploadBytesResumable(storageRef, file);
+
+            await new Promise((res, rej) => {
+              uploadTask.on('state_changed',
+                snap => {
+                  const inner = Math.round((snap.bytesTransferred / snap.totalBytes) * 100);
+                  if (progLabel) progLabel.textContent = `Uploading ${file.name} (${inner}%)…`;
+                },
+                rej, res
+              );
             });
-            document.dispatchEvent(ev);
-            /* Fallback: if app.js hasn't wired cdrts:submitDoc */
-            setTimeout(() => resolve({ skipped: true }), 250);
+
+            const url = await fb.getDownloadURL(storageRef);
+            uploadedFiles.push({ name: file.name, url, size: file.size });
+          }
+
+          /* Build Firestore doc */
+          const docData = {
+            documentTitle:       title,
+            categoryId:          catId,
+            categoryName:        catName,
+            plantId:             plant.id,
+            plantName:           plant.name,
+            departmentId:        deptId,
+            departmentName:      deptName,
+            documentDescription: desc,
+            documentRevision:    rev,
+            submittedBy:         currentUser.uid,
+            submittedByName:     submitterName,
+            submittedByEmail:    submitterEmail,
+            requestedByName:     reqName,
+            requestedByEmail:    reqEmail,
+            status:              'submitted',
+            isExistingDocument:  isExisting || false,
+            updatedAt:           fb.serverTimestamp(),
+            createdAt:           fb.serverTimestamp(),
+            statusHistory: [{
+              status:        'submitted',
+              changedBy:     currentUser.uid,
+              changedByName: submitterName,
+              changedAt:     new Date().toISOString(),
+            }],
+          };
+
+          if (isExisting) { docData.existingDocNo = docNo; docData.existingRevNo = revNo; }
+
+          /* Attach file info */
+          if (uploadedFiles.length === 1) {
+            /* Backward-compat: single file uses flat fields */
+            docData.fileUrl  = uploadedFiles[0].url;
+            docData.fileName = uploadedFiles[0].name;
+            docData.fileSize = uploadedFiles[0].size;
+          } else if (uploadedFiles.length > 1) {
+            /* Multi-attachment: array + first file in flat fields for compatibility */
+            docData.attachments = uploadedFiles;
+            docData.fileUrl  = uploadedFiles[0].url;
+            docData.fileName = uploadedFiles[0].name;
+            docData.fileSize = uploadedFiles[0].size;
+          }
+
+          const newRef = await fb.addDoc(fb.collection(fb.db, 'documents'), docData);
+
+          /* Generate ref number — same transaction as app.js */
+          const refNo = await fb.runTransaction(fb.db, async (txn) => {
+            const counterRef  = fb.doc(fb.db, 'appSettings', 'refCounter');
+            const counterSnap = await txn.get(counterRef);
+            const seq = (counterSnap.exists() ? (counterSnap.data().lastSeq || 0) : 0) + 1;
+            txn.set(counterRef, { lastSeq: seq }, { merge: true });
+            const year = new Date().getFullYear();
+            return `CDRTS/${year}/${String(seq).padStart(5, '0')}`;
           });
+
+          await fb.updateDoc(fb.doc(fb.db, 'documents', newRef.id), {
+            submissionRefNo: refNo,
+            status:          'submitted',
+            submittedAt:     fb.serverTimestamp(),
+            submissionDate:  fb.serverTimestamp(),
+          });
+
+          lastRefNo = refNo;
           done++;
         } catch (err) {
+          console.error('Submit error for plant', plant.name, err);
           failed++;
           errors.push(`${plant.name}: ${err.message || err}`);
         }
       }
 
-      if (progBar)   progBar.style.width = '100%';
-      if (progPct)   progPct.textContent = '100%';
-      if (progLabel) progLabel.textContent = 'Done';
       if (submitBtn) submitBtn.disabled = false;
       if (spinner)   spinner.classList.add('d-none');
 
@@ -2996,10 +3120,22 @@ document.addEventListener('cdrts:multiDelete', function (e) {
         msgEl.classList.remove('d-none','alert-danger','alert-success','alert-warning');
         if (failed === 0) {
           msgEl.classList.add('alert-success');
-          const attText = attachments.filter(Boolean).length > 1
-            ? ` with ${attachments.filter(Boolean).length} attachments each` : '';
+          const attCount = attachments.filter(Boolean).length;
+          const attText  = attCount > 1 ? ` · ${attCount} attachments` : '';
+          const refText  = lastRefNo ? ` · Ref: ${lastRefNo}` : '';
           msgEl.innerHTML = `<i class="bi bi-check-circle me-1"></i>
-            <strong>${done}</strong> record(s) submitted${attText}.`;
+            <strong>${done}</strong> record(s) submitted${attText}${refText}.`;
+          /* Also show app.js success panel if single plant */
+          if (done === 1 && lastRefNo) {
+            const successPanel = document.getElementById('submitSuccessPanel');
+            const successRef   = document.getElementById('submitSuccessRef');
+            const submitForm   = document.getElementById('submitDocForm');
+            if (successPanel && submitForm) {
+              submitForm.classList.add('d-none');
+              successPanel.classList.remove('d-none');
+              if (successRef) successRef.textContent = `Reference: ${lastRefNo}`;
+            }
+          }
           setTimeout(() => {
             _selectedFiles  = [];
             _selectedPlants = [];
