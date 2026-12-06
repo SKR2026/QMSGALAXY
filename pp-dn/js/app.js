@@ -1379,7 +1379,7 @@ function buildUnifiedRow(d, opts = {}) {
   return `<tr ${opts.rowAttrs || ""}>
     ${cbHtml}
     <td class="doc-col-ref fw-semibold text-primary" style="white-space:nowrap">${d.submissionRefNo || "—"}</td>
-    <td class="doc-col-docno" style="white-space:nowrap">${d.assignedDocNo || d.documentNo || d.existingDocNo || "—"}</td>
+    <td class="doc-col-docno" style="white-space:nowrap">${d.documentNo || d.existingDocNo || "—"}</td>
     <td class="doc-col-rev" style="white-space:nowrap">${d.assignedRevNo || (d.isExistingDocument ? (d.existingRevNo || d.revisionNo || d.documentRevision || d.revision || "—") : (d.documentRevision && d.documentRevision !== "Rev 00" ? d.documentRevision : "—"))}</td>
     <td class="doc-col-title" title="${(d.documentTitle||"").replace(/"/g,"&quot;")}">${d.documentTitle || "—"}</td>
     <td class="doc-col-cat"><span class="text-muted small">${d.categoryName || "—"}</span></td>
@@ -1703,17 +1703,28 @@ function openAssignModal(docId) {
   if (notifEl) notifEl.value = isoTime;                   // auto — time modal opened
   document.getElementById("dmsRemarks").value = "";
   document.getElementById("dmsNumCheckResult").innerHTML = "";
-  // Clear Doc No / Rev No fields, then populate from cached data
-  const docNoEl  = document.getElementById("assignDocNo");
-  const revNoEl  = document.getElementById("assignRevNo");
-  if (docNoEl) docNoEl.value = "";
-  if (revNoEl) revNoEl.value = "";
+  // Clear Rev No (assigned) field
+  const dmsRevNoEl = document.getElementById("dmsRevNo");
+  if (dmsRevNoEl) dmsRevNoEl.value = "";
   // Look up in cached doc list first (no extra Firestore read needed)
   const cached = (_mrAllDocs || []).find(d => d.id === docId)
               || (_mrAllTabDocs || []).find(d => d.id === docId);
-  if (cached) {
-    if (docNoEl) docNoEl.value = cached.existingDocNo || cached.documentNo || "";
-    if (revNoEl) revNoEl.value = cached.existingRevNo || cached.revisionNo || (cached.documentRevision && cached.documentRevision !== "Rev 00" ? cached.documentRevision : "") || "";
+  // Show/hide existing doc info row
+  const infoRow = document.getElementById("assignDocInfoRow");
+  const docNoEl = document.getElementById("assignDocNo");
+  const revNoEl = document.getElementById("assignRevNo");
+  if (infoRow) {
+    if (cached && cached.isExistingDocument) {
+      infoRow.classList.remove("d-none");
+      if (docNoEl) docNoEl.value = cached.existingDocNo || cached.documentNo || "—";
+      if (revNoEl) revNoEl.value = cached.existingRevNo || cached.revisionNo || "";
+      // Pre-fill assigned Rev No from existing rev
+      if (dmsRevNoEl) dmsRevNoEl.value = cached.existingRevNo || cached.revisionNo || "";
+    } else {
+      infoRow.classList.add("d-none");
+      if (docNoEl) docNoEl.value = "";
+      if (revNoEl) revNoEl.value = "";
+    }
   }
   hideError("assignNumError");
   new bootstrap.Modal(document.getElementById("assignNumModal")).show();
@@ -1752,12 +1763,10 @@ document.getElementById("confirmAssignBtn").addEventListener("click", async () =
   spin.classList.remove("d-none");
   btn.disabled = true;
 
-  const assignedDocNo = (document.getElementById("assignDocNo")?.value || "").trim();
-  const assignedRevNo = (document.getElementById("assignRevNo")?.value || "").trim();
+  const assignedRevNo = (document.getElementById("dmsRevNo")?.value || "").trim();
   const payload = {
     documentId:        assignModalDocId,
     officialDocNumber: num,
-    assignedDocNo:     assignedDocNo || null,
     assignedRevNo:     assignedRevNo || null,
     dmsUploadDate:     document.getElementById("dmsDate").value,
     dmsUploadTime:     document.getElementById("dmsTime").value,          // manual
