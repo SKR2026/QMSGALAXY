@@ -1380,7 +1380,7 @@ function buildUnifiedRow(d, opts = {}) {
     ${cbHtml}
     <td class="doc-col-ref fw-semibold text-primary" style="white-space:nowrap">${d.submissionRefNo || "—"}</td>
     <td class="doc-col-docno" style="white-space:nowrap">${d.documentNo || d.existingDocNo || "—"}</td>
-    <td class="doc-col-rev" style="white-space:nowrap">${d.revisionNo || d.existingRevNo || d.revision || d.documentRevision || "—"}</td>
+    <td class="doc-col-rev" style="white-space:nowrap">${d.isExistingDocument ? (d.existingRevNo || d.revisionNo || d.documentRevision || d.revision || "—") : (d.documentRevision && d.documentRevision !== "Rev 00" ? d.documentRevision : "—")}</td>
     <td class="doc-col-title" title="${(d.documentTitle||"").replace(/"/g,"&quot;")}">${d.documentTitle || "—"}</td>
     <td class="doc-col-cat"><span class="text-muted small">${d.categoryName || "—"}</span></td>
     <td class="doc-col-plant"><span class="small">${d.plantName || "—"}<br><span class="text-muted" style="font-size:0.75em">${d.departmentName || ""}</span></span></td>
@@ -3852,7 +3852,7 @@ document.addEventListener('cdrts:bulkSubmitRow', async (e) => {
       departmentId:        dept.id,
       departmentName:      dept.name,
       documentDescription: row.description || '',
-      documentRevision:    row.revision    || '',
+      documentRevision:    row.revision.trim() || null,
       submittedBy:         currentUser.uid,
       submittedByName:     submitterName,
       submittedByEmail:    submitterEmail,
