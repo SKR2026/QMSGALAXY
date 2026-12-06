@@ -313,10 +313,8 @@ document.getElementById("loginBtn").addEventListener("click", doLogin);
 function doSignOut() {
   localStorage.removeItem("sidebarCollapsed");
   signOut(auth).then(() => {
-    currentUser = null; currentUserData = null; allDocuments = [];
-    document.getElementById("appShell").classList.add("d-none");
-    document.getElementById("authScreen").classList.remove("d-none");
-    showAuthTab("login");
+    // Full page reload ensures all role-based UI is rebuilt cleanly for next user
+    window.location.reload();
   });
 }
 
@@ -383,10 +381,13 @@ document.getElementById("cpSaveBtn").addEventListener("click", async () => {
   }
 });
 
+let _appInitialized = false;
 onAuthStateChanged(auth, async user => {
   // Skip if already in management view mode
   if (currentUserData?.role === "top_management") return;
   if (user) {
+    if (_appInitialized) return;   // already set up for this session — avoid double-init
+    _appInitialized = true;
     currentUser = user;
     await loadCurrentUser();
     document.getElementById("authScreen").classList.add("d-none");
