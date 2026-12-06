@@ -1703,6 +1703,18 @@ function openAssignModal(docId) {
   if (notifEl) notifEl.value = isoTime;                   // auto — time modal opened
   document.getElementById("dmsRemarks").value = "";
   document.getElementById("dmsNumCheckResult").innerHTML = "";
+  // Clear Doc No / Rev No fields, then populate from cached data
+  const docNoEl  = document.getElementById("assignDocNo");
+  const revNoEl  = document.getElementById("assignRevNo");
+  if (docNoEl) docNoEl.value = "";
+  if (revNoEl) revNoEl.value = "";
+  // Look up in cached doc list first (no extra Firestore read needed)
+  const cached = (_mrAllDocs || []).find(d => d.id === docId)
+              || (_mrAllTabDocs || []).find(d => d.id === docId);
+  if (cached) {
+    if (docNoEl) docNoEl.value = cached.existingDocNo || cached.documentNo || "—";
+    if (revNoEl) revNoEl.value = cached.existingRevNo || cached.revisionNo || cached.documentRevision || "—";
+  }
   hideError("assignNumError");
   new bootstrap.Modal(document.getElementById("assignNumModal")).show();
 }
@@ -2576,7 +2588,7 @@ async function saveDocument(isDraft) {
       departmentId:       deptId,
       departmentName:     deptName,
       documentDescription: desc,
-      documentRevision:   rev,
+      documentRevision:   rev || null,
       submittedBy:        currentUser.uid,
       submittedByName:    submitterName,
       submittedByEmail:   submitterEmail,
