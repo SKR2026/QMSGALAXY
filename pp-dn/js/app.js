@@ -39,6 +39,7 @@ let currentUserData = null;
 let allDocuments    = [];        // cached document list for client-side ops
 let activeFilters   = {};
 let selectedPlant   = "";
+let _kpiStatusFilter = "";      // sentinel values: __awaiting_mr, __in_process, __numbered, or ""
 let chartInstances  = {};
 let currentPage     = 1;
 const PAGE_SIZE     = 20;
@@ -693,7 +694,14 @@ function setupNavigation() {
     const kpiId = valueEl.id;
     const statusVal = kpiStatusMap[kpiId];
     if (statusVal === undefined) return;
-    document.getElementById("filterStatus").value = statusVal;
+    // Sentinel values can't go into the <select> — use separate variable
+    if (statusVal.startsWith("__")) {
+      _kpiStatusFilter = statusVal;
+      document.getElementById("filterStatus").value = "";
+    } else {
+      _kpiStatusFilter = "";
+      document.getElementById("filterStatus").value = statusVal;
+    }
     _chartDrillFilter = null;
     // highlight active card
     document.querySelectorAll(".kpi-card").forEach(c => {
@@ -707,7 +715,7 @@ function setupNavigation() {
     loadDashboard();
   });
 
-  document.getElementById("applyFilters").addEventListener("click", () => { _chartDrillFilter = null; loadDashboard(); });
+  document.getElementById("applyFilters").addEventListener("click", () => { _chartDrillFilter = null; _kpiStatusFilter = ""; loadDashboard(); });
   document.getElementById("clearFilters").addEventListener("click", () => {
     document.getElementById("filterFY").value = "";
     document.getElementById("filterMonth").value = "";
@@ -718,6 +726,8 @@ function setupNavigation() {
     document.getElementById("filterStatus").value = "";
     selectedPlant = "";
     _chartDrillFilter = null;
+    _kpiStatusFilter = "";
+    document.querySelectorAll(".kpi-card").forEach(c => { c.style.outline = ""; c.style.boxShadow = ""; });
     document.querySelectorAll(".plant-btn").forEach(b => b.classList.remove("active"));
     document.querySelector(".plant-btn[data-plant='']")?.classList.add("active");
     loadDashboard();
@@ -908,7 +918,9 @@ function populatePlantFilters() {
       container.querySelectorAll(".plant-btn").forEach(b => b.classList.remove("active"));
       btn.classList.add("active");
       selectedPlant = btn.dataset.plant;
-      _chartDrillFilter = null;  // reset chart drill when plant changes
+      _chartDrillFilter = null;
+      _kpiStatusFilter = "";
+      document.querySelectorAll(".kpi-card").forEach(c => { c.style.outline = ""; c.style.boxShadow = ""; });
       loadDashboard();
     });
   });
@@ -1064,7 +1076,7 @@ function getActiveFilters() {
     plantId:      selectedPlant,
     departmentId: document.getElementById("filterDept").value,
     categoryId:   document.getElementById("filterCat").value,
-    status:       document.getElementById("filterStatus").value,
+    status:       _kpiStatusFilter || document.getElementById("filterStatus").value,
     dateFrom:     document.getElementById("filterDateFrom").value,
     dateTo:       document.getElementById("filterDateTo").value,
     month:        document.getElementById("filterMonth").value,
