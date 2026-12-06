@@ -679,9 +679,9 @@ function setupNavigation() {
   const kpiStatusMap = {
     kpiTotal:       "",                      // all (clear status filter)
     kpiPending:     "__awaiting_mr",           // multi-status: submitted + pending_with_mr + resubmitted (not yet under_process)
-    kpiUnderProcess:"under_process",
+    kpiUnderProcess:"__in_process",
     kpiReturned:    "returned_for_correction",
-    kpiNumbered:    "completed",
+    kpiNumbered:    "__numbered",
     kpiDmsTime:     "",                      // metric only — no status filter
     kpiTurnaround:  "",                      // metric only — no status filter
   };
@@ -695,10 +695,6 @@ function setupNavigation() {
     if (statusVal === undefined) return;
     document.getElementById("filterStatus").value = statusVal;
     _chartDrillFilter = null;
-    // For "Numbered" — drill to only MR-assigned docs (have officialDocNumber)
-    if (kpiId === "kpiNumbered") {
-      _chartDrillFilter = { field: "__mrNumbered", value: true, label: "Numbered by Corporate MR" };
-    }
     // highlight active card
     document.querySelectorAll(".kpi-card").forEach(c => {
       c.style.outline = "";
@@ -977,7 +973,7 @@ async function loadDashboard() {
 
   // Only add equality filters (safe, no index needed with single field)
   // "__awaiting_mr" is a client-side multi-status filter — skip Firestore where clause
-  if (filters.status && filters.status !== "" && filters.status !== "__awaiting_mr") {
+  if (filters.status && filters.status !== "" && !filters.status.startsWith("__")) {
     constraints.push(where("status", "==", filters.status));
   }
   if (isUser()) constraints.push(where("submittedBy", "==", currentUser.uid));
@@ -988,7 +984,17 @@ async function loadDashboard() {
   // Filter client-side (no index required)
   allDocuments = allDocuments.filter(d => d.status !== "deleted");
   if (filters.status === "__awaiting_mr") {
-    allDocuments = allDocuments.filter(d => ["submitted","pending_with_mr","resubmitted"].includes(d.status));
+    allDocuments = allDocuments.filter(d => ["submitted","pending_with_mr","resubmitted","under_process"].includes(d.status));
+  }
+  if (filters.status === "__in_process") {
+    allDocuments = allDocuments.filter(d => ["under_process","returned_for_correction"].includes(d.status));
+  }
+  if (filters.status === "__numbered") {
+    allDocuments = allDocuments.filter(d => {
+      if (!["completed","number_assigned","closed"].includes(d.status)) return false;
+      if (d.isExistingDocument) return !!d.assignedRevNo;
+      return !!d.officialDocNumber;
+    });
   }
   if (filters.plantId)      allDocuments = allDocuments.filter(d => d.plantId === filters.plantId);
   if (filters.departmentId) allDocuments = allDocuments.filter(d => d.departmentId === filters.departmentId);
@@ -1042,10 +1048,14 @@ function getActiveFilters() {
 
 function updateKPIs(docs) {
   const total     = docs.filter(d => d.status !== "draft" && d.status !== "deleted").length;
-  const pending   = docs.filter(d => ["submitted","pending_with_mr","resubmitted"].includes(d.status)).length;
-  const process   = docs.filter(d => d.status === "under_process").length;
+  const pending   = docs.filter(d => ["submitted","pending_with_mr","resubmitted","under_process"].includes(d.status)).length;
+  const process   = docs.filter(d => ["under_process","returned_for_correction"].includes(d.status)).length;
   const returned  = docs.filter(d => d.status === "returned_for_correction").length;
-  const numbered  = docs.filter(d => ["completed","number_assigned","closed"].includes(d.status) && !!d.officialDocNumber).length;
+  const numbered  = docs.filter(d => {
+    if (!["completed","number_assigned","closed"].includes(d.status)) return false;
+    if (d.isExistingDocument) return !!d.assignedRevNo;   // existing doc: MR must have assigned a new revision
+    return !!d.officialDocNumber;                          // new doc: MR must have assigned a DMS number
+  }).length;
 
   // Helper: get submission timestamp (supports both old submissionDate and new submittedAt)
   const getSubMs = d => {
