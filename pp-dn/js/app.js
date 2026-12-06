@@ -694,6 +694,11 @@ function setupNavigation() {
     const statusVal = kpiStatusMap[kpiId];
     if (statusVal === undefined) return;
     document.getElementById("filterStatus").value = statusVal;
+    _chartDrillFilter = null;
+    // For "Numbered" — drill to only MR-assigned docs (have officialDocNumber)
+    if (kpiId === "kpiNumbered") {
+      _chartDrillFilter = { field: "__mrNumbered", value: true, label: "Numbered by Corporate MR" };
+    }
     // highlight active card
     document.querySelectorAll(".kpi-card").forEach(c => {
       c.style.outline = "";
@@ -706,7 +711,7 @@ function setupNavigation() {
     loadDashboard();
   });
 
-  document.getElementById("applyFilters").addEventListener("click", () => loadDashboard());
+  document.getElementById("applyFilters").addEventListener("click", () => { _chartDrillFilter = null; loadDashboard(); });
   document.getElementById("clearFilters").addEventListener("click", () => {
     document.getElementById("filterFY").value = "";
     document.getElementById("filterMonth").value = "";
@@ -716,6 +721,7 @@ function setupNavigation() {
     document.getElementById("filterCat").value = "";
     document.getElementById("filterStatus").value = "";
     selectedPlant = "";
+    _chartDrillFilter = null;
     document.querySelectorAll(".plant-btn").forEach(b => b.classList.remove("active"));
     document.querySelector(".plant-btn[data-plant='']")?.classList.add("active");
     loadDashboard();
@@ -906,6 +912,7 @@ function populatePlantFilters() {
       container.querySelectorAll(".plant-btn").forEach(b => b.classList.remove("active"));
       btn.classList.add("active");
       selectedPlant = btn.dataset.plant;
+      _chartDrillFilter = null;  // reset chart drill when plant changes
       loadDashboard();
     });
   });
@@ -1038,7 +1045,7 @@ function updateKPIs(docs) {
   const pending   = docs.filter(d => ["submitted","pending_with_mr","resubmitted","under_process"].includes(d.status)).length;
   const process   = docs.filter(d => ["under_process"].includes(d.status)).length;
   const returned  = docs.filter(d => d.status === "returned_for_correction").length;
-  const numbered  = docs.filter(d => ["completed","number_assigned","closed"].includes(d.status)).length;
+  const numbered  = docs.filter(d => ["completed","number_assigned","closed"].includes(d.status) && !!d.officialDocNumber).length;
 
   // Helper: get submission timestamp (supports both old submissionDate and new submittedAt)
   const getSubMs = d => {
@@ -1091,42 +1098,117 @@ function setKPI(id, val) {
   if (el) { el.textContent = val; el.classList.add("updated"); setTimeout(() => el.classList.remove("updated"), 400); }
 }
 
+// Active chart drill-down filter: { field, value, label }
+let _chartDrillFilter = null;
+
+function setChartDrillFilter(field, value, label, docs) {
+  if (_chartDrillFilter && _chartDrillFilter.field === field && _chartDrillFilter.value === value) {
+    // Toggle off — click same segment again to clear
+    _chartDrillFilter = null;
+  } else {
+    _chartDrillFilter = { field, value, label };
+  }
+  renderChartFilterBadge();
+  applyChartDrill(docs);
+}
+
+function renderChartFilterBadge() {
+  let badge = document.getElementById("chartDrillBadge");
+  if (!badge) {
+    badge = document.createElement("div");
+    badge.id = "chartDrillBadge";
+    badge.style.cssText = "display:none;margin:6px 0 2px;font-size:12px;";
+    const tableSection = document.getElementById("docTable")?.closest(".card") || document.getElementById("docTableBody")?.closest("section,div.card,div.mb-3");
+    if (tableSection) tableSection.prepend(badge);
+  }
+  if (_chartDrillFilter) {
+    badge.style.display = "block";
+    badge.innerHTML = `<span class="badge bg-primary me-1"><i class="bi bi-funnel-fill me-1"></i>Chart filter: ${_chartDrillFilter.label}</span>
+      <button class="btn btn-link btn-sm p-0 text-danger" id="clearChartDrillBtn" style="font-size:11px;">✕ Clear</button>`;
+    document.getElementById("clearChartDrillBtn")?.addEventListener("click", () => {
+      _chartDrillFilter = null;
+      renderChartFilterBadge();
+      applyChartDrill(allDocuments);
+    });
+  } else {
+    badge.style.display = "none";
+    badge.innerHTML = "";
+  }
+}
+
+function applyChartDrill(docs) {
+  if (!_chartDrillFilter) {
+    renderDocTable(docs);
+    return;
+  }
+  const { field, value } = _chartDrillFilter;
+  const filtered = docs.filter(d => {
+    if (field === "__mrNumbered")  return !!d.officialDocNumber;
+    if (field === "plantName")     return d.plantName === value;
+    if (field === "departmentName") return d.departmentName === value;
+    if (field === "categoryName")  return d.categoryName === value;
+    if (field === "statusLabel")   return statusLabel(d.status) === value;
+    if (field === "month")         return (() => {
+      const ts = d.submittedAt || d.submissionDate;
+      if (!ts) return false;
+      const dt = ts.toDate ? ts.toDate() : new Date(ts.seconds * 1000);
+      return dt.toLocaleString("en-IN", { month:"short", year:"2-digit" }) === value;
+    })();
+    return true;
+  });
+  renderDocTable(filtered);
+  // Scroll to table
+  document.getElementById("docTable")?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
 function updateCharts(docs) {
   const COLORS = ["#2e86de","#22c55e","#f59e0b","#ef4444","#8b5cf6","#14b8a6","#f97316","#ec4899","#64748b","#06b6d4"];
 
   // Plant-wise bar chart
   const plantMap = {};
   docs.forEach(d => { if(d.plantName) plantMap[d.plantName] = (plantMap[d.plantName]||0) + 1; });
-  buildChart("chartPlant", "bar", Object.keys(plantMap), Object.values(plantMap), "Documents", COLORS);
+  buildChart("chartPlant", "bar", Object.keys(plantMap), Object.values(plantMap), "Documents", COLORS,
+    (label) => setChartDrillFilter("plantName", label, "Plant: " + label, docs));
 
   // Monthly trend line chart
   const monthMap = {};
   docs.forEach(d => {
-    if (!d.submissionDate) return;
-    const dt = d.submissionDate.toDate();
+    const ts = d.submittedAt || d.submissionDate;
+    if (!ts) return;
+    const dt = ts.toDate ? ts.toDate() : new Date(ts.seconds * 1000);
     const key = dt.toLocaleString("en-IN", { month:"short", year:"2-digit" });
     monthMap[key] = (monthMap[key]||0) + 1;
   });
   const monthKeys = Object.keys(monthMap).slice(-12);
-  buildChart("chartMonthly", "line", monthKeys, monthKeys.map(k=>monthMap[k]), "Submissions", [COLORS[0]]);
+  buildChart("chartMonthly", "line", monthKeys, monthKeys.map(k=>monthMap[k]), "Submissions", [COLORS[0]],
+    (label) => setChartDrillFilter("month", label, "Month: " + label, docs));
 
   // Dept pie
   const deptMap = {};
   docs.forEach(d => { if(d.departmentName) deptMap[d.departmentName] = (deptMap[d.departmentName]||0) + 1; });
-  buildChart("chartDept", "doughnut", Object.keys(deptMap), Object.values(deptMap), null, COLORS);
+  buildChart("chartDept", "doughnut", Object.keys(deptMap), Object.values(deptMap), null, COLORS,
+    (label) => setChartDrillFilter("departmentName", label, "Dept: " + label, docs));
 
   // Category pie
   const catMap = {};
   docs.forEach(d => { if(d.categoryName) catMap[d.categoryName] = (catMap[d.categoryName]||0) + 1; });
-  buildChart("chartCat", "doughnut", Object.keys(catMap), Object.values(catMap), null, COLORS);
+  buildChart("chartCat", "doughnut", Object.keys(catMap), Object.values(catMap), null, COLORS,
+    (label) => setChartDrillFilter("categoryName", label, "Category: " + label, docs));
 
   // Status overview
   const statusMap = {};
   docs.forEach(d => { const l = statusLabel(d.status); statusMap[l] = (statusMap[l]||0) + 1; });
-  buildChart("chartStatus", "doughnut", Object.keys(statusMap), Object.values(statusMap), null, COLORS);
+  buildChart("chartStatus", "doughnut", Object.keys(statusMap), Object.values(statusMap), null, COLORS,
+    (label) => setChartDrillFilter("statusLabel", label, "Status: " + label, docs));
+
+  // Clear any stale drill filter when charts reload
+  if (_chartDrillFilter) {
+    renderChartFilterBadge();
+    applyChartDrill(docs);
+  }
 }
 
-function buildChart(canvasId, type, labels, data, label, colors) {
+function buildChart(canvasId, type, labels, data, label, colors, onClickLabel) {
   if (chartInstances[canvasId]) { chartInstances[canvasId].destroy(); }
   const ctx = document.getElementById(canvasId)?.getContext("2d");
   if (!ctx) return;
@@ -1162,9 +1244,20 @@ function buildChart(canvasId, type, labels, data, label, colors) {
         x: { ticks: { font: { size: 9 }, maxRotation: 30 }, grid: { display: false } },
         y: { ticks: { font: { size: 9 }, stepSize: 1 }, beginAtZero: true, grid: { color: "#f1f5f9" } }
       } : {},
-      cutout: type === "doughnut" ? "60%" : undefined
+      cutout: type === "doughnut" ? "60%" : undefined,
+      onClick: onClickLabel ? (event, elements) => {
+        if (!elements.length) return;
+        const idx = elements[0].index;
+        const clickedLabel = labels[idx];
+        if (clickedLabel) onClickLabel(clickedLabel);
+      } : undefined,
     }
   });
+  // Show pointer cursor on clickable charts
+  if (onClickLabel) {
+    const canvas = document.getElementById(canvasId);
+    if (canvas) canvas.style.cursor = "pointer";
+  }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
