@@ -1220,37 +1220,16 @@ function renderDocTable(docs) {
 
   const tbody = document.getElementById("docTableBody");
   if (!pageDocs.length) {
-    tbody.innerHTML = `<tr><td colspan="13" class="text-center py-4 text-muted">No documents found.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="15" class="text-center py-4 text-muted">No documents found.</td></tr>`;
     return;
   }
 
-  tbody.innerHTML = pageDocs.map(d => `
-    <tr>
-      ${isSuperadmin() ? `<td><input type="checkbox" class="row-checkbox" data-id="${d.id}"
-        ${selectedDocIds.has(d.id) ? "checked" : ""}></td>` : ""}
-      <td class="fw-semibold text-primary">${d.submissionRefNo || "—"}</td>
-      <td>${d.documentTitle || "—"}</td>
-      <td>${d.categoryName || "—"}</td>
-      <td>${d.plantName || "—"}</td>
-      <td>${d.departmentName || "—"}</td>
-      <td>${d.submittedByName || "—"}</td>
-      <td>${toIST(d.submittedAt || d.submissionDate)}</td>
-      <td class="fw-semibold">${d.officialDocNumber || "—"}</td>
-      <td>${d.assignmentDate ? toIST(d.assignmentDate) : (d.dmsUploadDate || "—")}</td>
-      <td>${statusBadge(d.status)}</td>
-      <td style="white-space:nowrap;padding:4px 6px">
-        <div class="action-btns">
-          <button class="btn-act-view view-doc-btn" data-id="${d.id}" title="View Details"><i class="bi bi-eye"></i></button>
-          ${d.fileUrl ? `<a class="btn-act-open" href="${d.fileUrl}" target="_blank" title="Open Document"><i class="bi bi-paperclip"></i></a>` : `<span class="btn-act-view" style="opacity:0.25;cursor:default;" title="No attachment"><i class="bi bi-paperclip"></i></span>`}
-          ${d.fileUrl ? `<a class="btn-act-dl" href="${d.fileUrl}" download title="Download"><i class="bi bi-download"></i></a>` : ""}
-          ${(isCorporateMR() || isSuperadmin()) && ["submitted","pending_with_mr","under_process","resubmitted"].includes(d.status) ? `
-            <button class="btn-act-assign assign-btn" data-id="${d.id}" title="Assign DMS Number"><i class="bi bi-hash"></i></button>
-            <button class="btn-act-return return-btn" data-id="${d.id}" title="Return for Correction"><i class="bi bi-arrow-return-left"></i></button>` : ""}
-        </div>
-      </td>
-      <td style="min-width:260px;padding:4px 8px">${buildHorizontalTimeline(d)}</td>
-    </tr>
-  `).join("");
+  tbody.innerHTML = pageDocs.map(d => buildUnifiedRow(d, {
+    checkboxHtml: isSuperadmin()
+      ? `<td><input type="checkbox" class="row-checkbox" data-id="${d.id}" ${selectedDocIds.has(d.id) ? "checked" : ""}></td>`
+      : "",
+    showAssignReturn: isCorporateMR() || isSuperadmin(),
+  })).join("");
 
   // Wire up buttons
   tbody.querySelectorAll(".view-doc-btn").forEach(btn =>
@@ -1282,69 +1261,14 @@ async function loadMyDocuments() {
   const tbody = document.getElementById("myDocsBody");
 
   if (!docs.length) {
-    tbody.innerHTML = `<tr><td colspan="7" class="text-center py-4 text-muted">No documents submitted yet.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="14" class="text-center py-4 text-muted">No documents submitted yet.</td></tr>`;
     return;
   }
 
-  tbody.innerHTML = docs.map(d => {
-    // Support both old field (submissionDate) and new field (submittedAt)
-    const submittedTs = d.submittedAt || d.submissionDate;
-
-    // DMS assignment: use assignmentDate (Firestore Timestamp) for accurate time
-    let dmsDateDisplay = "—";
-    let dmsDateMs = null;
-    if (d.assignmentDate) {
-      const parsed = d.assignmentDate.toDate ? d.assignmentDate.toDate() : new Date(d.assignmentDate);
-      dmsDateMs = parsed.getTime();
-      dmsDateDisplay = `<span class="small" style="white-space:nowrap">${parsed.toLocaleString("en-IN",{day:"2-digit",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit",timeZone:"Asia/Kolkata"})}</span>`;
-    } else if (d.dmsUploadDate) {
-      // Fallback for old records that only have date string
-      const parsed = new Date(d.dmsUploadDate + "T00:00:00+05:30");
-      dmsDateMs = parsed.getTime();
-      dmsDateDisplay = `<span class="small" style="white-space:nowrap">${parsed.toLocaleDateString("en-IN",{day:"2-digit",month:"short",year:"numeric",timeZone:"Asia/Kolkata"})}</span>`;
-    }
-
-    // Time taken: DMS assigned − submitted (using accurate timestamps)
-    let timeTakenDisplay = "—";
-    if (dmsDateMs && submittedTs) {
-      const submittedMs = submittedTs.toDate ? submittedTs.toDate().getTime() : new Date(submittedTs).getTime();
-      const diffMs = dmsDateMs - submittedMs;
-      if (diffMs >= 0) {
-        const totalMins = Math.floor(diffMs / 60000);
-        const days  = Math.floor(totalMins / (60 * 24));
-        const hours = Math.floor((totalMins % (60 * 24)) / 60);
-        const mins  = totalMins % 60;
-        let label = "";
-        if (days > 0)       label = `${days}d ${hours}h`;
-        else if (hours > 0) label = `${hours}h ${mins}m`;
-        else                label = `${mins}m`;
-        const color = days <= 3 ? "success" : days <= 7 ? "warning" : "danger";
-        timeTakenDisplay = `<span class="badge bg-${color} text-white" style="font-size:0.72rem;" title="Assigned: ${new Date(dmsDateMs).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})}&#10;Submitted: ${submittedTs.toDate ? submittedTs.toDate().toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}) : '—'}">${label}</span>`;
-      }
-    }
-
-    return `
-    <tr class="mydoc-row" data-id="${d.id}" data-cat="${d.categoryName || ""}" data-status="${d.status || ""}">
-      <td class="fw-semibold text-primary" style="white-space:nowrap">${d.submissionRefNo || "Draft"}</td>
-      <td style="max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${d.documentTitle || ""}">${d.documentTitle || "—"}</td>
-      <td><span class="text-muted small">${d.categoryName || "—"}</span></td>
-      <td><span class="small" style="white-space:nowrap">${toIST(submittedTs)}</span></td>
-      <td class="fw-semibold text-success" style="white-space:nowrap">${d.officialDocNumber || `<span class="text-muted">—</span>`}</td>
-      <td>${dmsDateDisplay}</td>
-      <td>${timeTakenDisplay}</td>
-      <td>${statusBadge(d.status)}</td>
-      <td style="white-space:nowrap;padding:4px 6px">
-        <div class="action-btns">
-          <button class="btn-act-view view-doc-btn" data-id="${d.id}" title="View Details"><i class="bi bi-eye"></i></button>
-          ${d.fileUrl ? `<a class="btn-act-open" href="${d.fileUrl}" target="_blank" title="Open Document"><i class="bi bi-paperclip"></i></a>` : `<span class="btn-act-view" style="opacity:0.25;cursor:default;" title="No attachment"><i class="bi bi-paperclip"></i></span>`}
-          ${d.fileUrl ? `<a class="btn-act-dl" href="${d.fileUrl}" download title="Download"><i class="bi bi-download"></i></a>` : ""}
-          ${["draft","returned_for_correction"].includes(d.status) ? `
-            <button class="btn-act-edit edit-doc-btn" data-id="${d.id}" title="Edit"><i class="bi bi-pencil"></i></button>` : ""}
-        </div>
-      </td>
-      <td style="min-width:280px;padding:6px 10px">${buildHorizontalTimeline(d)}</td>
-    </tr>`;
-  }).join("");
+  tbody.innerHTML = docs.map(d => buildUnifiedRow(d, {
+    rowAttrs: `class="mydoc-row" data-id="${d.id}" data-cat="${d.categoryName||""}" data-status="${d.status||""}"`,
+    showEdit: true,
+  })).join("");
 
   tbody.querySelectorAll(".view-doc-btn").forEach(b =>
     b.addEventListener("click", () => openDocModal(b.dataset.id)));
@@ -1377,6 +1301,98 @@ async function loadMyDocuments() {
   document.getElementById("myDocsSearch").oninput        = applyMyDocsFilters;
   document.getElementById("myDocsCatFilter").onchange    = applyMyDocsFilters;
   document.getElementById("myDocsStatusFilter").onchange = applyMyDocsFilters;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SHARED ROW HELPERS — identical columns across ALL doc tables / all roles
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Returns { dmsDisplay, timeTakenDisplay } for any doc object. */
+function calcDmsAndTime(d) {
+  const submittedTs = d.submittedAt || d.submissionDate;
+  let dmsDisplay = "—", dmsMs = null;
+
+  if (d.assignmentDate) {
+    const p = d.assignmentDate.toDate ? d.assignmentDate.toDate() : new Date(d.assignmentDate);
+    dmsMs = p.getTime();
+    dmsDisplay = `<span class="small" style="white-space:nowrap">${p.toLocaleString("en-IN",{day:"2-digit",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit",timeZone:"Asia/Kolkata"})}</span>`;
+  } else if (d.dmsUploadDate) {
+    const p = new Date(d.dmsUploadDate + "T00:00:00+05:30");
+    dmsMs = p.getTime();
+    dmsDisplay = `<span class="small" style="white-space:nowrap">${p.toLocaleDateString("en-IN",{day:"2-digit",month:"short",year:"numeric",timeZone:"Asia/Kolkata"})}</span>`;
+  }
+
+  let timeTakenDisplay = "—";
+  if (dmsMs && submittedTs) {
+    const sMs = submittedTs.toDate ? submittedTs.toDate().getTime() : new Date(submittedTs).getTime();
+    const diff = dmsMs - sMs;
+    if (diff >= 0) {
+      const totalMins = Math.floor(diff / 60000);
+      const days  = Math.floor(totalMins / 1440);
+      const hrs   = Math.floor((totalMins % 1440) / 60);
+      const mins  = totalMins % 60;
+      const lbl   = days > 0 ? `${days}d ${hrs}h` : hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
+      const col   = days <= 3 ? "success" : days <= 7 ? "warning" : "danger";
+      timeTakenDisplay = `<span class="badge bg-${col} text-white" style="font-size:0.72rem;">${lbl}</span>`;
+    }
+  }
+  return { dmsDisplay, timeTakenDisplay };
+}
+
+/**
+ * Builds the shared action-button cell for a document row.
+ * showAssignReturn: show Assign + Return buttons (MR / superadmin queue)
+ * showEdit: show Edit button (plant user own docs)
+ */
+function buildActionCell(d, { showAssignReturn = false, showEdit = false } = {}) {
+  const canAR = showAssignReturn && ["submitted","pending_with_mr","under_process","resubmitted"].includes(d.status);
+  return `<td class="doc-col-actions" style="padding:4px 6px">
+    <div class="action-btns">
+      <button class="btn-act-view view-doc-btn" data-id="${d.id}" title="View Details"><i class="bi bi-eye"></i></button>
+      ${d.fileUrl
+        ? `<a class="btn-act-open" href="${d.fileUrl}" target="_blank" title="Open Document"><i class="bi bi-paperclip"></i></a>
+           <a class="btn-act-dl" href="${d.fileUrl}" download title="Download"><i class="bi bi-download"></i></a>`
+        : `<span class="btn-act-view" style="opacity:0.25;cursor:default;" title="No attachment"><i class="bi bi-paperclip"></i></span>`}
+      ${canAR ? `<button class="btn-act-assign assign-btn" data-id="${d.id}" title="Assign DMS Number"><i class="bi bi-hash"></i></button>
+                 <button class="btn-act-return return-btn" data-id="${d.id}" title="Return for Correction"><i class="bi bi-arrow-return-left"></i></button>` : ""}
+      ${showEdit && ["draft","returned_for_correction"].includes(d.status)
+        ? `<button class="btn-act-edit edit-doc-btn" data-id="${d.id}" title="Edit"><i class="bi bi-pencil"></i></button>` : ""}
+    </div>
+  </td>`;
+}
+
+/**
+ * Builds one full <tr> for any document table with the GLOBAL column layout:
+ * Ref No | Doc No | Rev No | Title | Category | Plant/Dept | Submitted By |
+ * Submitted On | DMS No | DMS Assigned On | Time Taken | Status | Actions | Timeline
+ *
+ * opts.checkboxHtml : optional leading <td> for a checkbox (superadmin bulk)
+ * opts.showAssignReturn : show assign/return buttons
+ * opts.showEdit        : show edit button (plant user)
+ * opts.rowAttrs        : extra attributes for <tr> (e.g. data-id, data-cat)
+ */
+function buildUnifiedRow(d, opts = {}) {
+  const { dmsDisplay, timeTakenDisplay } = calcDmsAndTime(d);
+  const submittedTs = d.submittedAt || d.submissionDate;
+  const cbHtml = opts.checkboxHtml || "";
+
+  return `<tr ${opts.rowAttrs || ""}>
+    ${cbHtml}
+    <td class="doc-col-ref fw-semibold text-primary" style="white-space:nowrap">${d.submissionRefNo || "—"}</td>
+    <td class="doc-col-docno" style="white-space:nowrap">${d.documentNo || d.existingDocNo || "—"}</td>
+    <td class="doc-col-rev" style="white-space:nowrap">${d.revisionNo || d.existingRevNo || d.revision || "—"}</td>
+    <td class="doc-col-title" title="${(d.documentTitle||"").replace(/"/g,"&quot;")}">${d.documentTitle || "—"}</td>
+    <td class="doc-col-cat"><span class="text-muted small">${d.categoryName || "—"}</span></td>
+    <td class="doc-col-plant"><span class="small">${d.plantName || "—"}<br><span class="text-muted" style="font-size:0.75em">${d.departmentName || ""}</span></span></td>
+    <td class="doc-col-by"><span class="doc-col-by-cell" title="${(d.submittedByName||d.submittedByEmail||"").replace(/"/g,"&quot;")}">${d.submittedByName || d.submittedByEmail || "—"}</span></td>
+    <td class="doc-col-on"><span class="small" style="white-space:nowrap">${toIST(submittedTs)}</span></td>
+    <td class="doc-col-dms fw-semibold text-success" style="white-space:nowrap">${d.officialDocNumber || "—"}</td>
+    <td class="doc-col-dmsdate">${dmsDisplay}</td>
+    <td class="doc-col-time">${timeTakenDisplay}</td>
+    <td class="doc-col-status">${statusBadge(d.status)}</td>
+    ${buildActionCell(d, opts)}
+    <td class="doc-col-timeline" style="padding:4px 8px">${buildHorizontalTimeline(d)}</td>
+  </tr>`;
 }
 
 // ── Horizontal timeline builder (numbered circles, perfectly aligned) ─────────
@@ -1952,61 +1968,13 @@ function renderMRQueue() {
 
   const tbody = document.getElementById("mrTableBody");
   if (!docs.length) {
-    tbody.innerHTML = `<tr><td colspan="12" class="text-center py-4 text-muted">No documents in queue.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="15" class="text-center py-4 text-muted">No documents in queue.</td></tr>`;
     return;
   }
 
-  tbody.innerHTML = docs.map(d => {
-    const submittedTs = d.submittedAt || d.submissionDate;
-
-    // DMS assignment date + time taken (same logic as My Documents)
-    let mrDmsDate = "—", mrDmsMs = null;
-    if (d.assignmentDate) {
-      const p = d.assignmentDate.toDate ? d.assignmentDate.toDate() : new Date(d.assignmentDate);
-      mrDmsMs = p.getTime();
-      mrDmsDate = `<span class="small" style="white-space:nowrap">${p.toLocaleString("en-IN",{day:"2-digit",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit",timeZone:"Asia/Kolkata"})}</span>`;
-    } else if (d.dmsUploadDate) {
-      const p = new Date(d.dmsUploadDate + "T00:00:00+05:30");
-      mrDmsMs = p.getTime();
-      mrDmsDate = `<span class="small">${p.toLocaleDateString("en-IN",{day:"2-digit",month:"short",year:"numeric",timeZone:"Asia/Kolkata"})}</span>`;
-    }
-    let mrTimeTaken = "—";
-    if (mrDmsMs && submittedTs) {
-      const sMs = submittedTs.toDate ? submittedTs.toDate().getTime() : new Date(submittedTs).getTime();
-      const diff = mrDmsMs - sMs;
-      if (diff >= 0) {
-        const totalMins = Math.floor(diff / 60000);
-        const days = Math.floor(totalMins / 1440), hrs = Math.floor((totalMins % 1440) / 60), mins = totalMins % 60;
-        const lbl = days > 0 ? `${days}d ${hrs}h` : hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
-        mrTimeTaken = `<span class="badge bg-${days <= 3 ? "success" : days <= 7 ? "warning" : "danger"} text-white" style="font-size:0.72rem;">${lbl}</span>`;
-      }
-    }
-
-    return `
-    <tr>
-      <td class="fw-semibold text-primary" style="white-space:nowrap">${d.submissionRefNo || "—"}</td>
-      <td style="max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${d.documentTitle||""}">${d.documentTitle || "—"}</td>
-      <td><span class="text-muted small">${d.categoryName || "—"}</span></td>
-      <td><span class="small">${d.plantName || "—"}<br><span class="text-muted">${d.departmentName || ""}</span></span></td>
-      <td>${d.submittedByName || "—"}</td>
-      <td><span class="small" style="white-space:nowrap">${toIST(submittedTs)}</span></td>
-      <td class="fw-semibold text-success" style="white-space:nowrap">${d.officialDocNumber || "—"}</td>
-      <td>${mrDmsDate}</td>
-      <td>${mrTimeTaken}</td>
-      <td>${statusBadge(d.status)}</td>
-      <td style="white-space:nowrap;padding:4px 6px">
-        <div class="action-btns">
-          <button class="btn-act-view view-doc-btn" data-id="${d.id}" title="View Details"><i class="bi bi-eye"></i></button>
-          ${d.fileUrl ? `<a class="btn-act-open" href="${d.fileUrl}" target="_blank" title="Open Document"><i class="bi bi-paperclip"></i></a>` : `<span class="btn-act-view" style="opacity:0.25;cursor:default;" title="No attachment"><i class="bi bi-paperclip"></i></span>`}
-          ${d.fileUrl ? `<a class="btn-act-dl" href="${d.fileUrl}" download title="Download"><i class="bi bi-download"></i></a>` : ""}
-          ${["submitted","pending_with_mr","under_process","resubmitted"].includes(d.status) ? `
-            <button class="btn-act-assign assign-btn" data-id="${d.id}" title="Assign DMS Number"><i class="bi bi-hash"></i></button>
-            <button class="btn-act-return return-btn" data-id="${d.id}" title="Return for Correction"><i class="bi bi-arrow-return-left"></i></button>` : ""}
-        </div>
-      </td>
-      <td style="min-width:260px;padding:4px 8px">${buildHorizontalTimeline(d)}</td>
-    </tr>`;
-  }).join("");
+  tbody.innerHTML = docs.map(d => buildUnifiedRow(d, {
+    showAssignReturn: true,
+  })).join("");
 
   tbody.querySelectorAll(".view-doc-btn").forEach(b =>
     b.addEventListener("click", () => openDocModal(b.dataset.id)));
@@ -2074,7 +2042,7 @@ async function loadMRAllDocs() {
   // Show spinner in whichever table body is currently visible
   ["mrAllTableBody","mrAllViewTableBody"].forEach(id => {
     const el = document.getElementById(id);
-    if (el) el.innerHTML = `<tr><td colspan="12" class="text-center py-4 text-muted">
+    if (el) el.innerHTML = `<tr><td colspan="15" class="text-center py-4 text-muted">
       <span class="spinner-border spinner-border-sm me-2"></span>Loading all documents…</td></tr>`;
   });
 
@@ -2090,7 +2058,7 @@ async function loadMRAllDocs() {
     console.error("[MR-AllDocs] load error:", err);
     ["mrAllTableBody","mrAllViewTableBody"].forEach(id => {
       const el = document.getElementById(id);
-      if (el) el.innerHTML = `<tr><td colspan="12" class="text-center py-4 text-danger">Error: ${err.message}</td></tr>`;
+      if (el) el.innerHTML = `<tr><td colspan="15" class="text-center py-4 text-danger">Error: ${err.message}</td></tr>`;
     });
   }
 }
@@ -2151,11 +2119,31 @@ function renderMRAllDocs() {
 
   tbody.innerHTML = slice.length
     ? slice.map(d => buildMRAllRow(d)).join("")
-    : `<tr><td colspan="12" class="text-center py-4 text-muted">No documents found.</td></tr>`;
+    : `<tr><td colspan="15" class="text-center py-4 text-muted">No documents found.</td></tr>`;
 
-  // Wire view buttons
+  // Wire view buttons + superadmin checkboxes
   tbody.querySelectorAll(".view-doc-btn").forEach(b =>
     b.addEventListener("click", () => openDocModal(b.dataset.id)));
+  if (isSuperadmin()) {
+    const delBtn = document.getElementById("mrAllDeleteBtn");
+    const badge  = document.getElementById("mrAllSelectedBadge");
+    const sel    = new Set();
+    tbody.querySelectorAll(".row-cb-mrall").forEach(cb => {
+      cb.addEventListener("change", () => {
+        cb.checked ? sel.add(cb.dataset.id) : sel.delete(cb.dataset.id);
+        if (delBtn) { delBtn.disabled = sel.size === 0; }
+        if (badge)  { badge.textContent = sel.size; badge.style.display = sel.size ? "" : "none"; }
+      });
+    });
+    document.getElementById("mrAllMasterCb")?.addEventListener("change", e => {
+      tbody.querySelectorAll(".row-cb-mrall").forEach(cb => {
+        cb.checked = e.target.checked;
+        e.target.checked ? sel.add(cb.dataset.id) : sel.delete(cb.dataset.id);
+      });
+      if (delBtn) delBtn.disabled = sel.size === 0;
+      if (badge)  { badge.textContent = sel.size; badge.style.display = sel.size ? "" : "none"; }
+    });
+  }
 
   // Info + pagination
   const info = document.getElementById("mrAllTableInfo");
@@ -2174,35 +2162,11 @@ function renderMRAllDocs() {
 }
 
 function buildMRAllRow(d) {
-  const submittedTs = d.submittedAt || d.submissionDate;
-  let dmsDate = "—";
-  if (d.assignmentDate) {
-    const p = d.assignmentDate.toDate ? d.assignmentDate.toDate() : new Date(d.assignmentDate);
-    dmsDate = p.toLocaleDateString("en-IN",{day:"2-digit",month:"short",year:"numeric",timeZone:"Asia/Kolkata"});
-  } else if (d.dmsUploadDate) {
-    dmsDate = d.dmsUploadDate;
-  }
-  // NO delete button — read-only tab
-  return `<tr>
-    <td class="fw-semibold text-primary" style="white-space:nowrap">${d.submissionRefNo || "—"}</td>
-    <td style="max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${(d.documentTitle||"").replace(/"/g,"&quot;")}">${d.documentTitle || "—"}</td>
-    <td><span class="text-muted small">${d.categoryName || "—"}</span></td>
-    <td><span class="small">${d.plantName || "—"}</span></td>
-    <td><span class="small">${d.departmentName || "—"}</span></td>
-    <td>${d.submittedByName || "—"}</td>
-    <td><span class="small" style="white-space:nowrap">${toIST(submittedTs)}</span></td>
-    <td class="fw-semibold text-success">${d.officialDocNumber || "—"}</td>
-    <td>${dmsDate}</td>
-    <td>${statusBadge(d.status)}</td>
-    <td style="white-space:nowrap;padding:4px 6px">
-      <div class="action-btns">
-        <button class="btn-act-view view-doc-btn" data-id="${d.id}" title="View Details"><i class="bi bi-eye"></i></button>
-        ${d.fileUrl ? `<a class="btn-act-open" href="${d.fileUrl}" target="_blank" title="Open Document"><i class="bi bi-paperclip"></i></a>` : `<span class="btn-act-view" style="opacity:0.25;cursor:default;" title="No attachment"><i class="bi bi-paperclip"></i></span>`}
-        ${d.fileUrl ? `<a class="btn-act-dl" href="${d.fileUrl}" download title="Download"><i class="bi bi-download"></i></a>` : ""}
-      </div>
-    </td>
-    <td style="min-width:260px;padding:4px 8px">${buildHorizontalTimeline(d)}</td>
-  </tr>`;
+  // Read-only tab — no assign/return, no delete; uses unified layout
+  const cbHtml = isSuperadmin()
+    ? `<td style="width:36px"><input type="checkbox" class="row-cb-mrall" data-id="${d.id}"></td>`
+    : "";
+  return buildUnifiedRow(d, { checkboxHtml: cbHtml });
 }
 
 async function loadMRAllView() {
@@ -2254,11 +2218,31 @@ function renderMRAllDocsView() {
   const tbody = document.getElementById("mrAllViewTableBody");
   if (!tbody) return;
   tbody.innerHTML = slice.length
-    ? slice.map(d => buildMRAllRow(d, "mrAllViewTableBody")).join("")
-    : `<tr><td colspan="12" class="text-center py-4 text-muted">No documents found.</td></tr>`;
+    ? slice.map(d => buildMRAllRow(d)).join("")
+    : `<tr><td colspan="15" class="text-center py-4 text-muted">No documents found.</td></tr>`;
 
   tbody.querySelectorAll(".view-doc-btn").forEach(b =>
     b.addEventListener("click", () => openDocModal(b.dataset.id)));
+  if (isSuperadmin()) {
+    const delBtn = document.getElementById("mrAllViewDeleteBtn");
+    const badge  = document.getElementById("mrAllViewSelectedBadge");
+    const sel    = new Set();
+    tbody.querySelectorAll(".row-cb-mrall").forEach(cb => {
+      cb.addEventListener("change", () => {
+        cb.checked ? sel.add(cb.dataset.id) : sel.delete(cb.dataset.id);
+        if (delBtn) delBtn.disabled = sel.size === 0;
+        if (badge)  { badge.textContent = sel.size; badge.style.display = sel.size ? "" : "none"; }
+      });
+    });
+    document.getElementById("mrAllViewMasterCb")?.addEventListener("change", e => {
+      tbody.querySelectorAll(".row-cb-mrall").forEach(cb => {
+        cb.checked = e.target.checked;
+        e.target.checked ? sel.add(cb.dataset.id) : sel.delete(cb.dataset.id);
+      });
+      if (delBtn) delBtn.disabled = sel.size === 0;
+      if (badge)  { badge.textContent = sel.size; badge.style.display = sel.size ? "" : "none"; }
+    });
+  }
 
   const info = document.getElementById("mrAllViewTableInfo");
   if (info) info.textContent = `Showing ${(_mrAllTabPage-1)*MR_ALL_PAGE+1}–${Math.min(_mrAllTabPage*MR_ALL_PAGE,total)} of ${total}`;
@@ -2868,10 +2852,21 @@ function openWipeModal(mode) {
   const titles = {
     docs:  "Wipe All Documents",
     full:  "Full App Reset",
+    fresh: "Make App Fresh",
   };
   const descs = {
     docs: "This will permanently delete <strong>ALL documents</strong>, their uploaded files in Firebase Storage, and all activity logs. The reference counter will be reset to 0. <br><br>Plants, departments, users, and categories are NOT affected.",
     full: "This will permanently delete <strong>ALL documents, plants, departments, and categories</strong>. User accounts and system settings (email, branding) are preserved. <br><br>Use this to start the app completely fresh.",
+    fresh: `<div class="alert alert-danger py-2 mb-3"><i class="bi bi-exclamation-triangle-fill me-2"></i><strong>This action cannot be undone.</strong></div>
+This will permanently delete:<br>
+<ul class="mt-2 mb-2">
+  <li>All submitted <strong>documents</strong> &amp; uploaded files</li>
+  <li>All <strong>activity logs</strong></li>
+  <li>All <strong>notifications</strong></li>
+  <li>All <strong>notification queue</strong> entries</li>
+  <li>The document <strong>reference counter</strong> (reset to 0)</li>
+</ul>
+<strong class="text-success">Preserved:</strong> Users, plants, departments, categories, and all system settings (branding, email config, retention policy, digest config).`,
   };
   document.getElementById("wipeModalTitle").textContent = titles[mode] || "Confirm Wipe";
   document.getElementById("wipeModalDesc").innerHTML   = descs[mode]  || "";
@@ -2926,23 +2921,34 @@ async function executeWipe() {
     await wipeCollection("notificationQueue");
     // 3. Reset ref counter
     await setDoc(doc(db, "appSettings", "refCounter"), { lastSeq: 0 }, { merge: true });
-    // 4. Full reset: also wipe master data
-    if (mode === "full") {
+
+    if (mode === "fresh") {
+      // Fresh App: also wipe notifications collection + any digest cache
+      await wipeCollection("notifications");
+      await wipeCollection("digestCache");
+      // Preserve: appSettings, users, plants, departments, documentCategories
+    } else if (mode === "full") {
+      // Full reset: also wipe master data
       await wipeCollection("plants");
       await wipeCollection("departments");
       await wipeCollection("categories");
       await wipeCollection("documentNumberRegistry");
     }
-    // 5. Write audit log
+
+    // 4. Write audit log (fresh mode writes its own entry after clearing logs)
+    const activityType = mode === "full" ? "full_app_reset"
+                       : mode === "fresh" ? "make_app_fresh"
+                       : "wipe_documents";
     await addDoc(collection(db, "activityLogs"), {
-      activity:    mode === "full" ? "full_app_reset" : "wipe_documents",
+      activity:    activityType,
       performedBy: auth.currentUser.uid,
       docsDeleted,
       timestamp:   serverTimestamp(),
     });
 
     bootstrap.Modal.getInstance(document.getElementById("wipeModal")).hide();
-    showToast(`✅ Wipe complete: ${docsDeleted} docs deleted.`, "success");
+    const modeLabel = mode === "fresh" ? "App made fresh" : "Wipe complete";
+    showToast(`✅ ${modeLabel}: ${docsDeleted} document(s) deleted.`, "success");
     loadDashboard();
   } catch(e) {
     console.error("Wipe error:", e);
@@ -2957,8 +2963,9 @@ let _dangerZoneInitialized = false;
 function setupDangerZone() {
   if (_dangerZoneInitialized) return;
   _dangerZoneInitialized = true;
-  document.getElementById("wipeDocsBtn")?.addEventListener("click", () => openWipeModal("docs"));
-  document.getElementById("wipeAllBtn")?.addEventListener("click",  () => openWipeModal("full"));
+  document.getElementById("wipeDocsBtn")?.addEventListener("click",  () => openWipeModal("docs"));
+  document.getElementById("wipeAllBtn")?.addEventListener("click",   () => openWipeModal("full"));
+  document.getElementById("wipeFreshBtn")?.addEventListener("click", () => openWipeModal("fresh"));
   document.getElementById("confirmWipeBtn")?.addEventListener("click", executeWipe);
   document.getElementById("saveRetentionBtn")?.addEventListener("click", saveRetentionSettings);
   document.getElementById("runRetentionNowBtn")?.addEventListener("click", runRetentionNow);
