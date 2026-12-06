@@ -981,56 +981,82 @@ async function loadDashboard() {
   const snap = await getDocs(constraints.length ? query(q, ...constraints) : q);
   allDocuments = snap.docs.map(d => ({ id: d.id, ...d.data() }));
 
-  // Filter client-side (no index required)
+  // Base filter: remove deleted
   allDocuments = allDocuments.filter(d => d.status !== "deleted");
-  if (filters.status === "__awaiting_mr") {
-    allDocuments = allDocuments.filter(d => ["submitted","pending_with_mr","resubmitted","under_process"].includes(d.status));
-  }
-  if (filters.status === "__in_process") {
-    allDocuments = allDocuments.filter(d => ["under_process","returned_for_correction"].includes(d.status));
-  }
-  if (filters.status === "__numbered") {
-    allDocuments = allDocuments.filter(d => {
-      if (!["completed","number_assigned","closed"].includes(d.status)) return false;
-      if (d.isExistingDocument) return !!d.assignedRevNo;
-      return !!d.officialDocNumber;
-    });
-  }
+
+  // Apply non-status context filters (plant / dept / category)
   if (filters.plantId)      allDocuments = allDocuments.filter(d => d.plantId === filters.plantId);
   if (filters.departmentId) allDocuments = allDocuments.filter(d => d.departmentId === filters.departmentId);
   if (filters.categoryId)   allDocuments = allDocuments.filter(d => d.categoryId === filters.categoryId);
 
-  // Sort client-side by date desc (support both old submissionDate and new submittedAt)
+  // Sort client-side by date desc
   allDocuments.sort((a, b) => {
     const da = (a.submittedAt || a.submissionDate)?.toMillis?.() || 0;
     const db2 = (b.submittedAt || b.submissionDate)?.toMillis?.() || 0;
     return db2 - da;
   });
 
-  // Date range filter (client-side)
-  let filtered = allDocuments;
+  // Date range filter
   if (filters.dateFrom || filters.dateTo) {
-    filtered = allDocuments.filter(doc => {
-      if (!doc.submissionDate) return false;
-      const d = doc.submissionDate.toDate();
+    allDocuments = allDocuments.filter(doc => {
+      const ts = doc.submittedAt || doc.submissionDate;
+      if (!ts) return false;
+      const d = ts.toDate ? ts.toDate() : new Date(ts.seconds * 1000);
       if (filters.dateFrom && d < new Date(filters.dateFrom)) return false;
       if (filters.dateTo && d > new Date(filters.dateTo + "T23:59:59")) return false;
       return true;
     });
   }
   if (filters.month) {
-    filtered = filtered.filter(doc => {
-      if (!doc.submissionDate) return false;
-      const d = doc.submissionDate.toDate();
+    allDocuments = allDocuments.filter(doc => {
+      const ts = doc.submittedAt || doc.submissionDate;
+      if (!ts) return false;
+      const d = ts.toDate ? ts.toDate() : new Date(ts.seconds * 1000);
       return (d.getMonth() + 1) === parseInt(filters.month);
     });
   }
 
-  allDocuments = filtered;
+  // KPIs & charts always use the full context-filtered set (no status filter)
+  // so stats reflect the real picture regardless of which card is active
+  updateKPIs(allDocuments);
+  updateCharts(allDocuments);
 
-  updateKPIs(filtered);
-  updateCharts(filtered);
-  renderDocTable(filtered);
+  // Status filter applies only to the table
+  let tableDoc = allDocuments;
+  if (filters.status === "__awaiting_mr") {
+    tableDoc = allDocuments.filter(d => ["submitted","pending_with_mr","resubmitted","under_process"].includes(d.status));
+  } else if (filters.status === "__in_process") {
+    tableDoc = allDocuments.filter(d => ["under_process","returned_for_correction"].includes(d.status));
+  } else if (filters.status === "__numbered") {
+    tableDoc = allDocuments.filter(d => {
+      if (!["completed","number_assigned","closed"].includes(d.status)) return false;
+      if (d.isExistingDocument) return !!d.assignedRevNo;
+      return !!d.officialDocNumber;
+    });
+  } else if (filters.status && !filters.status.startsWith("__")) {
+    tableDoc = allDocuments.filter(d => d.status === filters.status);
+  }
+
+  renderDocTable(_chartDrillFilter ? applyChartDrillInline(tableDoc) : tableDoc);
+}
+
+function applyChartDrillInline(docs) {
+  if (!_chartDrillFilter) return docs;
+  const { field, value } = _chartDrillFilter;
+  return docs.filter(d => {
+    if (field === "__mrNumbered")   return !!d.officialDocNumber;
+    if (field === "plantName")      return d.plantName === value;
+    if (field === "departmentName") return d.departmentName === value;
+    if (field === "categoryName")   return d.categoryName === value;
+    if (field === "statusLabel")    return statusLabel(d.status) === value;
+    if (field === "month")          return (() => {
+      const ts = d.submittedAt || d.submissionDate;
+      if (!ts) return false;
+      const dt = ts.toDate ? ts.toDate() : new Date(ts.seconds * 1000);
+      return dt.toLocaleString("en-IN", { month:"short", year:"2-digit" }) === value;
+    })();
+    return true;
+  });
 }
 
 function getActiveFilters() {
@@ -1147,27 +1173,8 @@ function renderChartFilterBadge() {
 }
 
 function applyChartDrill(docs) {
-  if (!_chartDrillFilter) {
-    renderDocTable(docs);
-    return;
-  }
-  const { field, value } = _chartDrillFilter;
-  const filtered = docs.filter(d => {
-    if (field === "__mrNumbered")  return !!d.officialDocNumber;
-    if (field === "plantName")     return d.plantName === value;
-    if (field === "departmentName") return d.departmentName === value;
-    if (field === "categoryName")  return d.categoryName === value;
-    if (field === "statusLabel")   return statusLabel(d.status) === value;
-    if (field === "month")         return (() => {
-      const ts = d.submittedAt || d.submissionDate;
-      if (!ts) return false;
-      const dt = ts.toDate ? ts.toDate() : new Date(ts.seconds * 1000);
-      return dt.toLocaleString("en-IN", { month:"short", year:"2-digit" }) === value;
-    })();
-    return true;
-  });
+  const filtered = applyChartDrillInline(docs);
   renderDocTable(filtered);
-  // Scroll to table
   document.getElementById("docTable")?.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
