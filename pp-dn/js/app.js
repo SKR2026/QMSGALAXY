@@ -1380,7 +1380,7 @@ function buildUnifiedRow(d, opts = {}) {
     ${cbHtml}
     <td class="doc-col-ref fw-semibold text-primary" style="white-space:nowrap">${d.submissionRefNo || "—"}</td>
     <td class="doc-col-docno" style="white-space:nowrap">${d.documentNo || d.existingDocNo || "—"}</td>
-    <td class="doc-col-rev" style="white-space:nowrap">${d.revisionNo || d.existingRevNo || d.revision || "—"}</td>
+    <td class="doc-col-rev" style="white-space:nowrap">${d.revisionNo || d.existingRevNo || d.revision || d.documentRevision || "—"}</td>
     <td class="doc-col-title" title="${(d.documentTitle||"").replace(/"/g,"&quot;")}">${d.documentTitle || "—"}</td>
     <td class="doc-col-cat"><span class="text-muted small">${d.categoryName || "—"}</span></td>
     <td class="doc-col-plant"><span class="small">${d.plantName || "—"}<br><span class="text-muted" style="font-size:0.75em">${d.departmentName || ""}</span></span></td>
@@ -2923,10 +2923,10 @@ async function executeWipe() {
     await setDoc(doc(db, "appSettings", "refCounter"), { lastSeq: 0 }, { merge: true });
 
     if (mode === "fresh") {
-      // Fresh App: also wipe notifications collection + any digest cache
+      // Fresh App: also wipe notifications + notificationLogs
       await wipeCollection("notifications");
-      await wipeCollection("digestCache");
-      // Preserve: appSettings, users, plants, departments, documentCategories
+      await wipeCollection("notificationLogs");
+      // Preserve: appSettings, users, plants, departments, documentCategories, categories
     } else if (mode === "full") {
       // Full reset: also wipe master data
       await wipeCollection("plants");
