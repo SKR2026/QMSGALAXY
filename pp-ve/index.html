@@ -2889,7 +2889,7 @@ function settingsHTML() {
       </div>
     </div>
 
-    <div class="card">
+    <div class="card" style="margin-bottom:16px">
       <div class="card-header"><h3>🔐 Biometric Login</h3></div>
       <div class="card-body">
         ${!bioSupported ? `
@@ -2916,8 +2916,127 @@ function settingsHTML() {
         `}
       </div>
     </div>
+
+    <!-- Notification Settings — SA can edit URL+secret; all roles can test connection -->
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-header" style="display:flex;align-items:center;justify-content:space-between">
+        <h3>📧 Notification Settings</h3>
+        <span id="notif-cfg-status" style="font-size:12px"></span>
+      </div>
+      <div class="card-body">
+        ${(()=>{
+          const cfg = S.notifConfig || {};
+          const url    = (cfg.notifFunctionUrl || '').trim();
+          const hasUrl = !!url;
+          const statusDot = hasUrl
+            ? `<span style="color:#16a34a;font-weight:600">✅ Configured</span>`
+            : `<span style="color:#dc2626;font-weight:600">❌ Not configured</span>`;
+          return `
+          <div style="margin-bottom:14px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <div style="font-size:13px;color:var(--gray-500)">Cloud Function status: ${statusDot}</div>
+            ${hasUrl ? `<div style="font-size:12px;color:var(--gray-400);word-break:break-all">${url}</div>` : ''}
+          </div>
+          ${isSA() ? `
+          <div style="display:grid;gap:12px;margin-bottom:14px">
+            <div>
+              <label style="font-size:12px;font-weight:600;color:var(--gray-600);display:block;margin-bottom:4px">Cloud Function URL</label>
+              <input id="settings-notif-url" type="url" class="form-control"
+                placeholder="https://vems-email-now-XXXXXXXX.asia-south1.run.app"
+                value="${cfg.notifFunctionUrl || ''}"
+                style="font-size:13px;font-family:monospace"/>
+            </div>
+            <div>
+              <label style="font-size:12px;font-weight:600;color:var(--gray-600);display:block;margin-bottom:4px">VEMS Secret</label>
+              <div style="position:relative">
+                <input id="settings-notif-secret" type="password" class="form-control"
+                  placeholder="Your VEMS_SECRET value"
+                  value="${cfg.vemsSecret || ''}"
+                  style="font-size:13px;font-family:monospace;padding-right:44px"/>
+                <button onclick="(()=>{const i=document.getElementById('settings-notif-secret');i.type=i.type==='password'?'text':'password'})()"
+                  style="position:absolute;right:8px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;font-size:16px;padding:4px" title="Show/hide">👁</button>
+              </div>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+            <button class="btn btn-primary" onclick="saveNotifConfig()" style="font-size:13px">💾 Save</button>
+            <button class="btn btn-secondary" onclick="testNotifConnection()" style="font-size:13px">🔌 Test Connection</button>
+          </div>
+          ` : `
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+            <button class="btn btn-secondary" onclick="testNotifConnection()" style="font-size:13px">🔌 Test Connection</button>
+          </div>
+          `}
+          <div id="notif-test-result" style="margin-top:10px;font-size:13px"></div>`;
+        })()}
+      </div>
+    </div>
   </div>`;
 }
+
+// ── Save notification config from Settings page ───────────────────────────────
+window.saveNotifConfig = async function() {
+  const url    = (document.getElementById('settings-notif-url')?.value    || '').trim().replace(/\/$/, '');
+  const secret = (document.getElementById('settings-notif-secret')?.value || '').trim();
+  const resultEl = document.getElementById('notif-test-result');
+
+  if (!url) { showToast('Enter Cloud Function URL', 'error'); return; }
+  if (!secret) { showToast('Enter VEMS Secret', 'error'); return; }
+
+  // Update in-memory + localStorage
+  S.notifConfig = { ...(S.notifConfig || {}), notifFunctionUrl: url, vemsSecret: secret };
+  localStorage.setItem('vems_notif_config', JSON.stringify(S.notifConfig));
+
+  // Save to Firestore (both locations that getCloudFnConfig() reads from)
+  try {
+    await Promise.all([
+      setDoc(doc(db, 'vems_settings', 'notifConfig'), {
+        notifFunctionUrl: url, vemsSecret: secret,
+        updatedAt: serverTimestamp(), updatedBy: S.user?.email,
+      }, { merge: true }),
+      setDoc(doc(db, 'vems_settings', 'data'), {
+        notifFunctionUrl: url, vemsSecret: secret,
+        updatedAt: serverTimestamp(), updatedBy: S.user?.email,
+      }, { merge: true }),
+    ]);
+    showToast('✅ Notification settings saved', 'success');
+    if (resultEl) resultEl.innerHTML = `<span style="color:#16a34a">✅ Saved successfully. Click "Test Connection" to verify.</span>`;
+    navigate('settings'); // refresh the card to show new URL
+  } catch(e) {
+    console.error('[saveNotifConfig]', e);
+    showToast('Save failed: ' + e.message, 'error');
+    if (resultEl) resultEl.innerHTML = `<span style="color:#dc2626">❌ Save failed: ${e.message}</span>`;
+  }
+};
+
+// ── Test Cloud Function connection from Settings page ─────────────────────────
+window.testNotifConnection = async function() {
+  const resultEl = document.getElementById('notif-test-result');
+  if (resultEl) resultEl.innerHTML = `<span style="color:#d97706">⏳ Testing connection…</span>`;
+
+  const cfg = S.notifConfig || {};
+  const url    = (cfg.notifFunctionUrl || '').trim().replace(/\/$/, '');
+  const secret = (cfg.vemsSecret || '').trim();
+
+  if (!url) {
+    if (resultEl) resultEl.innerHTML = `<span style="color:#dc2626">❌ Cloud Function URL not configured. ${isSA() ? 'Enter it above and save first.' : 'Ask your Superadmin to configure it.'}</span>`;
+    return;
+  }
+
+  try {
+    const res = await fetch(`${url}/health`, {
+      headers: secret ? { 'x-internal-secret': secret } : {},
+    });
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (resultEl) resultEl.innerHTML = `<span style="color:#16a34a">✅ Connected! Cloud Function is online. IST: ${data.istTime || '—'}</span>`;
+      showToast('✅ Cloud Function connected', 'success');
+    } else {
+      if (resultEl) resultEl.innerHTML = `<span style="color:#dc2626">❌ Server returned HTTP ${res.status}. Check the URL and secret.</span>`;
+    }
+  } catch(e) {
+    if (resultEl) resultEl.innerHTML = `<span style="color:#dc2626">❌ Failed to reach Cloud Function: ${e.message}. Check the URL is correct and the service is running.</span>`;
+  }
+};
 
 // ── ACCOUNTS DASHBOARD ────────────────────────────────────────────
 function accountsDashboardHTML(ackFilter) {
