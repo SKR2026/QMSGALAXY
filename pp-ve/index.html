@@ -3064,8 +3064,10 @@ function accountsDashboardHTML(ackFilter) {
   const listColor = filter==='all' ? '#1a56a0' : filter==='logged' ? '#16a34a' : '#d97706';
   const listCount = listExps.length;
 
-  const unnotifiedCount = allExps.filter(e => !e.acctNotified).length;
-  const notifiedCount   = allExps.filter(e =>  e.acctNotified).length;
+  const unnotifiedCount  = allExps.filter(e => !e.acctNotified).length;
+  const notifiedCount    = allExps.filter(e =>  e.acctNotified).length;
+  const erpLoggedExps    = allExps.filter(e => e.erpAck?.loggedInERP === true);
+  const unackedErpCount  = erpLoggedExps.filter(e => !e.acctAcknowledged).length;
 
   return `<div class="page" style="padding:16px">
     <div style="margin-bottom:16px;display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:10px">
@@ -3086,6 +3088,11 @@ function accountsDashboardHTML(ackFilter) {
         ${notifiedCount > 0 ? `<button class="btn btn-secondary btn-sm" onclick="sendBulkAccountsNotification({forceAll:true})"
           title="Resend notification for ALL entries, including those already notified" style="padding:6px 10px;font-size:12px">
           🔄 Resend All
+        </button>` : ''}
+        ${isAccounts() && erpLoggedExps.length > 0 ? `<button class="btn btn-success btn-sm" onclick="sendErpAcknowledgement()"
+          title="Send acknowledgement email to bill submitters for all ERP-logged entries not yet acknowledged"
+          style="padding:6px 14px;font-size:13px;background:#16a34a;border-color:#16a34a;color:#fff">
+          ✅ Send Acknowledgement${unackedErpCount > 0 ? ` <span style='background:rgba(255,255,255,0.25);border-radius:10px;padding:1px 7px;font-size:11px;font-weight:700;margin-left:4px'>${unackedErpCount} new</span>` : ' (Resend)'}
         </button>` : ''}
       </div>
     </div>
@@ -3123,7 +3130,8 @@ function accountsDashboardHTML(ackFilter) {
             return `<button id="btn-bulk-notif" class="btn btn-primary btn-sm" onclick="sendBulkAccountsNotification()" style="font-size:12px;padding:5px 12px" title="Send one consolidated mail covering all un-notified entries. Already-notified entries are skipped.">
               📧 Send Notification${unnotified > 0 ? ` <span style='background:rgba(255,255,255,0.3);border-radius:10px;padding:1px 6px;font-size:10px;font-weight:700'>${unnotified} new</span>` : ''}
             </button>
-            ${unnotified < allExps.length && allExps.length > 0 ? `<button class="btn btn-secondary btn-sm" onclick="sendBulkAccountsNotification({forceAll:true})" style="font-size:11px;padding:4px 10px" title="Resend notification for ALL entries, including already-notified ones">🔄 Resend All</button>` : ''}`;
+            ${unnotified < allExps.length && allExps.length > 0 ? `<button class="btn btn-secondary btn-sm" onclick="sendBulkAccountsNotification({forceAll:true})" style="font-size:11px;padding:4px 10px" title="Resend notification for ALL entries, including already-notified ones">🔄 Resend All</button>` : ''}
+            ${isAccounts() && erpLoggedExps.length > 0 ? `<button class="btn btn-sm" onclick="sendErpAcknowledgement()" style="font-size:11px;padding:4px 10px;background:#16a34a;border-color:#16a34a;color:#fff" title="Send acknowledgement to bill submitters for ERP-logged entries">✅ Send Ack${unackedErpCount>0?' ('+unackedErpCount+')':''}</button>` : ''}`;
           })()}
         </div>
       </div>
@@ -7659,6 +7667,152 @@ async function _markExpensesNotified(ids) {
     );
   }
   await Promise.allSettled(batch);
+}
+
+// ── ERP Acknowledgement — notify bill submitters that accounts has processed their bills ──
+window.sendErpAcknowledgement = async function(opts = {}) {
+  const { forceAll = false } = opts;
+  const allExps = S.expenses;
+  const eligible = allExps.filter(e =>
+    e.erpAck?.loggedInERP === true && (forceAll || !e.acctAcknowledged)
+  );
+
+  if (!eligible.length) {
+    showToast('No ERP-logged entries to acknowledge.', 'info'); return;
+  }
+
+  // Group by submitter email
+  const bySubmitter = {};
+  eligible.forEach(e => {
+    const email = (e.enteredBy || '').trim().toLowerCase();
+    if (!email) return;
+    if (!bySubmitter[email]) bySubmitter[email] = [];
+    bySubmitter[email].push(e);
+  });
+
+  const submitters = Object.keys(bySubmitter);
+  if (!submitters.length) {
+    showToast('No submitter emails found on these entries.', 'warning'); return;
+  }
+
+  const { url, secret } = getCloudFnConfig();
+  if (!url) { showToast('Cloud Function URL not configured. Go to Settings → Notification Settings.', 'error'); return; }
+
+  const btn = document.querySelector('[onclick="sendErpAcknowledgement()"]');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Sending…'; }
+
+  let idToken = '';
+  try { idToken = await auth.currentUser?.getIdToken(true) || ''; } catch(_) {}
+
+  let successCount = 0, failCount = 0;
+
+  for (const email of submitters) {
+    const entries = bySubmitter[email];
+    const htmlBody = buildAckHtml({ submitterEmail: email, entries, ackedBy: S.user?.email || '' });
+    const subject = `✅ VEMS — Your ${entries.length} Bill${entries.length > 1 ? 's' : ''} Processed by Accounts`;
+
+    try {
+      const res = await fetch(`${url}/api/bulk-ack-notify`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${idToken}`,
+          ...(secret ? { 'x-internal-secret': secret } : {}),
+        },
+        body: JSON.stringify({ recipient: email, subject, htmlBody,
+          entryCount: entries.length, ackedBy: S.user?.email || '' }),
+      });
+      if (res.ok) {
+        successCount++;
+        // Mark acknowledged in Firestore
+        const batch = entries.map(e =>
+          updateDoc(doc(db, 'vems_expenses', e.id), { acctAcknowledged: true, acctAcknowledgedAt: serverTimestamp() })
+            .catch(() => {})
+        );
+        await Promise.allSettled(batch);
+        entries.forEach(e => { e.acctAcknowledged = true; });
+      } else {
+        failCount++;
+        console.warn('[AckNotif] failed for', email, res.status);
+      }
+    } catch(err) {
+      failCount++;
+      console.warn('[AckNotif] fetch error for', email, err.message);
+    }
+  }
+
+  if (btn) { btn.disabled = false; btn.textContent = '✅ Send Acknowledgement'; }
+
+  if (successCount > 0 && failCount === 0)
+    showToast(`✅ Acknowledgement sent to ${successCount} submitter${successCount>1?'s':''}!`, 'success');
+  else if (successCount > 0)
+    showToast(`Sent to ${successCount}, failed for ${failCount}. Check console.`, 'warning');
+  else
+    showToast('Acknowledgement failed. Check Cloud Function logs.', 'error');
+
+  render();
+};
+
+// Build acknowledgement email HTML
+function buildAckHtml({ submitterEmail, entries, ackedBy }) {
+  const name = submitterEmail.replace(/@.*/, '');
+  const totalAmt = entries.reduce((s, e) => s + (e.amount || 0) + (e.gst || 0), 0);
+  const rows = entries.map(e => {
+    const veh = S.vehicles.find(v => v.id === e.vehicleId);
+    const plant = S.plants.find(p => p.id === e.plantId);
+    return `<tr>
+      <td style="padding:8px 12px;border-bottom:1px solid #f3f4f6;white-space:nowrap">${fmtDate(e.date)}</td>
+      <td style="padding:8px 12px;border-bottom:1px solid #f3f4f6;font-weight:600">${veh?.regNo || '—'}</td>
+      <td style="padding:8px 12px;border-bottom:1px solid #f3f4f6">${plant?.code || '—'}</td>
+      <td style="padding:8px 12px;border-bottom:1px solid #f3f4f6">${e.category || '—'}</td>
+      <td style="padding:8px 12px;border-bottom:1px solid #f3f4f6">${e.vendor || '—'}</td>
+      <td style="padding:8px 12px;border-bottom:1px solid #f3f4f6">${e.invoiceNo || '—'}</td>
+      <td style="padding:8px 12px;border-bottom:1px solid #f3f4f6;text-align:right">${fmtR((e.amount||0)+(e.gst||0))}</td>
+      <td style="padding:8px 12px;border-bottom:1px solid #f3f4f6;color:#16a34a;font-weight:600">${e.erpAck?.erpRef || '✅ Logged'}</td>
+    </tr>`;
+  }).join('');
+
+  const nowIST = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
+
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body style="margin:0;padding:0;background:#f3f4f6;font-family:Arial,sans-serif">
+  <div style="max-width:680px;margin:24px auto;background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,.08)">
+    <div style="background:#16a34a;padding:28px 32px">
+      <div style="font-size:22px;font-weight:800;color:#fff;margin-bottom:4px">✅ Bills Processed by Accounts</div>
+      <div style="font-size:13px;color:rgba(255,255,255,.85)">VEMS — ERP Acknowledgement</div>
+    </div>
+    <div style="padding:28px 32px">
+      <p style="font-size:14px;color:#374151;margin:0 0 16px">Dear <strong>${name}</strong>,</p>
+      <p style="font-size:14px;color:#374151;margin:0 0 20px">
+        Your <strong>${entries.length} bill${entries.length>1?'s':''}</strong> have been received and logged in ERP by the accounts department.
+        Total value: <strong>${fmtR(totalAmt)}</strong>.
+      </p>
+      <table style="width:100%;border-collapse:collapse;font-size:12px">
+        <thead><tr style="background:#f9fafb">
+          <th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Date</th>
+          <th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Vehicle</th>
+          <th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Plant</th>
+          <th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Category</th>
+          <th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Vendor</th>
+          <th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Invoice</th>
+          <th style="padding:8px 12px;text-align:right;border-bottom:2px solid #e5e7eb">Amount</th>
+          <th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">ERP Ref</th>
+        </tr></thead>
+        <tbody>${rows}</tbody>
+        <tfoot><tr style="background:#f0fdf4">
+          <td colspan="6" style="padding:10px 12px;font-weight:700;font-size:13px;color:#16a34a">Total</td>
+          <td style="padding:10px 12px;font-weight:800;font-size:13px;color:#16a34a;text-align:right">${fmtR(totalAmt)}</td>
+          <td></td>
+        </tr></tfoot>
+      </table>
+      <p style="font-size:12px;color:#9ca3af;margin:20px 0 0">
+        Processed by: <strong>${ackedBy}</strong> · ${nowIST}
+      </p>
+    </div>
+    <div style="background:#f9fafb;padding:14px 32px;text-align:center;font-size:11px;color:#9ca3af;border-top:1px solid #e5e7eb">
+      VEMS — Vehicle Expense Management System · This is an automated notification
+    </div>
+  </div>
+</body></html>`;
 }
 
 // Mailto fallback for bulk notification
