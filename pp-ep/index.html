@@ -5145,6 +5145,7 @@ function pgResults() {
   setHtml('vPgAct',
     '<button class="b bg bsm" onclick="expXls()">📊 Export Excel</button>'+
     '<button class="b bg bsm" onclick="expResultPdf()">📄 Export PDF</button>'+
+    '<button class="b bam bsm" onclick="reevalResults()">🔄 Re-evaluate Results</button>'+
     '<button class="b '+(pubStatus?'bd_':'bs')+' bsm" onclick="quickPublishToggle()">'+pubLabel+'</button>'
   );
   setHtml('vPgCnt',loading());
@@ -5348,6 +5349,215 @@ function finalizeAttempt(attId) {
     })
     .then(function(){ closeMo(); toast('Attempt finalized and added to Results.','ok'); pgResults(); })
     .catch(function(e){ toast('Error: '+e.message,'er'); });
+}
+
+// ── RE-EVALUATE RESULTS against the latest question bank ───────────────
+// Use after correcting wrong MCQ answer keys (old questions deleted, corrected ones
+// re-uploaded). Each completed attempt is re-scored using the CURRENT active
+// questions. Questions are matched by id first, else by question text; the
+// candidate's chosen option is matched by option TEXT (so re-ordered / re-numbered
+// options are handled). Shows a preview first; nothing is saved until you click Apply.
+var _reev = null;
+function reNorm(s){
+  return String(s==null?'':s).replace(/<[^>]*>/g,' ').replace(/&nbsp;/gi,' ').toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu,' ').replace(/\s+/g,' ').trim();
+}
+function reJac(a,b){
+  var A=a.split(' '),B=b.split(' '),sa={},i,inter=0,uni=0;
+  A.forEach(function(w){sa[w]=1;});
+  var sb={}; B.forEach(function(w){sb[w]=1;});
+  for(i in sa){uni++; if(sb[i])inter++;}
+  for(i in sb){ if(!sa[i])uni++; }
+  return uni?inter/uni:0;
+}
+function reCreated(q){ return (q.createdAt&&q.createdAt.seconds)||0; }
+function reFindCurrent(oldQ, ctx){
+  if(ctx.active[oldQ.id]) return {q:ctx.active[oldQ.id], how:'same'};
+  var key=reNorm(oldQ.text||oldQ.question||'');
+  var c=ctx.byText[key]||[];
+  if(c.length){
+    c=c.slice().sort(function(x,y){
+      var dx=(x.department===oldQ.department)?1:0, dy=(y.department===oldQ.department)?1:0;
+      return (dy-dx)||(reCreated(y)-reCreated(x));
+    });
+    return {q:c[0], how:'text'};
+  }
+  var best=null,bs=0;
+  ctx.list.forEach(function(q){
+    if(oldQ.department && q.department && q.department!==oldQ.department && q.department!=='ALL_DEPARTMENTS') return;
+    var s=reJac(key, reNorm(q.text||q.question||''));
+    if(s>bs){bs=s;best=q;}
+  });
+  if(best && bs>=0.85) return {q:best, how:'fuzzy'};
+  return {q:null, how:''};
+}
+function reEvalAttempt(a, ex, allQ, ctx){
+  var aq=a.assignedQuestions||[], ans=a.answers||{};
+  var newAq=[], newAns={}, marks=0, max=0, unres=0, fuzzy=0, remapped=0, notes=[];
+  aq.forEach(function(item){
+    var oldQ=allQ[item.questionId];
+    var uaIds=ans[item.questionId]||[];
+    var f=oldQ?reFindCurrent(oldQ,ctx):{q:null};
+    var cur=f.q;
+    if(!cur){
+      // No active replacement. Keep the old question & its key as-is (flagged).
+      newAq.push(item); if(item.questionId in ans) newAns[item.questionId]=uaIds;
+      unres++;
+      if(oldQ){
+        var qm0=oldQ.marks||2; max+=qm0;
+        var ca0=(oldQ.correctAnswers||[]).slice().sort();
+        if(ca0.length && JSON.stringify(uaIds.slice().sort())===JSON.stringify(ca0)) marks+=qm0;
+      }
+      return;
+    }
+    if(f.how==='fuzzy') fuzzy++;
+    if(cur.id!==item.questionId) remapped++;
+    var snap=item.shuffledOptions||(oldQ&&oldQ.options)||[];
+    var snapText={}; snap.forEach(function(o){ snapText[o.id]=reNorm(o.text); });
+    var curByText={}; (cur.options||[]).forEach(function(o){ curByText[reNorm(o.text)]=o; });
+    var curById={};   (cur.options||[]).forEach(function(o){ curById[o.id]=o; });
+    var mapped=[];
+    uaIds.forEach(function(id){
+      var t=snapText[id], o=(t!==undefined)?curByText[t]:undefined;
+      if(!o && curById[id]){ o=curById[id]; fuzzy++; }
+      if(o) mapped.push(o.id);
+    });
+    var sOpts=snap.map(function(o){
+      var m=curByText[reNorm(o.text)];
+      return m?{id:m.id,text:m.text}:o;
+    });
+    newAq.push(Object.assign({},item,{questionId:cur.id,shuffledOptions:sOpts}));
+    if(uaIds.length||(item.questionId in ans)) newAns[cur.id]=mapped;
+    var qm=cur.marks||2; max+=qm;
+    var ca=(cur.correctAnswers||[]).slice().sort();
+    if(ca.length && JSON.stringify(mapped.slice().sort())===JSON.stringify(ca)) marks+=qm;
+  });
+  var totalMarks=max>0?max:(ex.totalMarks||100);
+  var pct=totalMarks>0?Math.round(marks/totalMarks*1000)/10:0;
+  var passScore=ex.passingMarks||CFG.passScore;
+  var result=pct>=passScore?'pass':'fail';
+  var changed = marks!==a.marksObtained || totalMarks!==a.totalMarks || pct!==a.percentage || result!==a.result;
+  return {marks:marks,totalMarks:totalMarks,pct:pct,result:result,changed:changed,remapped:remapped,
+          unres:unres,fuzzy:fuzzy,newAq:newAq,newAns:newAns};
+}
+function reevalResults(){
+  var atts=window._ra||[];
+  if(!atts.length){ toast('No completed results to re-evaluate.','er'); return; }
+  openMo('🔄 Re-evaluate Results','<div style="text-align:center;padding:30px;color:var(--tx3)">⏳ Loading latest question bank…</div>',
+    [{lbl:'Close',cls:'b bg',fn:'closeMo()'}]);
+  Promise.all([DB().collection('questions').get(), DB().collection('exams').get()]).then(function(res){
+    var allQ={}, ctx={active:{},byText:{},list:[]}, exams={}, topics={};
+    res[0].docs.forEach(function(d){
+      var q=Object.assign({id:d.id},d.data());
+      allQ[d.id]=q;
+      if(q.topic) topics[q.topic]=1;
+      if(q.isActive!==false){
+        ctx.active[d.id]=q; ctx.list.push(q);
+        var k=reNorm(q.text||q.question||'');
+        (ctx.byText[k]=ctx.byText[k]||[]).push(q);
+      }
+    });
+    res[1].docs.forEach(function(d){ exams[d.id]=d.data(); });
+    window._reD={allQ:allQ,ctx:ctx,exams:exams};
+    var usedEx={}; atts.forEach(function(a){ usedEx[a.examId]=1; });
+    var exOpts='<option value="">All exams</option>'+Object.keys(usedEx).map(function(id){
+      var e=exams[id]||{}; return '<option value="'+esc(id)+'">'+esc((e.name||id)+(e.examNumber?' ('+e.examNumber+')':''))+'</option>';
+    }).join('');
+    var tpOpts='<option value="">All topics</option>'+Object.keys(topics).sort().map(function(t){
+      return '<option value="'+esc(t)+'">'+esc(t)+'</option>';}).join('');
+    var st='width:100%;padding:8px;border:1px solid var(--bd);border-radius:7px;background:var(--bg3);color:var(--tx);font-size:13px;margin:4px 0 12px';
+    setHtml('vMoBd',
+      '<div style="font-size:12px;color:var(--tx2);margin-bottom:12px">Choose what to re-evaluate. Leave everything blank to re-evaluate <b>all '+atts.length+'</b> loaded results. Filters combine (AND).</div>'+
+      '<label style="font-size:12px;font-weight:600">Employee code(s) — one or several, separated by comma/space</label>'+
+      '<input id="reEmp" placeholder="e.g. 10234, 10456" style="'+st+'">'+
+      '<label style="font-size:12px;font-weight:600">Topic (results whose exam is on this topic, or that include its questions)</label>'+
+      '<select id="reTopic" style="'+st+'">'+tpOpts+'</select>'+
+      '<label style="font-size:12px;font-weight:600">Exam</label>'+
+      '<select id="reExam" style="'+st+'">'+exOpts+'</select>');
+    setHtml('vMoFt','<button class="b bg" onclick="closeMo()">Close</button><button class="b bp" onclick="reevalRun()">Preview changes →</button>');
+  }).catch(function(e){ setHtml('vMoBd', errB(esc(e.message))); });
+}
+function reevalRun(){
+  var D=window._reD; if(!D) return;
+  var allQ=D.allQ, ctx=D.ctx, exams=D.exams;
+  var emps=(val('reEmp')||'').toUpperCase().split(/[\s,;]+/).filter(Boolean);
+  var topic=val('reTopic'), examId=val('reExam');
+  var atts=(window._ra||[]).filter(function(a){
+    if(emps.length && emps.indexOf(String(a.employeeCode||'').toUpperCase())<0) return false;
+    if(examId && a.examId!==examId) return false;
+    if(topic){
+      var ex=exams[a.examId]||{};
+      var hit=(ex.selectedTopic||ex.topic)===topic ||
+        (a.assignedQuestions||[]).some(function(i){ var q=allQ[i.questionId]; return q && q.topic===topic; });
+      if(!hit) return false;
+    }
+    return true;
+  });
+  if(!atts.length){ toast('No results match the selected filters.','er'); return; }
+  {
+    var changes=[], stats={checked:atts.length,changed:0,p2f:0,f2p:0,unres:0,fuzzy:0};
+    atts.forEach(function(a){
+      if(!(a.assignedQuestions||[]).length) return;
+      var r=reEvalAttempt(a, exams[a.examId]||{}, allQ, ctx);
+      if(r.unres) stats.unres++;
+      if(r.fuzzy) stats.fuzzy++;
+      if(!r.changed && !r.remapped) return;
+      if(r.changed){
+        stats.changed++;
+        if(a.result==='pass'&&r.result==='fail') stats.p2f++;
+        if(a.result==='fail'&&r.result==='pass') stats.f2p++;
+      }
+      changes.push({a:a,r:r});
+    });
+    _reev={changes:changes};
+    var shown=changes.filter(function(c){return c.r.changed;});
+    var rows=shown.map(function(c){
+      var a=c.a,r=c.r, ex=exams[a.examId]||{};
+      var flag=[]; if(r.unres) flag.push(r.unres+' Q not in new bank'); if(r.fuzzy) flag.push(r.fuzzy+' approx match');
+      return '<tr><td class="tc">'+esc(a.employeeCode||'—')+'</td><td class="tn">'+esc(a.candidateName||'—')+'</td>'+
+        '<td style="font-size:12px">'+esc((ex.name||'—').substring(0,26))+'</td>'+
+        '<td>'+(a.marksObtained||0)+'/'+(a.totalMarks||0)+' ('+(a.percentage||0)+'%) '+esc((a.result||'').toUpperCase())+'</td>'+
+        '<td style="font-weight:700">'+r.marks+'/'+r.totalMarks+' ('+r.pct+'%) '+r.result.toUpperCase()+'</td>'+
+        '<td style="font-size:11px;color:var(--am)">'+esc(flag.join(', '))+'</td></tr>';
+    }).join('');
+    var summary='<div style="font-size:13px;line-height:1.7;margin-bottom:12px">'+
+      '<b>'+stats.checked+'</b> result(s) checked · <b>'+stats.changed+'</b> score change(s) · '+
+      '<span style="color:var(--gn)"><b>'+stats.f2p+'</b> Fail → Pass</span> · '+
+      '<span style="color:var(--rd)"><b>'+stats.p2f+'</b> Pass → Fail</span>'+
+      (stats.unres?'<br><span style="color:var(--am)">⚠ '+stats.unres+' attempt(s) contain question(s) with no matching active question — those were scored with the old key. Re-upload them and run again.</span>':'')+
+      (stats.fuzzy?'<br><span style="color:var(--am)">⚠ '+stats.fuzzy+' attempt(s) include approximate matches — review them.</span>':'')+
+      '<br><span style="color:var(--tx3);font-size:12px">Nothing is saved until you click Apply. Original marks/answers are backed up on each attempt.</span></div>';
+    setHtml('vMoBd', summary+'<div class="tw"><table><thead><tr><th>Code</th><th>Name</th><th>Exam</th><th>Old</th><th>New</th><th>Notes</th></tr></thead><tbody>'+
+      (rows||noRows(6,'No score changes — these results already match the latest question bank.'))+'</tbody></table></div>');
+    var btns=[{lbl:'← Back',cls:'b bg',fn:'reevalResults()'},{lbl:'Close',cls:'b bg',fn:'closeMo()'}];
+    if(changes.length) btns.unshift({lbl:'✔ Apply to '+changes.length+' attempt(s)',cls:'b bs',fn:'applyReeval()'});
+    setHtml('vMoFt', btns.map(function(b){return '<button class="'+b.cls+'" onclick="'+b.fn+'">'+b.lbl+'</button>';}).join(''));
+  }
+}
+function applyReeval(){
+  if(!_reev||!_reev.changes.length) return;
+  if(!confirm('Update '+_reev.changes.length+' result(s) with the re-evaluated scores?')) return;
+  var list=_reev.changes.slice(), uid=(window.CURRENT_USER&&CURRENT_USER.uid)||'';
+  var chunks=[], i;
+  for(i=0;i<list.length;i+=200) chunks.push(list.slice(i,i+200));
+  setHtml('vMoBd','<div style="text-align:center;padding:30px;color:var(--tx3)">⏳ Saving…</div>'); setHtml('vMoFt','');
+  chunks.reduce(function(p,chunk){
+    return p.then(function(){
+      var b=DB().batch();
+      chunk.forEach(function(c){
+        var a=c.a,r=c.r;
+        var upd={marksObtained:r.marks,totalMarks:r.totalMarks,percentage:r.pct,result:r.result,
+          assignedQuestions:r.newAq,answers:r.newAns,
+          reevaluatedAt:firebase.firestore.FieldValue.serverTimestamp(),reevaluatedBy:uid};
+        if(!a.reevalBackup) upd.reevalBackup={marksObtained:a.marksObtained||0,totalMarks:a.totalMarks||0,
+          percentage:a.percentage||0,result:a.result||'',assignedQuestions:a.assignedQuestions||[],answers:a.answers||{}};
+        b.update(DB().collection('attempts').doc(a.id), upd);
+      });
+      return b.commit();
+    });
+  }, Promise.resolve()).then(function(){
+    _reev=null; closeMo(); toast(list.length+' result(s) updated.','ok'); pgResults();
+  }).catch(function(e){ toast('Error: '+e.message,'er'); closeMo(); });
 }
 
 function rSwitchTab(tab) {
