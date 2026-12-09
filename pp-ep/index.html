@@ -5146,6 +5146,7 @@ function pgResults() {
     '<button class="b bg bsm" onclick="expXls()">📊 Export Excel</button>'+
     '<button class="b bg bsm" onclick="expResultPdf()">📄 Export PDF</button>'+
     '<button class="b bam bsm" onclick="reevalResults()">🔄 Re-evaluate Results</button>'+
+    '<button class="b bp bsm" onclick="aiAnalysis()">🤖 AI Analysis</button>'+
     '<button class="b '+(pubStatus?'bd_':'bs')+' bsm" onclick="quickPublishToggle()">'+pubLabel+'</button>'
   );
   setHtml('vPgCnt',loading());
@@ -5558,6 +5559,270 @@ function applyReeval(){
   }, Promise.resolve()).then(function(){
     _reev=null; closeMo(); toast(list.length+' result(s) updated.','ok'); pgResults();
   }).catch(function(e){ toast('Error: '+e.message,'er'); closeMo(); });
+}
+
+
+// ── 🤖 AI ANALYSIS — built-in (no external AI service, no data leaves the app) ──
+// Analyses completed exams in a chosen period and writes a report: key findings,
+// trends, weak topics, suspect questions/answer keys, plant & department comparison,
+// performers, and recommendations. Can be exported to PDF.
+var _aiM = null;
+function aiIso(d){ var m=d.getMonth()+1, dd=d.getDate(); return d.getFullYear()+'-'+(m<10?'0':'')+m+'-'+(dd<10?'0':'')+dd; }
+function aiFmt(d){ return d.toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'}); }
+function aiDateOf(a){ var t=a.submittedAt||a.startedAt; if(!t) return null; try{ return t.toDate?t.toDate():new Date(t); }catch(e){ return null; } }
+function aiAvg(a){ return a.length? a.reduce(function(s,x){return s+x;},0)/a.length : 0; }
+function aiMed(a){ if(!a.length) return 0; var b=a.slice().sort(function(x,y){return x-y;}), m=Math.floor(b.length/2); return b.length%2?b[m]:(b[m-1]+b[m])/2; }
+function aiSd(a){ if(a.length<2) return 0; var m=aiAvg(a); return Math.sqrt(aiAvg(a.map(function(x){return (x-m)*(x-m);}))); }
+function aiR1(x){ return Math.round(x*10)/10; }
+function aiTxt(s,n){ s=String(s==null?'':s).replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim(); return n&&s.length>n? s.substring(0,n-1)+'…' : s; }
+
+function aiAnalysis(){
+  var atts=window._ra||[];
+  if(!atts.length){ toast('No completed results to analyse.','er'); return; }
+  var exams=window._re||{}, usedEx={}, plants={}, depts={};
+  atts.forEach(function(a){ usedEx[a.examId]=1; if(a.plantLocation) plants[a.plantLocation]=1; if(a.department) depts[a.department]=1; });
+  var opt=function(v,t){ return '<option value="'+esc(v)+'">'+esc(t)+'</option>'; };
+  var exOpts=opt('','All exams')+Object.keys(usedEx).map(function(id){ var e=exams[id]||(window._rexAll||{})[id]||{}; return opt(id,(e.name||id)+(e.examNumber?' ('+e.examNumber+')':'')); }).join('');
+  var plOpts=opt('','All plants')+Object.keys(plants).sort().map(function(p){return opt(p,p);}).join('');
+  var dpOpts=opt('','All departments')+Object.keys(depts).sort().map(function(p){return opt(p,p);}).join('');
+  var now=new Date(), first=new Date(now.getFullYear(),now.getMonth(),1);
+  var st='width:100%;padding:8px;border:1px solid var(--bd);border-radius:7px;background:var(--bg3);color:var(--tx);font-size:13px;margin:4px 0 12px;box-sizing:border-box';
+  var pb='class="b bg bxs" style="margin-right:6px" ';
+  openMo('🤖 AI Analysis — exams in a period',
+    '<div style="font-size:12px;color:var(--tx2);margin-bottom:12px">Pick the period (by exam submission date). The analysis is generated inside the app — no data is sent anywhere.</div>'+
+    '<div style="display:flex;gap:12px"><div style="flex:1"><label style="font-size:12px;font-weight:600">From</label><input type="date" id="aiFrom" value="'+aiIso(first)+'" style="'+st+'"></div>'+
+    '<div style="flex:1"><label style="font-size:12px;font-weight:600">To</label><input type="date" id="aiTo" value="'+aiIso(now)+'" style="'+st+'"></div></div>'+
+    '<div style="margin:-4px 0 14px"><button '+pb+'onclick="aiPreset(\'month\')">This month</button><button '+pb+'onclick="aiPreset(\'last\')">Last month</button>'+
+    '<button '+pb+'onclick="aiPreset(\'q\')">Last 3 months</button><button '+pb+'onclick="aiPreset(\'all\')">All time</button></div>'+
+    '<label style="font-size:12px;font-weight:600">Exam</label><select id="aiExam" style="'+st+'">'+exOpts+'</select>'+
+    (isSuperAdmin()?'<label style="font-size:12px;font-weight:600">Plant</label><select id="aiPlant" style="'+st+'">'+plOpts+'</select>':'')+
+    '<label style="font-size:12px;font-weight:600">Department</label><select id="aiDept" style="'+st+'">'+dpOpts+'</select>',
+    [{lbl:'Close',cls:'b bg',fn:'closeMo()'},{lbl:'🤖 Generate analysis',cls:'b bp',fn:'aiRun()'}]);
+}
+function aiPreset(k){
+  var n=new Date(), f, t=n;
+  if(k==='month'){ f=new Date(n.getFullYear(),n.getMonth(),1); }
+  else if(k==='last'){ f=new Date(n.getFullYear(),n.getMonth()-1,1); t=new Date(n.getFullYear(),n.getMonth(),0); }
+  else if(k==='q'){ f=new Date(n.getFullYear(),n.getMonth()-2,1); }
+  else { G('aiFrom').value=''; G('aiTo').value=''; return; }
+  G('aiFrom').value=aiIso(f); G('aiTo').value=aiIso(t);
+}
+
+function aiRun(){
+  var from=val('aiFrom'), to=val('aiTo'), examId=val('aiExam'), plant=G('aiPlant')?val('aiPlant'):'', dept=val('aiDept');
+  var fromD=from?new Date(from+'T00:00:00'):null, toD=to?new Date(to+'T23:59:59'):null;
+  if(fromD&&toD&&fromD>toD){ toast('"From" date is after "To" date.','er'); return; }
+  var atts=(window._ra||[]).filter(function(a){
+    var d=aiDateOf(a);
+    if((fromD||toD) && !d) return false;
+    if(fromD && d<fromD) return false;
+    if(toD && d>toD) return false;
+    if(examId && a.examId!==examId) return false;
+    if(plant && a.plantLocation!==plant) return false;
+    if(dept && a.department!==dept) return false;
+    return true;
+  });
+  if(!atts.length){ toast('No completed exams in that period / filter.','er'); return; }
+  setHtml('vMoBd','<div style="text-align:center;padding:36px;color:var(--tx3)">⏳ Analysing '+atts.length+' result(s)…</div>'); setHtml('vMoFt','');
+  DB().collection('questions').get().then(function(sn){
+    var allQ={}; sn.docs.forEach(function(d){ allQ[d.id]=Object.assign({id:d.id},d.data()); });
+    var f=[]; if(examId){ var ee=(window._re||{})[examId]||(window._rexAll||{})[examId]||{}; f.push('Exam: '+(ee.name||examId)); }
+    if(plant) f.push('Plant: '+plant); if(dept) f.push('Department: '+dept);
+    _aiM=aiCompute(atts, allQ, window._rexAll||window._re||{}, {from:fromD,to:toD,filters:f});
+    aiShow();
+  }).catch(function(e){ setHtml('vMoBd',errB(esc(e.message))); setHtml('vMoFt','<button class="b bg" onclick="closeMo()">Close</button>'); });
+}
+
+function aiGroup(atts, keyFn, nameFn){
+  var m={};
+  atts.forEach(function(a){ var k=keyFn(a)||'—'; var g=m[k]||(m[k]={key:k,name:nameFn?nameFn(k,a):k,n:0,pass:0,sum:0}); g.n++; if(a.result==='pass') g.pass++; g.sum+=(a.percentage||0); });
+  return Object.keys(m).map(function(k){ var g=m[k]; g.avg=aiR1(g.sum/g.n); g.rate=Math.round(g.pass/g.n*100); return g; });
+}
+
+function aiCompute(atts, allQ, exams, ctx){
+  var M={ctx:ctx, n:atts.length}, scores=atts.map(function(a){return a.percentage||0;});
+  M.pass=atts.filter(function(a){return a.result==='pass';}).length; M.fail=M.n-M.pass;
+  M.rate=Math.round(M.pass/M.n*100); M.avg=aiR1(aiAvg(scores)); M.med=aiR1(aiMed(scores)); M.sd=aiR1(aiSd(scores));
+  var byScore=atts.slice().sort(function(a,b){return (b.percentage||0)-(a.percentage||0);});
+  M.hi=byScore[0]; M.lo=byScore[byScore.length-1];
+  var emp={}; atts.forEach(function(a){ emp[a.employeeCode||a.candidateId||a.id]=1; }); M.people=Object.keys(emp).length;
+  var exSet={}; atts.forEach(function(a){ exSet[a.examId]=1; }); M.examCount=Object.keys(exSet).length;
+  var dates=atts.map(aiDateOf).filter(Boolean).sort(function(a,b){return a-b;});
+  M.first=dates[0]; M.last=dates[dates.length-1];
+  M.bands=[{l:'90–100%',min:90,max:101},{l:'80–89%',min:80,max:90},{l:'70–79%',min:70,max:80},{l:'60–69%',min:60,max:70},{l:'Below 60%',min:-1,max:60}].map(function(b){
+    b.n=scores.filter(function(s){return s>=b.min&&s<b.max;}).length; return b; });
+  M.byExam=aiGroup(atts,function(a){return a.examId;},function(k){var e=exams[k]||{};return (e.name||k)+(e.examNumber?' ('+e.examNumber+')':'');}).sort(function(a,b){return b.n-a.n;});
+  M.byPlant=aiGroup(atts,function(a){return a.plantLocation;}).sort(function(a,b){return b.avg-a.avg;});
+  M.byDept=aiGroup(atts,function(a){return a.department||(exams[a.examId]||{}).department;}).sort(function(a,b){return b.avg-a.avg;});
+  // trend: weekly for short periods, monthly otherwise
+  var spanDays=M.first?Math.round((M.last-M.first)/86400000):0, weekly=spanDays<=62, MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  var tr=aiGroup(atts,function(a){ var d=aiDateOf(a); if(!d) return '0'; if(weekly){ var w=new Date(d.getFullYear(),d.getMonth(),d.getDate()-d.getDay()); return aiIso(w); } return d.getFullYear()+'-'+(d.getMonth()<9?'0':'')+(d.getMonth()+1); },
+    function(k){ if(k==='0') return '—'; if(weekly){ var p=k.split('-'); return 'Week of '+p[2]+' '+MON[+p[1]-1]; } var q=k.split('-'); return MON[+q[1]-1]+' '+q[0]; });
+  M.trend=tr.sort(function(a,b){return a.key<b.key?-1:1;}); M.trendWeekly=weekly;
+  // candidates
+  var cm={}; atts.forEach(function(a){ var k=a.employeeCode||a.candidateId||a.id; var c=cm[k]||(cm[k]={code:a.employeeCode||'—',name:a.candidateName||'—',plant:a.plantLocation||'',list:[]}); c.list.push(a); });
+  var cands=Object.keys(cm).map(function(k){ var c=cm[k]; c.avg=aiR1(aiAvg(c.list.map(function(x){return x.percentage||0;}))); c.n=c.list.length; c.fails=c.list.filter(function(x){return x.result!=='pass';}).length; return c; });
+  M.top=cands.slice().sort(function(a,b){return b.avg-a.avg;}).slice(0,5);
+  M.bottom=cands.slice().sort(function(a,b){return a.avg-b.avg;}).slice(0,5);
+  M.failedPeople=cands.filter(function(c){return c.fails>0;}).length;
+  var imp=[]; cands.forEach(function(c){ if(c.list.length>=2){ var s=c.list.slice().sort(function(x,y){return (aiDateOf(x)||0)-(aiDateOf(y)||0);}); imp.push((s[s.length-1].percentage||0)-(s[0].percentage||0)); } });
+  M.repeat={n:imp.length, avgGain:aiR1(aiAvg(imp)), improved:imp.filter(function(x){return x>0;}).length};
+  // time taken
+  var tm=atts.map(function(a){ return (a.startedAt&&a.submittedAt)? (a.submittedAt.seconds-a.startedAt.seconds):0; });
+  var valid=tm.filter(function(x){return x>20;}); M.medTime=aiMed(valid);
+  var pt=[],ft=[]; atts.forEach(function(a,i){ if(tm[i]>20){ (a.result==='pass'?pt:ft).push(tm[i]); } });
+  M.avgTimePass=aiAvg(pt); M.avgTimeFail=aiAvg(ft);
+  M.fastHigh=[]; if(valid.length>=8){ atts.forEach(function(a,i){ if(tm[i]>20 && tm[i]<M.medTime*0.25 && (a.percentage||0)>=90) M.fastHigh.push({a:a,sec:tm[i]}); }); }
+  // question level
+  var qs={}, topics={};
+  atts.forEach(function(a){
+    var ans=a.answers||{};
+    (a.assignedQuestions||[]).forEach(function(it){
+      var q=allQ[it.questionId]; if(!q) return;
+      var s=qs[q.id]||(qs[q.id]={q:q,n:0,ok:0,skip:0,opt:{}});
+      var sel=ans[q.id]||[], ca=(q.correctAnswers||[]).slice().sort();
+      s.n++; var ok=ca.length&&JSON.stringify(sel.slice().sort())===JSON.stringify(ca);
+      if(ok) s.ok++; if(!sel.length) s.skip++;
+      var snap=it.shuffledOptions||q.options||[];
+      sel.forEach(function(id){ var o=snap.filter(function(x){return x.id===id;})[0]; var t=o?o.text:id; s.opt[t]=(s.opt[t]||0)+1; });
+    });
+  });
+  var qa=Object.keys(qs).map(function(k){ var s=qs[k]; s.acc=Math.round(s.ok/s.n*100);
+    var ctexts={}; (s.q.options||[]).forEach(function(o){ if((s.q.correctAnswers||[]).indexOf(o.id)>-1) ctexts[o.text]=1; });
+    var topW=null, topC=0; Object.keys(s.opt).forEach(function(t){ if(!ctexts[t] && s.opt[t]>topC){ topC=s.opt[t]; topW=t; } });
+    s.topWrong=topW; s.topWrongPct=Math.round(topC/s.n*100);
+    s.ctext=Object.keys(ctexts).join(' / ');
+    s.suspect = s.n>=5 && s.topWrongPct>=50 && s.topWrongPct>s.acc;
+    var tp=s.q.topic||'General'; var t=topics[tp]||(topics[tp]={name:tp,n:0,ok:0}); t.n+=s.n; t.ok+=s.ok; return s; });
+  M.qCount=qa.length;
+  M.hard=qa.filter(function(s){return s.n>=5&&s.acc<40&&!s.suspect;}).sort(function(a,b){return a.acc-b.acc;}).slice(0,10);
+  M.suspect=qa.filter(function(s){return s.suspect;}).sort(function(a,b){return b.topWrongPct-a.topWrongPct;}).slice(0,15);
+  M.easy=qa.filter(function(s){return s.n>=10&&s.acc>=97;}).length;
+  M.topics=Object.keys(topics).map(function(k){ var t=topics[k]; t.acc=Math.round(t.ok/t.n*100); return t; }).filter(function(t){return t.n>=5;}).sort(function(a,b){return a.acc-b.acc;});
+  M.insights=aiInsights(M); M.recs=aiRecs(M);
+  return M;
+}
+
+function aiInsights(M){
+  var L=[], add=function(t,x){ L.push({t:t,x:x}); };
+  var per=M.first&&M.last? aiFmt(M.first)+' – '+aiFmt(M.last) : '';
+  add('info', M.n+' exam attempt(s) by '+M.people+' employee(s) across '+M.examCount+' exam(s)'+(per?' ('+per+')':'')+'. Overall pass rate is '+M.rate+'% with an average score of '+M.avg+'% (median '+M.med+'%).');
+  if(M.rate>=85) add('good','Pass rate is strong ('+M.rate+'%). Most employees are meeting the required standard.');
+  else if(M.rate>=60) add('warn','Pass rate is moderate ('+M.rate+'%). '+M.fail+' attempt(s) failed — '+M.failedPeople+' employee(s) need support or a re-test.');
+  else add('bad','Pass rate is low ('+M.rate+'%). '+M.fail+' of '+M.n+' attempts failed — this points to a training gap or an exam that needs review.');
+  if(M.sd>=20) add('warn','Scores vary widely (standard deviation '+M.sd+' points): some employees score very high while others are far behind — training quality may be inconsistent.');
+  var best=function(a){return a.filter(function(g){return g.n>=3;});};
+  [['plant',M.byPlant],['department',M.byDept]].forEach(function(p){
+    var g=best(p[1]); if(g.length>=2){ var h=g[0], l=g[g.length-1]; if(h.avg-l.avg>=8) add('warn','Biggest gap by '+p[0]+': <b>'+esc(h.name)+'</b> leads ('+h.avg+'% avg, '+h.rate+'% pass) while <b>'+esc(l.name)+'</b> trails ('+l.avg+'% avg, '+l.rate+'% pass).'); }
+  });
+  var wt=M.topics.filter(function(t){return t.acc<60 && t.n>=10;}).slice(0,3);
+  if(wt.length) add('bad','Weak topics: '+wt.map(function(t){return '<b>'+esc(t.name)+'</b> ('+t.acc+'% correct)';}).join(', ')+'. Employees consistently struggle here.');
+  else if(M.topics.length) add('good','No topic is below 60% accuracy — knowledge is fairly even across topics.');
+  if(M.suspect.length) add('warn',M.suspect.length+' question(s) look like possible <b>wrong answer keys</b> — most candidates picked the same option that is not marked correct. Verify them in the question bank.');
+  if(M.hard.length) add('warn',M.hard.length+' question(s) were answered correctly by fewer than 40% of candidates — they may be too difficult, unclear or poorly taught.');
+  if(M.easy) add('info',M.easy+' question(s) were answered correctly by almost everyone (97%+) — they add little to separate strong from weak employees.');
+  if(M.trend.length>=2){ var a=M.trend[0], b=M.trend[M.trend.length-1], d=aiR1(b.avg-a.avg);
+    if(Math.abs(d)>=5) add(d>0?'good':'warn','Trend: average score moved from '+a.avg+'% ('+esc(a.name)+') to '+b.avg+'% ('+esc(b.name)+') — '+(d>0?'an improvement of ':'a drop of ')+Math.abs(d)+' points.');
+    else add('info','Trend: average score is steady across the period ('+a.avg+'% → '+b.avg+'%).'); }
+  if(M.repeat.n>=3) add(M.repeat.avgGain>0?'good':'info',M.repeat.n+' employee(s) attempted more than once; '+M.repeat.improved+' improved, average change '+(M.repeat.avgGain>0?'+':'')+M.repeat.avgGain+' points.');
+  if(M.avgTimePass&&M.avgTimeFail) add('info','Average time taken: passed '+aiMin(M.avgTimePass)+' vs failed '+aiMin(M.avgTimeFail)+'.');
+  if(M.fastHigh.length) add('warn',M.fastHigh.length+' attempt(s) scored 90%+ in under a quarter of the typical time — worth a quick integrity check (not proof of anything).');
+  return L;
+}
+function aiMin(s){ var m=Math.floor(s/60), r=Math.round(s%60); return m+'m '+(r<10?'0':'')+r+'s'; }
+function aiRecs(M){
+  var R=[];
+  var wt=M.topics.filter(function(t){return t.acc<60 && t.n>=10;}).slice(0,3);
+  if(wt.length) R.push('Run refresher training on: '+wt.map(function(t){return esc(t.name);}).join(', ')+'.');
+  var g=M.byDept.filter(function(x){return x.n>=3;}); if(g.length>=2){ var l=g[g.length-1]; if(l.rate<70) R.push('Give the <b>'+esc(l.name)+'</b> department targeted coaching (pass rate '+l.rate+'%).'); }
+  var p=M.byPlant.filter(function(x){return x.n>=3;}); if(p.length>=2){ var lp=p[p.length-1]; if(lp.rate<70) R.push('Review training delivery at <b>'+esc(lp.name)+'</b> (pass rate '+lp.rate+'%).'); }
+  if(M.suspect.length) R.push('Check the answer key of the '+M.suspect.length+' flagged question(s), then use 🔄 Re-evaluate Results if any key is corrected.');
+  if(M.hard.length) R.push('Rewrite or clarify the '+M.hard.length+' very hard question(s), or cover them again in training.');
+  if(M.failedPeople) R.push('Schedule a re-test for the '+M.failedPeople+' employee(s) who failed.');
+  if(M.top.length&&M.top[0].avg>=80) R.push('Recognise top performers and use them as mentors.');
+  if(M.fastHigh.length) R.push('Spot-check the unusually fast high-scoring attempts.');
+  if(!R.length) R.push('No urgent actions — keep monitoring results each period.');
+  return R;
+}
+
+// ── report HTML (mode 'ui' = inside the app modal, 'print' = PDF) ──
+function aiBuild(M, mode){
+  var P=mode==='print';
+  var C=P?{tx:'#111827',tx2:'#475569',tx3:'#64748b',bd:'#e2e8f0',bg:'#f8fafc',acc:'#1e3a8a',gn:'#166534',rd:'#991b1b',am:'#92400e',bar:'#3b82f6',gnbg:'#dcfce7',rdbg:'#fee2e2',ambg:'#fef3c7',blbg:'#eff6ff'}
+         :{tx:'var(--tx)',tx2:'var(--tx2)',tx3:'var(--tx3)',bd:'var(--bd)',bg:'var(--bg3)',acc:'var(--bl)',gn:'var(--gn)',rd:'var(--rd)',am:'var(--am)',bar:'var(--bl)',gnbg:'var(--gnbg)',rdbg:'var(--rdbg)',ambg:'rgba(245,158,11,.12)',blbg:'rgba(91,156,246,.10)'};
+  var sec=function(t){ return '<div style="font-size:13px;font-weight:800;color:'+C.acc+';margin:22px 0 8px;padding-bottom:5px;border-bottom:2px solid '+C.bd+';text-transform:uppercase;letter-spacing:.5px;page-break-after:avoid">'+t+'</div>'; };
+  var th='padding:6px 8px;text-align:left;font-size:10px;text-transform:uppercase;letter-spacing:.4px;color:'+C.tx3+';border-bottom:1px solid '+C.bd+';'+(P?'background:#f1f5f9;':'');
+  var td='padding:6px 8px;border-bottom:1px solid '+C.bd+';font-size:12px;color:'+C.tx+';vertical-align:top';
+  var tbl=function(heads,rows){ return '<table style="width:100%;border-collapse:collapse;margin-bottom:6px"><thead><tr>'+heads.map(function(h){return '<th style="'+th+'">'+h+'</th>';}).join('')+'</tr></thead><tbody>'+
+    (rows.length?rows.map(function(r){return '<tr style="page-break-inside:avoid">'+r.map(function(c){return '<td style="'+td+'">'+c+'</td>';}).join('')+'</tr>';}).join(''):'<tr><td colspan="'+heads.length+'" style="'+td+';color:'+C.tx3+';text-align:center">No data</td></tr>')+'</tbody></table>'; };
+  var bar=function(p,col){ return '<div style="background:'+C.bd+';border-radius:4px;height:9px;min-width:70px"><div style="width:'+Math.max(0,Math.min(100,p))+'%;height:9px;border-radius:4px;background:'+(col||C.bar)+'"></div></div>'; };
+  var col=function(p){ return p>=70?C.gn:(p>=50?C.am:C.rd); };
+  var stat=function(v,l,c){ return '<div style="flex:1;min-width:92px;background:'+C.blbg+';border:1px solid '+C.bd+';border-radius:9px;padding:10px 6px;text-align:center"><div style="font-size:22px;font-weight:800;color:'+(c||C.acc)+'">'+v+'</div><div style="font-size:9px;color:'+C.tx3+';text-transform:uppercase;letter-spacing:.5px;margin-top:2px">'+l+'</div></div>'; };
+  var h='';
+  h+='<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px">'+stat(M.n,'Attempts')+stat(M.people,'Employees')+stat(M.rate+'%','Pass rate',col(M.rate))+stat(M.avg+'%','Avg score')+stat(M.pass,'Passed',C.gn)+stat(M.fail,'Failed',C.rd)+'</div>';
+  // insights
+  h+=sec('🔎 Key findings');
+  var ic={good:['✅',C.gnbg,C.gn],warn:['⚠️',C.ambg,C.am],bad:['❗',C.rdbg,C.rd],info:['ℹ️',C.blbg,C.acc]};
+  h+=M.insights.map(function(i){ var s=ic[i.t]; return '<div style="display:flex;gap:9px;background:'+s[1]+';border-left:3px solid '+s[2]+';border-radius:6px;padding:8px 11px;margin-bottom:6px;font-size:12.5px;line-height:1.55;color:'+C.tx+';page-break-inside:avoid"><span>'+s[0]+'</span><span>'+i.x+'</span></div>'; }).join('');
+  h+=sec('✅ Recommended actions');
+  h+='<ol style="margin:0;padding-left:20px;font-size:12.5px;line-height:1.8;color:'+C.tx+'">'+M.recs.map(function(r){return '<li>'+r+'</li>';}).join('')+'</ol>';
+  // distribution
+  h+=sec('📊 Score distribution');
+  h+=tbl(['Score band','Attempts','Share',''],M.bands.map(function(b){ var p=Math.round(b.n/M.n*100); return [b.l,b.n,p+'%',bar(p,b.min>=60?C.gn:C.rd)]; }));
+  h+='<div style="font-size:11px;color:'+C.tx3+'">Highest: '+esc((M.hi.candidateName||'—')+' ('+(M.hi.percentage||0)+'%)')+' · Lowest: '+esc((M.lo.candidateName||'—')+' ('+(M.lo.percentage||0)+'%)')+' · Std. deviation '+M.sd+'</div>';
+  // trend
+  if(M.trend.length>=2){ h+=sec('📈 Trend ('+(M.trendWeekly?'weekly':'monthly')+')');
+    h+=tbl([M.trendWeekly?'Week':'Month','Attempts','Pass rate','Avg score',''],M.trend.map(function(t){return [esc(t.name),t.n,t.rate+'%',t.avg+'%',bar(t.avg,col(t.avg))];})); }
+  // groups
+  var grp=function(arr,label){ return tbl([label,'Attempts','Pass rate','Avg score',''],arr.map(function(g){return [esc(g.name),g.n,g.rate+'%',g.avg+'%',bar(g.avg,col(g.avg))];})); };
+  h+=sec('🏭 By plant'); h+=grp(M.byPlant,'Plant');
+  h+=sec('🏢 By department'); h+=grp(M.byDept,'Department');
+  h+=sec('📝 By exam'); h+=grp(M.byExam,'Exam');
+  // topics
+  h+=sec('🎯 Topic performance (weakest first)');
+  h+=tbl(['Topic','Answers','Correct',''],M.topics.map(function(t){return [esc(t.name),t.n,t.acc+'%',bar(t.acc,col(t.acc))];}));
+  // questions
+  h+=sec('🚩 Possible wrong answer keys');
+  h+='<div style="font-size:11px;color:'+C.tx3+';margin-bottom:6px">Most candidates chose the same option and it is not the marked answer. Verify these first.</div>';
+  h+=tbl(['Question','Marked correct','Most chosen (wrong)','Correct %'],M.suspect.map(function(s){return [esc(aiTxt(s.q.text||s.q.question,130)),esc(aiTxt(s.ctext,50)),esc(aiTxt(s.topWrong,50))+' <b>('+s.topWrongPct+'%)</b>',s.acc+'%'];}));
+  h+=sec('🧗 Hardest questions');
+  h+=tbl(['Question','Topic','Attempts','Correct %'],M.hard.map(function(s){return [esc(aiTxt(s.q.text||s.q.question,130)),esc(s.q.topic||'—'),s.n,'<b style="color:'+C.rd+'">'+s.acc+'%</b>'];}));
+  // people
+  h+=sec('🏆 Top performers (avg score)');
+  h+=tbl(['Code','Name','Plant','Attempts','Avg'],M.top.map(function(c){return [esc(c.code),esc(c.name),esc(c.plant||'—'),c.n,'<b style="color:'+C.gn+'">'+c.avg+'%</b>'];}));
+  h+=sec('📉 Needs support (lowest avg score)');
+  h+=tbl(['Code','Name','Plant','Attempts','Avg'],M.bottom.map(function(c){return [esc(c.code),esc(c.name),esc(c.plant||'—'),c.n,'<b style="color:'+C.rd+'">'+c.avg+'%</b>'];}));
+  if(M.fastHigh.length){ h+=sec('⏱ Unusually fast high scores — review');
+    h+=tbl(['Code','Name','Score','Time taken','Typical time'],M.fastHigh.slice(0,10).map(function(f){return [esc(f.a.employeeCode||'—'),esc(f.a.candidateName||'—'),(f.a.percentage||0)+'%',aiMin(f.sec),aiMin(M.medTime)];})); }
+  h+='<div style="margin-top:18px;font-size:10px;color:'+C.tx3+'">Analysis is generated automatically from exam results using fixed rules. Treat flagged items as pointers to verify, not as conclusions.</div>';
+  return h;
+}
+function aiTitle(M){
+  var c=M.ctx, per=(c.from||c.to)? ((c.from?aiFmt(c.from):'start')+' to '+(c.to?aiFmt(c.to):'today')) : 'All time';
+  return {per:per, filters:c.filters.join(' · ')};
+}
+function aiShow(){
+  var M=_aiM; if(!M) return; var t=aiTitle(M);
+  setHtml('vMoBd','<div style="font-size:12px;color:var(--tx2);margin-bottom:6px">📅 Period: <b>'+esc(t.per)+'</b>'+(t.filters?' · '+esc(t.filters):'')+'</div>'+aiBuild(M,'ui'));
+  setHtml('vMoFt','<button class="b bg" onclick="closeMo()">Close</button><button class="b bg" onclick="aiAnalysis()">← Change period</button><button class="b bp" onclick="aiExportPdf()">📄 Export PDF</button>');
+}
+function aiExportPdf(){
+  var M=_aiM; if(!M) return; var t=aiTitle(M);
+  var today=new Date().toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'});
+  var html='<!DOCTYPE html><html><head><meta charset="UTF-8"><title>AI Analysis Report</title><style>@page{size:A4 portrait;margin:13mm 11mm}'+
+    '*{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{font-family:Segoe UI,Arial,sans-serif;color:#111827;margin:0}</style></head><body>'+
+    '<div style="border-bottom:3px solid #1e3a8a;padding-bottom:10px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:flex-end">'+
+      '<div><div style="font-size:20px;font-weight:800;color:#1e3a8a">'+esc(CFG.company||'ExamPro')+'</div>'+
+      '<div style="font-size:13px;font-weight:600;margin-top:2px">🤖 AI Performance Analysis Report</div>'+
+      '<div style="font-size:11px;color:#475569;margin-top:2px">Period: '+esc(t.per)+(t.filters?' · '+esc(t.filters):'')+'</div></div>'+
+      '<div style="font-size:10px;color:#64748b;text-align:right">Generated '+today+'<br>'+M.n+' attempts</div></div>'+
+    aiBuild(M,'print')+
+    '<div style="margin-top:16px;border-top:1px solid #e2e8f0;padding-top:6px;font-size:9px;color:#94a3b8">'+esc(CFG.company||'ExamPro')+' · AI Analysis · '+today+'</div>'+
+    '<script>window.onload=function(){window.print();}<\/script></body></html>';
+  var w=window.open('','_blank','width=1000,height=800');
+  if(!w){ alert('Please allow pop-ups to export PDF.'); return; }
+  w.document.write(html); w.document.close();
+  toast('Opening AI Analysis PDF — choose "Save as PDF"','ok');
 }
 
 function rSwitchTab(tab) {
