@@ -5,6 +5,124 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>COPQ Manager — Polyplastics India</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<script>
+// ── Value labels on all charts ────────────────────────────────
+(function(){
+  const FONT='700 10px Arial, sans-serif', H=14;
+  const money=v=>fmtINR(v);
+  const hit=(a,b)=>a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y;
+
+  // Draw text centred on (x,y); rotates when wider than maxW
+  function label(ctx,text,x,y,color,pill,maxW){
+    const w=ctx.measureText(text).width+6;
+    ctx.save(); ctx.translate(x,y);
+    if(maxW&&w>maxW) ctx.rotate(-Math.PI/2);
+    if(pill){ctx.fillStyle='rgba(255,255,255,0.92)';ctx.fillRect(-w/2,-H/2,w,H);}
+    ctx.fillStyle=color; ctx.fillText(text,0,0.5);
+    ctx.restore();
+  }
+
+  function drawDoughnut(chart){
+    const ctx=chart.ctx, data=chart.data.datasets[0].data;
+    const vals=data.map((v,i)=>chart.getDataVisibility(i)?(+v||0):0);
+    const total=vals.reduce((a,v)=>a+v,0); if(!total) return;
+    const arcs=chart.getDatasetMeta(0).data;
+    const items=[];
+    vals.forEach((v,i)=>{
+      if(v<=0) return;
+      const p=arcs[i].getProps(['x','y','startAngle','endAngle','outerRadius'],true);
+      const a=(p.startAngle+p.endAngle)/2, pct=v/total*100;
+      items.push({a,p,right:Math.cos(a)>=0,y:p.y+Math.sin(a)*(p.outerRadius+12),
+        text:money(v)+' ('+(pct<1?'<1':Math.round(pct))+'%)',color:chart.data.datasets[0].backgroundColor[i]});
+    });
+    [true,false].forEach(right=>{
+      const side=items.filter(t=>t.right===right).sort((a,b)=>a.y-b.y);
+      side.forEach((t,i)=>{t.y=Math.max(t.y,i?side[i-1].y+H:chart.chartArea.top+H/2);});
+      for(let i=side.length-1,max=chart.chartArea.bottom-H/2;i>=0;i--){side[i].y=Math.min(side[i].y,max);max=side[i].y-H;}
+      side.forEach(t=>{
+        const {x,y,outerRadius:r}=t.p, dir=right?1:-1;
+        const ex=x+dir*(r+16), w=ctx.measureText(t.text).width;
+        ctx.strokeStyle=t.color; ctx.lineWidth=1; ctx.beginPath();
+        ctx.moveTo(x+Math.cos(t.a)*r,y+Math.sin(t.a)*r);
+        ctx.lineTo(x+Math.cos(t.a)*(r+8),y+Math.sin(t.a)*(r+8));
+        ctx.lineTo(ex,t.y); ctx.stroke();
+        let cx=ex+dir*(w/2+4);
+        cx=Math.max(w/2+1,Math.min(chart.width-w/2-1,cx));
+        label(ctx,t.text,cx,t.y,'#1F2937',false);
+      });
+    });
+  }
+
+  function drawCartesian(chart){
+    const ctx=chart.ctx, area=chart.chartArea, placed=[];
+    const sets=chart.data.datasets.map((d,i)=>({d,i,meta:chart.getDatasetMeta(i)}))
+      .filter(s=>chart.isDatasetVisible(s.i));
+    const stacked=!!chart.options.scales?.x?.stacked;
+    const slot=area.width/Math.max(1,chart.data.labels.length);
+    const box=(text,x,y,rot)=>{const w=ctx.measureText(text).width+6;
+      return rot?{x:x-H/2,y:y-w/2,w:H,h:w}:{x:x-w/2,y:y-H/2,w,h:H};};
+    const clampX=(x,w)=>Math.max(w/2,Math.min(chart.width-w/2,x));
+
+    // Line values first (above each point)
+    sets.filter(s=>s.meta.type==='line').forEach(s=>s.meta.data.forEach((pt,j)=>{
+      const v=s.d.data[j]; if(v==null) return;
+      const text=v+'%', y=Math.max(H/2,pt.y-13);
+      placed.push(box(text,pt.x,y));
+      label(ctx,text,pt.x,y,'#C0392B',true);
+    }));
+
+    const bars=sets.filter(s=>s.meta.type==='bar');
+    if(stacked){
+      chart.data.labels.forEach((_,j)=>{
+        let total=0, top=Infinity, x=0, parts=0;
+        bars.forEach(s=>{
+          const v=+s.d.data[j]||0, el=s.meta.data[j]; if(v<=0||!el) return;
+          total+=v; parts++; x=el.x; top=Math.min(top,el.y);
+        });
+        if(!parts) return;
+        // Segment values, only where a stack has more than one part
+        if(parts>1) bars.forEach(s=>{
+          const v=+s.d.data[j]||0, el=s.meta.data[j]; if(v<=0||!el) return;
+          const h=Math.abs(el.base-el.y), text=money(v), w=ctx.measureText(text).width+4;
+          if(h>=12 && w<=slot) label(ctx,text,el.x,(el.y+el.base)/2,'#111827',true);
+        });
+        const text=money(total), w=ctx.measureText(text).width+6;
+        const rot=w>slot;
+        const y=Math.max(rot?w/2:H/2,top-(rot?w/2+3:10));
+        label(ctx,text,rot?x:clampX(x,w),y,'#111827',false,slot);
+      });
+    } else {
+      const hasLine=sets.some(s=>s.meta.type==='line');
+      bars.forEach(s=>s.meta.data.forEach((el,j)=>{
+        const v=+s.d.data[j]||0; if(v<=0) return;
+        const text=money(v), w=ctx.measureText(text).width+6, rot=w>slot;
+        const half=rot?w/2:H/2;
+        // Combo chart: inside the bar top. Otherwise: above the bar.
+        let y=hasLine?el.y+half+3:Math.max(half,el.y-half-3);
+        let b=box(text,el.x,y,rot);
+        placed.forEach(p=>{if(hit(b,p)){y=p.y+p.h+half+2;b=box(text,el.x,y,rot);}});
+        label(ctx,text,el.x,y,hasLine?'#1B4F8F':'#111827',hasLine,slot);
+      }));
+    }
+  }
+
+  Chart.register({
+    id:'valueLabels',
+    beforeInit(chart){
+      // Head-room so labels are never cut off
+      const o=chart.options;
+      if(chart.config.type==='doughnut') {o.layout.padding=8;o.radius='82%';}
+      else o.layout.padding={top:24};
+    },
+    afterDatasetsDraw(chart){
+      const ctx=chart.ctx; ctx.save();
+      ctx.font=FONT; ctx.textAlign='center'; ctx.textBaseline='middle';
+      if(chart.config.type==='doughnut') drawDoughnut(chart); else drawCartesian(chart);
+      ctx.restore();
+    }
+  });
+})();
+</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
@@ -647,7 +765,7 @@ input[type=checkbox]{accent-color:var(--blue);width:14px;height:14px;cursor:poin
         <!-- Category breakdown -->
         <div class="card">
           <div class="card-title">COPQ by Category</div>
-          <div class="chart-box h180"><canvas id="catChart"></canvas></div>
+          <div class="chart-box h220"><canvas id="catChart"></canvas></div>
           <div id="catBreakdown" style="margin-top:14px;display:flex;flex-direction:column;gap:8px"></div>
         </div>
       </div>
@@ -691,7 +809,7 @@ input[type=checkbox]{accent-color:var(--blue);width:14px;height:14px;cursor:poin
       <div class="card" style="max-width:760px">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px">
           <div class="card-title" style="margin-bottom:0">New COPQ Entry</div>
-          <span id="editBadge" style="display:none" class="badge badge-blue">✏ Editing</span>
+          <div style="display:flex;gap:8px;align-items:center"><span id="editBadge" style="display:none" class="badge badge-blue">✏ Editing</span><button class="btn btn-sm" onclick="openBulkUploadModal()" style="color:var(--blue);border-color:var(--blue)"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>Bulk Upload</button></div>
         </div>
         <div class="form-grid mb-16">
           <div class="field"><label class="required">Year</label>
@@ -1079,6 +1197,7 @@ input[type=checkbox]{accent-color:var(--blue);width:14px;height:14px;cursor:poin
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:16px">
           <div class="card-title" style="margin-bottom:0">Sales Records</div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <button class="btn btn-sm" onclick="SalesBulk.open()" style="color:var(--blue);border-color:var(--blue)"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>Bulk Upload</button>
             <button class="btn btn-sm" onclick="exportSalesExcel()" style="color:var(--green);border-color:var(--green)">
               <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>Excel
             </button>
@@ -1277,6 +1396,43 @@ input[type=checkbox]{accent-color:var(--blue);width:14px;height:14px;cursor:poin
           <button class="btn btn-primary" id="bulkImportBtn" onclick="importBulkData()">
             <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Import All Valid Rows
           </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Sales Bulk Upload -->
+<div class="modal-overlay" id="salesBulkModal">
+  <div class="modal modal-lg">
+    <div class="modal-header">
+      <div class="modal-title">📤 Bulk Upload Sales Data</div>
+      <button class="modal-close" onclick="closeModal('salesBulkModal')">×</button>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:16px">
+      <div style="background:var(--blue-bg);border-radius:10px;padding:14px 16px">
+        <div style="font-size:12px;font-weight:700;color:var(--blue);margin-bottom:6px">Step 1 — Download Template</div>
+        <div style="font-size:12px;color:var(--text2);margin-bottom:10px">Fill in Net Sales Amount (in ₹) for the months you need. Rows with a blank amount are skipped. Do not change column headers.</div>
+        <button class="btn btn-sm" style="color:var(--blue);border-color:var(--blue)" onclick="SalesBulk.template()">Download Template Excel</button>
+      </div>
+      <div>
+        <div style="font-size:12px;font-weight:700;color:var(--text2);margin-bottom:8px">Step 2 — Upload your filled Excel file</div>
+        <label style="display:block;text-align:center;border:2px dashed var(--border2);border-radius:10px;background:var(--surface2);cursor:pointer;padding:28px 16px;font-size:12px;color:var(--text2)"
+          ondragover="event.preventDefault()" ondrop="SalesBulk.drop(event)">
+          <strong>Click to browse</strong> or drag &amp; drop (.xlsx / .xls)
+          <input type="file" id="salesBulkFile" accept=".xlsx,.xls" style="display:none" onchange="SalesBulk.read(this.files[0])">
+        </label>
+      </div>
+      <div id="salesBulkPreview" style="display:none">
+        <div style="font-size:12px;font-weight:700;color:var(--text2);margin-bottom:8px">Step 3 — Preview &amp; Import</div>
+        <div id="salesBulkStats" style="font-size:12px;color:var(--text3);margin-bottom:8px"></div>
+        <div class="table-wrap" style="max-height:240px;overflow-y:auto;border:1px solid var(--border);border-radius:8px">
+          <table><thead><tr><th>Excel row</th><th>Year</th><th>Month</th><th>Plant</th><th>Net Sales (₹)</th><th>Remarks</th><th>Status</th></tr></thead>
+          <tbody id="salesBulkBody"></tbody></table>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:14px">
+          <button class="btn" onclick="SalesBulk.clear()">Clear</button>
+          <button class="btn btn-primary" id="salesBulkImportBtn" onclick="SalesBulk.run()">Import All Valid Rows</button>
         </div>
       </div>
     </div>
@@ -4120,6 +4276,116 @@ const _ey=document.getElementById('entryYear');if(_ey)_ey.value=String(_now.getF
 const _sm=document.getElementById('salesMonth');if(_sm)_sm.value=MONTHS[_now.getMonth()];
 const _sy2=document.getElementById('salesYear');if(_sy2)_sy2.value=String(_now.getFullYear());
 
+</script>
+<script>
+// ── Sales Bulk Upload (Excel template) ────────────────────────
+(function(){
+  let rows=[], busy=false;
+  const $=id=>document.getElementById(id);
+  const esc=v=>String(v).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  // Admins tied to one plant can only upload that plant
+  const lockedPlant=()=>currentProfile&&currentProfile.role!=='super_admin'&&currentProfile.plant&&currentProfile.plant!=='All'?currentProfile.plant:null;
+  const keyOf=r=>r.year+'|'+r.month+'|'+r.plant;
+
+  function open(){ clear(); $('salesBulkModal').classList.add('open'); }
+  function clear(){
+    rows=[]; $('salesBulkPreview').style.display='none';
+    $('salesBulkBody').innerHTML=''; $('salesBulkFile').value='';
+  }
+  function template(){
+    const year=Number($('salesYear').value)||new Date().getFullYear();
+    const names=lockedPlant()?[lockedPlant()]:plantsList.map(p=>p.name);
+    const data=[['Year','Month','Plant','Net Sales Amount','Remarks']];
+    (names.length?names:['Plant Name']).forEach(p=>MONTHS.forEach(m=>data.push([year,m,p,'',''])));
+    const ws=XLSX.utils.aoa_to_sheet(data);
+    ws['!cols']=[{wch:8},{wch:12},{wch:24},{wch:20},{wch:30}];
+    const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'Sales Template');
+    XLSX.writeFile(wb,'COPQ_Sales_Upload_Template.xlsx');
+  }
+  function read(file){
+    if(!file) return;
+    const reader=new FileReader();
+    reader.onload=e=>{
+      try{
+        const wb=XLSX.read(e.target.result,{type:'array'});
+        process(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{defval:'',blankrows:true}));
+      }catch(err){showToast('Could not read file: '+err.message,5000);}
+    };
+    reader.readAsArrayBuffer(file);
+  }
+  function process(raw){
+    const seen=new Set();
+    rows=[];
+    raw.forEach((r,i)=>{
+      const amtText=String(r['Net Sales Amount']??'').replace(/[₹,\s]/g,'');
+      if(amtText==='') return; // month left blank in the template
+      const year=String(r['Year']).trim();
+      const mText=String(r['Month']).trim().toLowerCase();
+      const month=MONTHS.find(m=>m.toLowerCase()===mText||m.slice(0,3).toLowerCase()===mText);
+      const pText=String(r['Plant']).trim();
+      const found=plantsList.find(p=>p.name.toLowerCase()===pText.toLowerCase());
+      const row={rowNum:i+2,year,month:month||String(r['Month']).trim(),plant:found?found.name:pText,
+        amount:Number(amtText),remarks:String(r['Remarks']??'').trim(),errors:[]};
+      if(!/^\d{4}$/.test(year)) row.errors.push('Invalid year');
+      if(!month) row.errors.push('Invalid month');
+      if(!found) row.errors.push('Plant not found');
+      else if(lockedPlant()&&found.name!==lockedPlant()) row.errors.push('Plant not permitted');
+      if(!(row.amount>0)||!isFinite(row.amount)) row.errors.push('Amount must be > 0');
+      if(!row.errors.length){
+        if(seen.has(keyOf(row))) row.errors.push('Repeated in this file');
+        seen.add(keyOf(row));
+      }
+      const old=salesList.find(s=>keyOf(s)===keyOf(row));
+      row.id=old?old.id:null;
+      rows.push(row);
+    });
+    render();
+  }
+  function render(){
+    const ok=rows.filter(r=>!r.errors.length);
+    const upd=ok.filter(r=>r.id).length;
+    $('salesBulkPreview').style.display='';
+    $('salesBulkStats').textContent=rows.length
+      ?`${rows.length} rows with an amount: ${ok.length-upd} new, ${upd} will update existing, ${rows.length-ok.length} with errors.`
+      :'No rows with a sales amount found. Check the column headers match the template.';
+    $('salesBulkBody').innerHTML=rows.map(r=>{
+      const status=r.errors.length?`<span class="badge badge-red">⚠ ${esc(r.errors.join(', '))}</span>`
+        :r.id?'<span class="badge badge-blue">Update</span>':'<span class="badge badge-green">✓ New</span>';
+      return `<tr><td>${r.rowNum}</td><td>${esc(r.year)}</td><td>${esc(r.month)}</td><td>${esc(r.plant)}</td><td class="mono">${isFinite(r.amount)?fmtINRFull(r.amount):'—'}</td><td>${esc(r.remarks)}</td><td>${status}</td></tr>`;
+    }).join('');
+    $('salesBulkImportBtn').disabled=!ok.length;
+  }
+  async function run(){
+    const ok=rows.filter(r=>!r.errors.length);
+    if(!ok.length||busy) return;
+    const upd=ok.filter(r=>r.id).length;
+    if(upd&&!confirm(upd+' sales record(s) already exist and will be overwritten. Continue?')) return;
+    busy=true; $('salesBulkImportBtn').disabled=true;
+    let count=0, failed=null;
+    showBulkProgress('Importing Sales','Preparing…',0,ok.length);
+    try{
+      for(const r of ok){
+        updateBulkProgress(count,ok.length,`Saving: ${r.plant} · ${r.month} ${r.year}`);
+        const data={year:r.year,month:r.month,plant:r.plant,amount:r.amount,
+          enteredBy:currentProfile.name||currentProfile.email,enteredByUid:currentUser.uid};
+        // A blank remark must not wipe an existing one
+        if(r.remarks||!r.id) data.remarks=r.remarks;
+        if(r.id) await window.FB.updateSales(r.id,data); else await window.FB.addSales(data);
+        count++;
+      }
+    }catch(err){failed=err;}
+    try{
+      salesList=await window.FB.getSales();
+      salesList.sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0));
+      renderSalesTable(); refreshDashboard();
+    }catch(err){failed=failed||err;}
+    hideBulkProgress(); busy=false;
+    closeModal('salesBulkModal');
+    showToast(failed?`${count} of ${ok.length} saved. Error: ${failed.message}`:count+' sales records imported ✓',6000);
+  }
+  function drop(e){ e.preventDefault(); read(e.dataTransfer.files[0]); }
+  window.SalesBulk={open,clear,template,read,drop,run};
+})();
 </script>
 </body>
 </html>
