@@ -7613,6 +7613,48 @@ function getSubmittedKPIData(){
   return getCanonicalKPIData().filter(d => d.entryStatus === 'submitted' || d.locked === true);
 }
 
+// Finance % for one month, across any number of plants:
+//   Σ amount ÷ Σ Total Sales × 100  (simple average only if an entry has no amount/sales).
+// Shared by the KPI Matrix and the Month-wise Report so the two always agree.
+function financeMonthActual(parts){
+  const valid = parts.filter(p => p.pct !== null);
+  if(!valid.length) return { actual:null, sales:null };
+  const weighted = valid.every(p => p.ts > 0 && !isNaN(p.rs) && p.src !== 'saved (no sales)');
+  const actual = weighted
+    ? parseFloat((valid.reduce((s,p)=>s+p.rs,0) / valid.reduce((s,p)=>s+p.ts,0) * 100).toFixed(2))
+    : parseFloat((valid.reduce((s,p)=>s+p.pct,0) / valid.length).toFixed(2));
+  const sales = valid.reduce((s,p)=>s+p.ts,0);
+  return { actual, sales: sales > 0 ? sales : null };
+}
+
+// All-plants monthly target: aggregate the plant-specific monthly targets,
+// falling back to the global target when no plant has one.
+function allPlantsMonthTarget(k, dataYear, m, plants){
+  const fyKey = String((appSettings.fyMode==='apr' && ['January','February','March'].includes(m)) ? dataYear-1 : dataYear);
+  const vals = plants.filter(p=>kpiApplicable(k,p)).map(p=>{
+    const ovr = k.plantOverrides && k.plantOverrides[p];
+    if(!ovr || !ovr.monthTargets) return null;
+    const map = ovr.monthTargets[fyKey] != null ? ovr.monthTargets[fyKey] : ovr.monthTargets[parseInt(fyKey)];
+    return (map && map[m] != null) ? map[m] : null;
+  }).filter(v => v != null);
+  if(!vals.length) return resolveTarget(k, dataYear, m, null);
+  const sum = vals.reduce((s,v)=>s+v,0);
+  return kpiRound(shouldAverage(k) ? sum/vals.length : sum, k);
+}
+
+// Month-wise Report "Total" for a Finance % KPI — same entries and maths as the Matrix.
+function monthReportFinanceTotal(k, plantNames, year, month){
+  const dataYear = getFYDataYear(year, month);
+  const entries = getSubmittedKPIData().filter(d =>
+    String(d.year) === String(dataYear) && d.month === month &&
+    String(d.kpiId) === String(k.id) && plantNames.includes(d.plant)
+  );
+  return {
+    actual: financeMonthActual(entries.map(e => financeEntryPct(e))).actual,
+    target: allPlantsMonthTarget(k, dataYear, month, plantNames)
+  };
+}
+
 function getMatrixData(){
   const year   = parseInt(document.getElementById('matrixYear').value)||2026;
   const plant  = document.getElementById('matrixPlant').value;
@@ -7684,22 +7726,9 @@ function getMatrixData(){
       // Per-month resolved target (uses year/month target settings)
       // When viewing All plants: aggregate plant-specific monthly targets (sum or avg),
       // falling back to global target only if no plant has a specific monthly target set.
-      if (plant === 'All') {
-        const _fyKey = String((appSettings.fyMode==='apr' && ['January','February','March'].includes(m)) ? dataYear-1 : dataYear);
-        const _plantMthVals = plants.filter(p=>kpiApplicable(k,p)).map(p=>{
-          const _pOvr = k.plantOverrides && k.plantOverrides[p];
-          if(!_pOvr || !_pOvr.monthTargets) return null;
-          const _pMap = _pOvr.monthTargets[_fyKey] != null ? _pOvr.monthTargets[_fyKey] : _pOvr.monthTargets[parseInt(_fyKey)];
-          return (_pMap && _pMap[m] != null) ? _pMap[m] : null;
-        }).filter(v => v != null);
-        monthTargets[m] = _plantMthVals.length
-          ? kpiRound(shouldAverage(k)
-              ? _plantMthVals.reduce((s,v)=>s+v,0)/_plantMthVals.length
-              : _plantMthVals.reduce((s,v)=>s+v,0), k)
-          : resolveTarget(k, dataYear, m, null);
-      } else {
-        monthTargets[m] = resolveTarget(k, dataYear, m, plant);
-      }
+      monthTargets[m] = plant === 'All'
+        ? allPlantsMonthTarget(k, dataYear, m, plants)
+        : resolveTarget(k, dataYear, m, plant);
 
       // Actual: sum for absolute, avg for rates
       const entries = allData.filter(d=>
@@ -7711,19 +7740,9 @@ function getMatrixData(){
         if(kIsSalesRatio){
           // Convert every stored entry to its % via the single helper (see financeEntryPct).
           const parts = entries.map(e => ({ e, ...financeEntryPct(e) }));
-          const valid = parts.filter(p => p.pct !== null);
-          if(valid.length){
-            // Weighted (Σ amount ÷ Σ sales) when every entry has both; else simple average of %
-            const weighted = valid.every(p => p.ts > 0 && !isNaN(p.rs) && p.src !== 'saved (no sales)');
-            monthActuals[m] = weighted
-              ? parseFloat((valid.reduce((s,p)=>s+p.rs,0) / valid.reduce((s,p)=>s+p.ts,0) * 100).toFixed(2))
-              : parseFloat((valid.reduce((s,p)=>s+p.pct,0) / valid.length).toFixed(2));
-            const salesSum = valid.reduce((s,p)=>s+p.ts,0);
-            monthSalesRs[m] = salesSum > 0 ? salesSum : null;
-          } else {
-            monthActuals[m] = null;
-            monthSalesRs[m] = null;
-          }
+          const fin = financeMonthActual(parts);
+          monthActuals[m] = fin.actual;
+          monthSalesRs[m] = fin.sales;
           parts.forEach(p => finDebug.push({ m, plant: p.e.plant, rawActual: p.e.actual, actualRs: p.e.actualRs, ts: p.ts, pct: p.pct, src: p.src }));
         } else if(shouldAverage(k)){
           monthActuals[m] = kpiRound(entries.reduce((s,e)=>s+parseFloat(e.actual||0),0)/entries.length, k);
@@ -8352,28 +8371,21 @@ function monthReportCellData(k, plantName, year, month){
   // In Apr-Mar FY mode, Jan/Feb/Mar data is stored under calendar year+1.
   // Use getFYDataYear so the data lookup uses the correct calendar year.
   const dataYear = getFYDataYear(year, month);
-  // Use all canonical data (draft + submitted) so the month report shows
-  // entries even before they are formally submitted/locked.
-  const baseData = getCanonicalKPIData();
+  // Finance % KPIs count SUBMITTED entries only, exactly like the KPI Matrix.
+  // Other KPIs also show drafts, before they are formally submitted/locked.
+  const kIsFinancePct = isFinancePctKPI(k);
+  const baseData = kIsFinancePct ? getSubmittedKPIData() : getCanonicalKPIData();
   // resolveTarget handles its own FY adjustment internally (Jan/Feb/Mar → fyStart-1),
   // but we pass year (the FY start year) for consistency with how targets are keyed.
-  const target = resolveTarget(k, year, month, plantName);
+  const target = resolveTarget(k, kIsFinancePct ? dataYear : year, month, plantName);
   const entries = baseData.filter(d =>
     String(d.year) === String(dataYear) && d.month === month &&
     String(d.kpiId) === String(k.id) && d.plant === plantName
   );
-  // Finance % KPIs: one shared conversion (financeEntryPct) — same maths as the KPI Matrix.
-  const kIsFinancePct = isFinancePctKPI(k);
   let actual = null;
   if(entries.length){
     if(kIsFinancePct){
-      const parts = entries.map(e => financeEntryPct(e)).filter(p => p.pct !== null);
-      if(parts.length){
-        const weighted = parts.every(p => p.ts > 0 && !isNaN(p.rs) && p.src !== 'saved (no sales)');
-        actual = weighted
-          ? parseFloat((parts.reduce((s,p)=>s+p.rs,0) / parts.reduce((s,p)=>s+p.ts,0) * 100).toFixed(2))
-          : parseFloat((parts.reduce((s,p)=>s+p.pct,0) / parts.length).toFixed(2));
-      }
+      actual = financeMonthActual(entries.map(e => financeEntryPct(e))).actual;
     } else {
       const vals = entries.map(e => parseFloat(e.actual || 0));
       actual = shouldAverage(k)
@@ -8483,10 +8495,11 @@ function renderMonthReport(){
       const applicableTargets = plantResults.filter(r=>!r.na && !r.notPlanned && r.target!=null);
       const applicableActuals = plantResults.filter(r=>!r.na && !r.notPlanned && r.actual!=null);
       // Global (KPI master) target — pass plant=null to skip per-plant overrides
-      const _globalTgt = resolveTarget(k, year, month, null);
+      const _fin = isFinancePctKPI(k) ? monthReportFinanceTotal(k, plants.map(p=>p.name), year, month) : null;
+      const _globalTgt = _fin ? _fin.target : resolveTarget(k, year, month, null);
       const totalTgt = (_globalTgt!=null && kpiIsPlannedThisMonth) ? parseFloat(fmtActualVal(_globalTgt, k.unit)) : null;
       // Aggregate actual: average for rate/% KPIs, sum for volume KPIs
-      const _totalActRaw = applicableActuals.length
+      const _totalActRaw = _fin ? _fin.actual : applicableActuals.length
         ? (shouldAverage(k)
             ? applicableActuals.reduce((s,r)=>s+r.actual,0) / applicableActuals.length
             : applicableActuals.reduce((s,r)=>s+r.actual,0))
@@ -8525,9 +8538,10 @@ function renderMonthReport(){
     // Total column for single-row: KPI master target, avg/sum actual per shouldAverage
     const applicableActualsSingle = plantResults.filter(r=>!r.na && !r.notPlanned && r.actual!=null);
     const applicableTargetsSingle = plantResults.filter(r=>!r.na && !r.notPlanned && r.target!=null);
-    const _globalTgtSingle = resolveTarget(k, year, month, null);
+    const _finSingle = isFinancePctKPI(k) ? monthReportFinanceTotal(k, plants.map(p=>p.name), year, month) : null;
+      const _globalTgtSingle = _finSingle ? _finSingle.target : resolveTarget(k, year, month, null);
     const totalTgtSingle = (_globalTgtSingle!=null && kpiIsPlannedThisMonth) ? parseFloat(fmtActualVal(_globalTgtSingle, k.unit)) : null;
-    const _totalActSingleRaw = applicableActualsSingle.length
+    const _totalActSingleRaw = _finSingle ? _finSingle.actual : applicableActualsSingle.length
       ? (shouldAverage(k)
           ? applicableActualsSingle.reduce((s,r)=>s+r.actual,0) / applicableActualsSingle.length
           : applicableActualsSingle.reduce((s,r)=>s+r.actual,0))
@@ -8653,8 +8667,9 @@ function exportMonthReportExcel(){
         num(AR,c,val,sAch(s));
       });
       // Write Total column
-      const totalTgtVal = hasTgt ? (WHOLE_NUMBER_UNITS.includes(k.unit) ? Math.round(sumTgt) : parseFloat(sumTgt.toFixed(2))) : null;
-      const totalActVal = hasAct ? (WHOLE_NUMBER_UNITS.includes(k.unit) ? Math.round(sumAct) : parseFloat(sumAct.toFixed(2))) : null;
+      const fin = isFinancePctKPI(k) ? monthReportFinanceTotal(k, plants.map(p=>p.name), year, month) : null;
+      const totalTgtVal = fin ? fin.target : hasTgt ? (WHOLE_NUMBER_UNITS.includes(k.unit) ? Math.round(sumTgt) : parseFloat(sumTgt.toFixed(2))) : null;
+      const totalActVal = fin ? fin.actual : hasAct ? (WHOLE_NUMBER_UNITS.includes(k.unit) ? Math.round(sumAct) : parseFloat(sumAct.toFixed(2))) : null;
       num(TR,4,totalTgtVal,cs('C5DFF5','0f4880',true,9));
       if(totalActVal!=null){
         const totalSt = statusOf(calcAch(totalActVal,totalTgtVal,k.dir),totalActVal,totalTgtVal,k.dir);
@@ -8683,8 +8698,9 @@ function exportMonthReportExcel(){
         num(R,c,val,sAch(s));
       });
       // Write Total column
-      const totalActVal = hasAct ? (WHOLE_NUMBER_UNITS.includes(k.unit) ? Math.round(sumAct) : parseFloat(sumAct.toFixed(1))) : null;
-      const totalTgtVal = hasTgt ? (WHOLE_NUMBER_UNITS.includes(k.unit) ? Math.round(sumTgt) : parseFloat(sumTgt.toFixed(1))) : null;
+      const fin = isFinancePctKPI(k) ? monthReportFinanceTotal(k, plants.map(p=>p.name), year, month) : null;
+      const totalActVal = fin ? fin.actual : hasAct ? (WHOLE_NUMBER_UNITS.includes(k.unit) ? Math.round(sumAct) : parseFloat(sumAct.toFixed(1))) : null;
+      const totalTgtVal = fin ? fin.target : hasTgt ? (WHOLE_NUMBER_UNITS.includes(k.unit) ? Math.round(sumTgt) : parseFloat(sumTgt.toFixed(1))) : null;
       if(totalActVal!=null){
         const totalSt = statusOf(calcAch(totalActVal,totalTgtVal,k.dir),totalActVal,totalTgtVal,k.dir);
         const totalVal = viewBy==='ach' ? (calcAch(totalActVal,totalTgtVal,k.dir)??'—') : totalActVal;
