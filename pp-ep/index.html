@@ -1685,6 +1685,7 @@ var CFG = {
   resultsPublished: false,
   publishedPlants: {},
   bulkAccess: {},
+  plantCerts: {},
   baseUrl:    "https://www.qmsgalaxy.com/pp-ep/index.html",
   logoDataUrl: "",
   sealDataUrl: "",
@@ -2189,6 +2190,7 @@ function applySettingsSnap(snap) {
   if (d.resultsPublished !== undefined) CFG.resultsPublished = d.resultsPublished;
   if (d.publishedPlants !== undefined) CFG.publishedPlants = d.publishedPlants || {};
   if (d.bulkAccess !== undefined) CFG.bulkAccess = d.bulkAccess || {};
+  if (d.plantCerts !== undefined) CFG.plantCerts = d.plantCerts || {};
   if (d.logoDataUrl !== undefined) CFG.logoDataUrl = d.logoDataUrl;
   if (d.sealDataUrl !== undefined) CFG.sealDataUrl = d.sealDataUrl;
   if (d.mainLogoDataUrl !== undefined) CFG.mainLogoDataUrl = d.mainLogoDataUrl;
@@ -2257,6 +2259,7 @@ function saveSettings(cb) {
     resultsPublished: CFG.resultsPublished||false,
     publishedPlants: CFG.publishedPlants||{},
     bulkAccess: CFG.bulkAccess||{},
+    plantCerts: CFG.plantCerts||{},
     logoDataUrl: CFG.logoDataUrl||'',
     sealDataUrl: CFG.sealDataUrl||'',
     mainLogoDataUrl: CFG.mainLogoDataUrl||'',
@@ -6486,28 +6489,53 @@ function makeQRDataUrl(text, size) {
   } catch(e) { return ''; }
 }
 
+var CERT_FIELDS = ['certPassTitle','certFailTitle','certIntro','certEventTitle',
+  'certPassBody','certFailBody','certSignatory','certSignatoryTitle',
+  'certMD','certMDTitle','certFooter'];
+function plantCertId(plant) { return 'plantCert_' + String(plant||'').replace(/[^a-zA-Z0-9_-]/g, '_'); }
+
+/** Copy of a plant's certificate settings held in settings/config (readable by the employee portal). */
+function sharedPlantCert(plant) {
+  var all = CFG.plantCerts || {}, want = plantCertId(String(plant).trim()).toLowerCase();
+  var key = Object.keys(all).filter(function(k){ return k.toLowerCase() === want; })[0];
+  return key ? all[key] : null;
+}
+function publishPlantCerts(entries) {
+  if (!Object.keys(entries).length) return;
+  CFG.plantCerts = Object.assign({}, CFG.plantCerts, entries);
+  DB().collection('settings').doc('config').set({ plantCerts: entries }, {merge:true})
+    .catch(function(e){ toast('Could not share certificate settings with employee portal: '+e.message,'er'); });
+}
+/** Admin side: share already-saved plant certificate settings. */
+function syncPlantCerts() {
+  var plants = isSuperAdmin() ? PLANTS
+    : (CURRENT_USER.plants && CURRENT_USER.plants.length ? CURRENT_USER.plants : [CURRENT_USER.plant]);
+  var ids = plants.filter(Boolean).map(plantCertId);
+  Promise.all(ids.map(function(id){
+    return DB().collection('settings').doc(id).get().catch(function(){ return null; });
+  })).then(function(snaps){
+    var entries = {};
+    snaps.forEach(function(snap, i){
+      if (!snap || !snap.exists) return;
+      var p = snap.data(), o = {};
+      CERT_FIELDS.forEach(function(f){ if (p[f] !== undefined) o[f] = p[f]; });
+      entries[ids[i]] = o;
+    });
+    publishPlantCerts(entries);
+  });
+}
+
 function dlCert(d) {
-  // If super admin is generating a cert for a plant employee,
-  // load that plant's cert settings first, then render.
-  if (isSuperAdmin() && d.plant && d.plant !== '—') {
-    var plantDocId = 'plantCert_' + d.plant.replace(/[^a-zA-Z0-9_-]/g, '_');
-    DB().collection('settings').doc(plantDocId).get()
-      .then(function(pSnap) {
-        var overrideCFG = Object.assign({}, CFG);
-        if (pSnap.exists) {
-          var p = pSnap.data();
-          ['certPassTitle','certFailTitle','certIntro','certEventTitle',
-           'certPassBody','certFailBody','certSignatory','certSignatoryTitle',
-           'certMD','certMDTitle','certFooter'].forEach(function(f){
-            if (p[f] !== undefined) overrideCFG[f] = p[f];
-          });
-        }
-        _dlCertRender(d, overrideCFG);
-      })
-      .catch(function(){ _dlCertRender(d, CFG); });
-    return;
+  // Admin and employee downloads both use the settings of the employee's plant.
+  if (!d.plant || d.plant === '—') { _dlCertRender(d, CFG); return; }
+  function render(p) {
+    var overrideCFG = Object.assign({}, CFG);
+    if (p) CERT_FIELDS.forEach(function(f){ if (p[f] !== undefined) overrideCFG[f] = p[f]; });
+    _dlCertRender(d, overrideCFG);
   }
-  _dlCertRender(d, CFG);
+  DB().collection('settings').doc(plantCertId(d.plant)).get()
+    .then(function(pSnap) { render(pSnap.exists ? pSnap.data() : sharedPlantCert(d.plant)); })
+    .catch(function(){ render(sharedPlantCert(d.plant)); });
 }
 
 function _dlCertRender(d, useCFG) {
@@ -7458,7 +7486,10 @@ function saveCertTextSettings() {
   };
   var docId = (!isSuperAdmin() && CURRENT_USER.plant) ? plantCertDocId() : 'config';
   DB().collection('settings').doc(docId).set(certPayload, {merge:true})
-    .then(function(){ toast('Certificate settings saved!','ok'); })
+    .then(function(){
+      toast('Certificate settings saved!','ok');
+      if (docId !== 'config') { var e = {}; e[docId] = certPayload; publishPlantCerts(e); }
+    })
     .catch(function(e){ toast('Error: '+e.message,'er'); });
 }
 
@@ -8725,6 +8756,7 @@ function closeMo(){ hide('vMo'); _mailEmails = []; }
 
 // ── PORTAL ADMIN PAGE ─────────────────────────────────────────
 function pgPortalAdmin() {
+  syncPlantCerts();
   var portalUrl = CFG.baseUrl.replace(/(\?.*)?$/, '') + '?results=1';
   var pubStatus = myPlantPublished();
   var scopeSuffix = isSuperAdmin() ? '' : (' — ' + CURRENT_USER.plant);
@@ -8825,7 +8857,7 @@ function fetchEmployeeResult() {
     var globalPublished = !!cfgData.resultsPublished;
     var pp = cfgData.publishedPlants || {};
     var empPlant = atts[0].plantLocation || '';
-    CFG.resultsPublished = globalPublished; CFG.publishedPlants = pp; CFG.bulkAccess = cfgData.bulkAccess || {};
+    CFG.resultsPublished = globalPublished; CFG.publishedPlants = pp; CFG.bulkAccess = cfgData.bulkAccess || {}; CFG.plantCerts = cfgData.plantCerts || {};
     var published = (empPlant && Object.prototype.hasOwnProperty.call(pp, empPlant))
       ? !!pp[empPlant] : globalPublished;
     if (!published) { showRpErr('Results have not been published yet. Please check back later.'); return; }
@@ -10027,7 +10059,7 @@ function loginEmpLookup() {
     var globalPublished = !!cfgData.resultsPublished;
     var pp = cfgData.publishedPlants || {};
     var empPlant = latest.plantLocation || '';
-    CFG.resultsPublished = globalPublished; CFG.publishedPlants = pp; CFG.bulkAccess = cfgData.bulkAccess || {};
+    CFG.resultsPublished = globalPublished; CFG.publishedPlants = pp; CFG.bulkAccess = cfgData.bulkAccess || {}; CFG.plantCerts = cfgData.plantCerts || {};
     var published = (empPlant && Object.prototype.hasOwnProperty.call(pp, empPlant))
       ? !!pp[empPlant] : globalPublished;
     if (!published) {
