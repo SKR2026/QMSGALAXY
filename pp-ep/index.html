@@ -10812,12 +10812,109 @@ function loginEmpLookup() {
       return;
     }
 
+    if (CFG.resultMode === 'double') {
+      var examIds = [...new Set(atts.map(function(a){return a.examId;}))];
+      Promise.all(examIds.map(function(eid){return DB().collection('exams').doc(eid).get();}))
+        .then(function(eds){
+          var exams = {};
+          eds.forEach(function(ed){ if(ed.exists) exams[ed.id]=Object.assign({id:ed.id},ed.data()); });
+          var grouped = groupAttsForDouble(atts, exams);
+          var totalCount = grouped.groups.length + grouped.singles.length;
+          if (grouped.groups.length) {
+            renderLoginEmpCardDouble(grouped.groups[0], exams, totalCount);
+          } else {
+            // No pairable group found — fall back to the latest single attempt
+            var ex = exams[latest.examId] || {};
+            renderLoginEmpCard(latest, ex, totalCount);
+          }
+        });
+      return;
+    }
+
     // Fetch exam details for the latest attempt
     DB().collection('exams').doc(latest.examId).get().then(function(ed){
       var ex = ed.exists ? Object.assign({id:ed.id},ed.data()) : {};
       renderLoginEmpCard(latest, ex, atts.length);
     });
   }).catch(function(e){ errEl.textContent = 'Error: '+e.message; errEl.classList.remove('h'); });
+}
+
+function renderLoginEmpCardDouble(g, exams, totalCount) {
+  var ca = g.common, da = g.dept;
+  var cex = ca ? (exams[ca.examId]||{}) : {};
+  var dex = da ? (exams[da.examId]||{}) : {};
+  var base = da || ca;
+  var cPct = ca ? (ca.percentage||0) : 0;
+  var dPct = da ? (da.percentage||0) : 0;
+  var overall = Math.round(((cPct + dPct) / 2) * 10) / 10;
+  var passScore = (dex.passingMarks || cex.passingMarks || CFG.passScore || 60);
+  var isPass = overall >= passScore;
+  var gKey   = overall>=90?'excellent':overall>=80?'verygood':overall>=70?'good':overall>=60?'fair':'poor';
+  var gLabel = overall>=90?'EXCELLENT':overall>=80?'VERY GOOD':overall>=70?'GOOD':overall>=60?'FAIR':'NEED IMPROVEMENT';
+  var gColor = overall>=90?'#22c55e':overall>=80?'#84cc16':overall>=70?'var(--am)':overall>=60?'#f97316':'var(--rd)';
+  var plant = base.plantLocation || '';
+  var dept  = base.department || dex.department || cex.department || '';
+  var lastDate = (da && da.submittedAt) || (ca && ca.submittedAt);
+
+  var initials = (base.candidateName||base.employeeCode||'?').split(' ').map(function(n){return n[0]||'';}).join('').slice(0,2).toUpperCase();
+  document.getElementById('lEmpAvatar').textContent = initials;
+  document.getElementById('lEmpName').textContent   = base.candidateName||'—';
+  document.getElementById('lEmpMeta').textContent   = base.employeeCode + (dept?' · '+dept:'') + (plant?' · '+plant:'');
+  document.getElementById('lEmpGrade').innerHTML =
+    '<span style="display:inline-flex;align-items:center;padding:3px 9px;border-radius:20px;font-size:10px;font-weight:700;background:'+gColor+'22;color:'+gColor+';border:1px solid '+gColor+'55">'+gLabel+'</span>';
+
+  var allowShow = scoreAllowed(da?dex:cex, plant) && (!ca || scoreAllowed(cex, plant)) && (!da || scoreAllowed(dex, plant));
+  var scoreHtml =
+    '<div style="font-size:10px;color:var(--tx3);margin-bottom:8px;font-weight:600">'+
+      esc(g.group)+(totalCount>1?' &nbsp;<span style="color:var(--bl)">+'+(totalCount-1)+' more</span>':'')+
+    '</div>'+
+    '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px">'+
+      '<div style="background:var(--bg2);border:1px solid var(--bd);border-radius:7px;padding:8px 6px;text-align:center">'+
+        '<div style="font-size:8px;font-weight:700;text-transform:uppercase;letter-spacing:.3px;color:var(--tx3);margin-bottom:3px">Common</div>'+
+        '<div style="font-size:16px;font-weight:900;letter-spacing:-.5px;color:var(--tx)">'+(ca?cPct+'%':'—')+'</div>'+
+        '<div class="lep-bar-track"><div class="lep-bar-fill" id="loginBar1" style="width:0%;background:'+gColor+'"></div></div>'+
+      '</div>'+
+      '<div style="background:var(--bg2);border:1px solid var(--bd);border-radius:7px;padding:8px 6px;text-align:center">'+
+        '<div style="font-size:8px;font-weight:700;text-transform:uppercase;letter-spacing:.3px;color:var(--tx3);margin-bottom:3px">Dept. Specific</div>'+
+        '<div style="font-size:16px;font-weight:900;letter-spacing:-.5px;color:var(--tx)">'+(da?dPct+'%':'—')+'</div>'+
+        '<div class="lep-bar-track"><div class="lep-bar-fill" id="loginBar2" style="width:0%;background:'+gColor+'"></div></div>'+
+      '</div>'+
+      '<div style="background:var(--bg2);border:1px solid var(--bd);border-radius:7px;padding:8px 6px;text-align:center">'+
+        '<div style="font-size:8px;font-weight:700;text-transform:uppercase;letter-spacing:.3px;color:var(--tx3);margin-bottom:3px">Overall Avg</div>'+
+        '<div style="font-size:16px;font-weight:900;letter-spacing:-.5px;color:'+gColor+'">'+overall+'%</div>'+
+        '<div class="lep-bar-track"><div class="lep-bar-fill" id="loginBar3" style="width:0%;background:'+gColor+'"></div></div>'+
+      '</div>'+
+    '</div>'+
+    (!ca || !da ? '<div style="margin-top:6px;font-size:10px;color:#b36b00">⚠ Only one exam attempted — missing one counts as 0 in the average.</div>' : '')+
+    '<div style="margin-top:8px;font-size:11px;color:var(--tx3)">'+fmtD(lastDate&&lastDate.toDate&&lastDate.toDate())+(plant?' · '+plant:'')+'</div>';
+
+  document.getElementById('lEmpScores').innerHTML = allowShow ? scoreHtml :
+    '<div style="background:var(--ambg);border:1px solid var(--ambd);border-radius:9px;padding:12px;font-size:13px;color:var(--am);text-align:center;margin-top:8px">🔒 Results will be shared by the administrator.</div>';
+
+  setTimeout(function(){
+    var b1=document.getElementById('loginBar1'), b2=document.getElementById('loginBar2'), b3=document.getElementById('loginBar3');
+    if(b1) b1.style.width=Math.min(cPct,100)+'%';
+    if(b2) b2.style.width=Math.min(dPct,100)+'%';
+    if(b3) b3.style.width=Math.min(overall,100)+'%';
+  }, 120);
+
+  _loginEmpCertData = {
+    name: base.candidateName, code: base.employeeCode, dept: dept, plant: plant,
+    examGroup: g.group,
+    commonMarks: ca ? (ca.marksObtained||0) : null, commonTotal: ca ? (ca.totalMarks||cex.totalMarks||100) : null,
+    deptMarks: da ? (da.marksObtained||0) : null, deptTotal: da ? (da.totalMarks||dex.totalMarks||100) : null,
+    overall: overall, result: isPass?'pass':'fail',
+    date: fmtD(lastDate && lastDate.toDate && lastDate.toDate()),
+    certNo: base.certNo || ('CERT-'+new Date().getFullYear()+'-'+(dept||'GEN').substring(0,3).toUpperCase()+'-'+(base.employeeCode||'XXX')+'-'+rnd())
+  };
+  var certOk = (!ca || portalCertAllowed(cex, plant)) && (!da || portalCertAllowed(dex, plant));
+  var certWrap = document.getElementById('lEmpCertWrap');
+  var certBtn  = document.getElementById('lEmpCertBtn');
+  if(certWrap) certWrap.style.display = certOk ? 'flex' : 'none';
+  var _ab=document.getElementById('lEmpAnsBtn'); if(_ab){ _ab.style.display='none'; }
+  if(certBtn)  certBtn.onclick = function(){ dlCombinedCert(_loginEmpCertData); };
+
+  document.getElementById('lEmpCard').classList.add('vis');
 }
 
 function renderLoginEmpCard(a, ex, totalAttempts) {
