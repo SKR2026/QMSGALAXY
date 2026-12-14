@@ -12,8 +12,10 @@
 <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
 <!-- QR Code -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-<!-- SheetJS: loads in the background so it never delays opening -->
-<script async src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<!-- SheetJS (styled fork — adds cell colors/fonts/borders for Excel exports like the
+     Attendance Analysis report; same API as plain SheetJS, so every existing export
+     function keeps working unchanged): loads in the background so it never delays opening -->
+<script async src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
 <!-- Microsoft 365 Email (Graph API) — no external SDK needed -->
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
@@ -5423,6 +5425,7 @@ function computeAbsentees(){
     function deptEq(a,b){ return String(a||'').trim().toLowerCase() === String(b||'').trim().toLowerCase(); }
 
     var absentees = [];
+    var considered = []; // every candidate the selected exam(s) apply to — attended or not
     var consideredCount = 0;
     cands.forEach(function(c){
       var code = String(c.employeeCode||'').toUpperCase();
@@ -5439,10 +5442,13 @@ function computeAbsentees(){
       if (!relevant.length) return; // this exam set has nothing to do with this employee
       consideredCount++;
       var missing = relevant.filter(function(e){ return !attemptedByExam[e.id][code]; });
-      if (missing.length) absentees.push({code:c.employeeCode,name:c.name,dept:c.department,email:c.email||'',plant:c.plantLocation,
+      var isAbsent = missing.length>0;
+      considered.push({code:c.employeeCode,name:c.name,dept:c.department||'—',plant:c.plantLocation||'—',absent:isAbsent});
+      if (isAbsent) absentees.push({code:c.employeeCode,name:c.name,dept:c.department,email:c.email||'',plant:c.plantLocation,
         missing:missing.map(function(e){return e.name;}).join(', ')});
     });
     window._absData = absentees;
+    window._absConsidered = considered; // for the Plant-Wise / Dept-Wise Attendance Analysis cross-tab
     renderAbsenteeResult(absentees, consideredCount);
   }).catch(function(e){ if(wrap) wrap.innerHTML=''; toast('Error: '+e.message,'er'); });
 }
@@ -5482,9 +5488,12 @@ function renderAbsenteeResult(absentees, totalCands){
   var depts   = byDept.map(function(r){return r.key;});
 
   wrap.innerHTML =
-    '<div style="display:flex;align-items:center;justify-content:space-between;margin:10px 0 10px">'+
+    '<div style="display:flex;align-items:center;justify-content:space-between;margin:10px 0 10px;flex-wrap:wrap;gap:6px">'+
       '<div style="font-size:12px;color:var(--tx2)"><b>'+absentees.length+'</b> absentee(s) of '+totalCands+' employee(s) considered</div>'+
-      '<button class="b bg bsm" onclick="expAbsenteesXls()">⬇ Export Excel</button>'+
+      '<div style="display:flex;gap:6px">'+
+        '<button class="b bp bsm" onclick="openAttendanceAnalysisMo()">📊 Attendance Analysis</button>'+
+        '<button class="b bg bsm" onclick="expAbsenteesXls()">⬇ Export Excel</button>'+
+      '</div>'+
     '</div>'+
     '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px">'+
       absSummaryTable(byPlant,'Plant')+
@@ -5531,6 +5540,179 @@ function expAbsenteesXls(){
   XLSX.utils.book_append_sheet(wb,wsD,'By Department');
 
   XLSX.writeFile(wb,'Absentee_List.xlsx'); toast('Downloaded!','ok');
+}
+
+// ── Attendance Analysis (Plant-Wise / Dept-Wise cross-tab + charts) ──────
+// Built from window._absConsidered (every candidate the last "Find Absentees"
+// run applied to, attended or not) — set by computeAbsentees().
+function buildAttendanceCrossTab(){
+  var considered = window._absConsidered || [];
+  var plantSet = {}, deptSet = {};
+  considered.forEach(function(c){ plantSet[c.plant]=true; deptSet[c.dept]=true; });
+  var plantList = Object.keys(plantSet).sort();
+  var deptList  = Object.keys(deptSet).sort();
+
+  function rowsFor(groupKeyFn, crossKeyFn, crossCols){
+    var m = {};
+    considered.forEach(function(c){
+      var k = groupKeyFn(c);
+      if (!m[k]) { m[k] = { key:k, total:0, attended:0, absent:0, byKey:{} }; crossCols.forEach(function(cc){ m[k].byKey[cc]=0; }); }
+      m[k].total++;
+      if (c.absent) { m[k].absent++; m[k].byKey[crossKeyFn(c)] = (m[k].byKey[crossKeyFn(c)]||0)+1; }
+      else m[k].attended++;
+    });
+    return Object.keys(m).sort().map(function(k){ var r=m[k]; r.pct = r.total ? Math.round(r.attended/r.total*100) : 0; return r; });
+  }
+  function totalsOf(rows, cols){
+    var t = {total:0,attended:0,absent:0,byKey:{}};
+    cols.forEach(function(c){ t.byKey[c]=0; });
+    rows.forEach(function(r){
+      t.total+=r.total; t.attended+=r.attended; t.absent+=r.absent;
+      cols.forEach(function(c){ t.byKey[c]+=(r.byKey[c]||0); });
+    });
+    t.pct = t.total ? Math.round(t.attended/t.total*100) : 0;
+    return t;
+  }
+
+  var plantRows = rowsFor(function(c){return c.plant;}, function(c){return c.dept;}, deptList);
+  var deptRows  = rowsFor(function(c){return c.dept;},  function(c){return c.plant;}, plantList);
+  return {
+    plantList: plantList, deptList: deptList,
+    plantRows: plantRows, deptRows: deptRows,
+    plantTotals: totalsOf(plantRows, deptList),
+    deptTotals: totalsOf(deptRows, plantList)
+  };
+}
+
+function hbarRow(label, pct){
+  var p = Math.max(0, Math.min(100, pct||0));
+  var color = p>=80?'#1a6e3a':p>=60?'#c04a1a':'#b01a1a';
+  return '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">'+
+    '<div style="width:170px;flex-shrink:0;font-size:11px;color:var(--tx2);text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="'+esc(label)+'">'+esc(label)+'</div>'+
+    '<div style="flex:1;background:var(--bg3);border-radius:4px;height:15px;overflow:hidden">'+
+      '<div style="height:100%;width:'+p+'%;background:'+color+';border-radius:4px"></div>'+
+    '</div>'+
+    '<div style="width:32px;flex-shrink:0;font-size:11px;font-weight:700;color:var(--tx)">'+p+'%</div>'+
+  '</div>';
+}
+
+function attTableHtml(rowLabel, rows, crossCols, totals){
+  var thead = '<tr><th>S.No</th><th style="text-align:left">'+esc(rowLabel)+'</th><th>Total</th><th>Attended</th><th>Absentees</th><th>%Presence</th>'+
+    crossCols.map(function(c){return '<th style="font-size:9px;max-width:56px;white-space:normal">'+esc(c)+'</th>';}).join('')+'</tr>';
+  var tbody = rows.map(function(r,i){
+    return '<tr><td>'+(i+1)+'</td><td style="text-align:left;font-weight:600">'+esc(r.key)+'</td>'+
+      '<td>'+r.total+'</td><td>'+r.attended+'</td><td style="color:var(--rd);font-weight:700">'+r.absent+'</td><td>'+r.pct+'%</td>'+
+      crossCols.map(function(c){ var v=r.byKey[c]||0; return '<td style="color:'+(v?'var(--rd)':'var(--tx3)')+'">'+(v||'—')+'</td>'; }).join('')+
+    '</tr>';
+  }).join('');
+  var tfoot = '<tr style="font-weight:700;background:var(--bg3)"><td></td><td style="text-align:left">Total</td>'+
+    '<td>'+totals.total+'</td><td>'+totals.attended+'</td><td style="color:var(--rd)">'+totals.absent+'</td><td>'+totals.pct+'%</td>'+
+    crossCols.map(function(c){ return '<td>'+(totals.byKey[c]||0)+'</td>'; }).join('')+
+  '</tr>';
+  return '<div style="overflow-x:auto;border:1px solid var(--bd);border-radius:8px;margin-bottom:14px">'+
+    '<table class="tbl" style="font-size:11px;width:100%;white-space:nowrap"><thead>'+thead+'</thead><tbody>'+tbody+tfoot+'</tbody></table>'+
+  '</div>';
+}
+
+function attendanceAnalysisHtml(){
+  var ct = buildAttendanceCrossTab();
+  if (!ct.plantRows.length) return '<div style="padding:20px;text-align:center;color:var(--tx3)">No data to analyze — run Find Absentees first.</div>';
+  var plantBars = ct.plantRows.slice().sort(function(a,b){return b.pct-a.pct;}).map(function(r){return hbarRow(r.key, r.pct);}).join('');
+  var deptBars  = ct.deptRows.slice().sort(function(a,b){return b.pct-a.pct;}).map(function(r){return hbarRow(r.key, r.pct);}).join('');
+  return (
+    '<div style="font-size:11px;color:var(--tx3);margin-bottom:12px;line-height:1.5">Total = employees the selected exam(s) applied to, in that plant/department. %Presence = Attended ÷ Total. Each department/plant column shows how many were <span style="color:var(--rd);font-weight:600">absent</span> there specifically.</div>'+
+    '<div style="font-size:12px;font-weight:700;color:var(--tx);margin-bottom:6px">🏭 Plant-Wise Absenteeism</div>'+
+    attTableHtml('Plant Code', ct.plantRows, ct.deptList, ct.plantTotals)+
+    '<div style="font-size:12px;font-weight:700;color:var(--tx);margin:16px 0 6px">🏷️ Department-Wise Absenteeism</div>'+
+    attTableHtml('Department', ct.deptRows, ct.plantList, ct.deptTotals)+
+    '<div style="font-size:12px;font-weight:700;color:var(--tx);margin:18px 0 8px">% Attendance — Plant-Wise</div>'+
+    '<div style="margin-bottom:18px">'+plantBars+'</div>'+
+    '<div style="font-size:12px;font-weight:700;color:var(--tx);margin-bottom:8px">% Attendance — Department-Wise</div>'+
+    '<div>'+deptBars+'</div>'
+  );
+}
+
+function openAttendanceAnalysisMo(){
+  openMo('📊 Attendance Analysis', '<div style="max-height:68vh;overflow-y:auto">'+attendanceAnalysisHtml()+'</div>', [
+    {lbl:'Close',cls:'b bg',fn:'closeMo()'},
+    {lbl:'⬇ Export Excel',cls:'b bp',fn:'expAttendanceAnalysisXls()'}
+  ]);
+}
+
+function expAttendanceAnalysisXls(){
+  var ct = buildAttendanceCrossTab();
+  if (!ct.plantRows.length) { toast('Nothing to export — run Find Absentees first','wn'); return; }
+
+  var ncols = 6 + Math.max(ct.deptList.length, ct.plantList.length, 1);
+  var aoa = [];
+  var styleMap = {};
+  var merges = [];
+  var pctCells = [];
+
+  function setCell(r,c,v,style){
+    while (aoa.length<=r) aoa.push([]);
+    while (aoa[r].length<=c) aoa[r].push('');
+    aoa[r][c]=v;
+    if (style) styleMap[r+'_'+c]=style;
+  }
+  function thinBorder(){ var b={style:'thin',color:{rgb:'BFBFBF'}}; return {top:b,bottom:b,left:b,right:b}; }
+  function bandRow(r, label, color){
+    setCell(r,0,label,{font:{bold:true,sz:12,color:{rgb:'FFFFFF'}},fill:{fgColor:{rgb:color}},alignment:{vertical:'center'}});
+    for (var c=1;c<ncols;c++) setCell(r,c,'',{fill:{fgColor:{rgb:color}}});
+    merges.push({s:{r:r,c:0},e:{r:r,c:ncols-1}});
+  }
+  function headerRow(r, rowLabel, crossCols){
+    ['S.No', rowLabel, 'Total','Attended','Absentees','%Presence'].concat(crossCols).forEach(function(lbl,c){
+      setCell(r,c,lbl,{font:{bold:true,sz:9,color:{rgb:'1A4040'}},fill:{fgColor:{rgb:'E2EFDA'}},alignment:{horizontal:'center',vertical:'center',wrapText:true},border:thinBorder()});
+    });
+  }
+  function dataRow(r, idx, row, crossCols, isTotal){
+    var vals = [isTotal?'':idx, isTotal?'Total':row.key, row.total, row.attended, row.absent, row.pct/100].concat(crossCols.map(function(c){return row.byKey[c]||0;}));
+    vals.forEach(function(v,c){
+      var style = { border:thinBorder(), alignment:{horizontal: c===1?'left':'center'} };
+      if (c>=2 && c<=5) style.fill = {fgColor:{rgb:'FCE4D6'}};
+      if (isTotal) { style.font = {bold:true}; if (!(c>=2 && c<=5)) style.fill = {fgColor:{rgb:'F2F2F2'}}; }
+      setCell(r,c,v,style);
+      if (c===5) pctCells.push([r,c]);
+    });
+  }
+
+  var r=0;
+  setCell(r,0, CFG.company||'ExamPro', {font:{bold:true,sz:18}}); r++;
+  setCell(r,0, 'Attendance Analysis', {font:{bold:true,sz:13}});
+  setCell(r, ncols-1, new Date().toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric'}), {font:{italic:true,sz:10},alignment:{horizontal:'right'}});
+  r+=2; // blank spacer row
+
+  bandRow(r, 'Plant-Wise Absenteeism', 'C00000'); r++;
+  headerRow(r, 'Plant Code', ct.deptList); r++;
+  ct.plantRows.forEach(function(row,i){ dataRow(r, i+1, row, ct.deptList, false); r++; });
+  dataRow(r, 0, ct.plantTotals, ct.deptList, true); r+=2;
+
+  bandRow(r, 'Department-Wise Absenteeism', 'ED7D31'); r++;
+  headerRow(r, 'Department', ct.plantList); r++;
+  ct.deptRows.forEach(function(row,i){ dataRow(r, i+1, row, ct.plantList, false); r++; });
+  dataRow(r, 0, ct.deptTotals, ct.plantList, true);
+
+  var ws = XLSX.utils.aoa_to_sheet(aoa);
+  Object.keys(styleMap).forEach(function(key){
+    var parts = key.split('_'), rr=+parts[0], cc=+parts[1];
+    var ref = XLSX.utils.encode_cell({r:rr,c:cc});
+    if (!ws[ref]) ws[ref] = {t:'s', v:''};
+    ws[ref].s = styleMap[key];
+  });
+  pctCells.forEach(function(rc){
+    var ref = XLSX.utils.encode_cell({r:rc[0],c:rc[1]});
+    if (ws[ref]) ws[ref].z = '0%';
+  });
+  ws['!merges'] = merges;
+  var colWidths = [{wch:5},{wch:26},{wch:8},{wch:9},{wch:10},{wch:11}];
+  for (var i=6;i<ncols;i++) colWidths.push({wch:10});
+  ws['!cols'] = colWidths;
+
+  var wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Attendance Analysis');
+  XLSX.writeFile(wb, 'Attendance_Analysis.xlsx');
+  toast('Downloaded! (Native charts aren\'t exportable from here — select the data and use Excel\'s Insert → Chart for a bar chart like the on-screen view.)','ok');
 }
 
 /** Super Admin tool: find candidates with no (or blank) plantLocation — these are
@@ -8024,8 +8206,11 @@ function renderSettings() {
       '<div style="font-size:11px;color:var(--tx3);margin-top:8px">Share this link with employees after publishing results.</div>'+
     '</div></div></div>'+
 
-    // ── Single / Double Exam Mode ──
-    '<div style="max-width:820px;margin-bottom:16px">'+
+    // ── Single/Double Exam Mode + Maintenance (left) / Employee Portal Period (right) ──
+    // Two columns so the taller Employee Portal Period card isn't left towering over
+    // empty space next to the shorter Result Mode card — Maintenance fills that space.
+    '<div style="max-width:1200px;margin-bottom:16px;display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap">'+
+    '<div style="flex:1 1 380px;min-width:340px;display:flex;flex-direction:column;gap:16px">'+
     '<div class="card"><div class="ch"><span class="ct">🧮 Result Mode</span>'+
       '<span class="bk '+((CFG.resultMode||'single')==='double'?'bg_':'bb')+'">'+((CFG.resultMode||'single')==='double'?'DOUBLE EXAM':'SINGLE EXAM')+'</span></div><div class="cb">'+
       '<div style="font-size:13px;color:var(--tx2);margin-bottom:14px;line-height:1.5">Choose how results & certificates are shown. <b>Single Exam</b> shows every completed exam as its own card. <b>Double Exam</b> pairs each employee\'s Common-topic exam with their Department-Specific exam (matched by Assessment Group) into one combined result with an averaged Overall Score and one combined certificate. If an employee has attempted only one of the two, that score is halved for the overall average.</div>'+
@@ -8041,7 +8226,24 @@ function renderSettings() {
       '</div>'+
     '</div></div>'+
 
-    // ── Employee Portal Period (Super Admin controlled) ──
+    // ── Maintenance (moved up into the left column, next to Result Mode) ──
+    '<div class="card">'+
+      '<div class="ch"><span class="ct">🔧 Maintenance</span></div>'+
+      '<div class="cb">'+
+        '<div style="font-size:12px;font-weight:700;margin-bottom:4px">Fix missing plant data on old results</div>'+
+        '<div style="font-size:11px;color:var(--tx3);margin-bottom:10px">'+
+          'Exam attempts assigned to candidates before a recent update may be missing their Plant / Location, '+
+          'which hides them from Plant Admin accounts under Results, Dashboard, and Certificates. '+
+          'This scans all attempts and fills in the missing plant from the assigned candidate\'s record. Safe to run any time — already-correct records are left untouched.'+
+        '</div>'+
+        '<button class="b bg bsm" onclick="backfillAttemptPlants()" id="vBackfillBtn">🔧 Fix Missing Plant Data</button>'+
+        '<div id="vBackfillResult" style="margin-top:10px;font-size:12px"></div>'+
+      '</div>'+
+    '</div>'+
+    '</div>'+ // close left column
+
+    // ── Employee Portal Period (Super Admin controlled) — right column ──
+    '<div style="flex:1 1 380px;min-width:340px">'+
     '<div class="card"><div class="ch"><span class="ct">📅 Employee Portal Period</span>'+
       '<span class="bk bb">Live: '+esc(portalPeriodLabel())+'</span></div><div class="cb">'+
       '<div style="font-size:13px;color:var(--tx2);margin-bottom:14px;line-height:1.5">Controls which period\'s Toppers & score distribution employees see on the public Results Portal. Employees cannot change this themselves — pick an option below, then click Save. (Tip: you can also preview any period first on the Admin Dashboard and click its "Set current selection as Employee Portal default" button there — but this box is the quickest way.)</div>'+
@@ -8075,7 +8277,9 @@ function renderSettings() {
         html += '<button class="b bp bsm" onclick="savePortalPeriodFromSettings()">💾 Save Employee Portal Period</button>';
         return html;
       })()+
-    '</div></div></div>'+
+    '</div></div>'+
+    '</div>'+ // close right column
+    '</div>'+ // close two-column wrapper
 
     // ── Departments, Plants & Topics ──
     '<div class="setlists sfull">'+
@@ -8100,22 +8304,7 @@ function renderSettings() {
       'ℹ️ All changes save to Firestore instantly and appear in all dropdowns immediately.'+
     '</div>'+
 
-    // ── Maintenance ──
-    '<div style="max-width:820px;margin-top:20px">'+
-    '<div class="card">'+
-      '<div class="ch"><span class="ct">🔧 Maintenance</span></div>'+
-      '<div class="cb">'+
-        '<div style="font-size:12px;font-weight:700;margin-bottom:4px">Fix missing plant data on old results</div>'+
-        '<div style="font-size:11px;color:var(--tx3);margin-bottom:10px">'+
-          'Exam attempts assigned to candidates before a recent update may be missing their Plant / Location, '+
-          'which hides them from Plant Admin accounts under Results, Dashboard, and Certificates. '+
-          'This scans all attempts and fills in the missing plant from the assigned candidate\'s record. Safe to run any time — already-correct records are left untouched.'+
-        '</div>'+
-        '<button class="b bg bsm" onclick="backfillAttemptPlants()" id="vBackfillBtn">🔧 Fix Missing Plant Data</button>'+
-        '<div id="vBackfillResult" style="margin-top:10px;font-size:12px"></div>'+
-      '</div>'+
-    '</div>'+
-    '</div>'+
+    // (Maintenance card now lives in the left column above, next to Result Mode)
 
     // ── Data Management ──
     '<div class="sfull" style="max-width:820px;margin-top:20px">'+
