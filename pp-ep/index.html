@@ -9051,31 +9051,73 @@ function impCandXls(){
     r.onload=function(ev){
       var wb=XLSX.read(ev.target.result,{type:'binary'});
       var rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{raw:false,defval:''});
-      var added=0,skip=0;
-      var updated=0;
-      var promises=rows.map(function(row){
-        var nr=normR(row);
-        var name=nr.name||nr.employee_name||'', code=(nr.employee_code||nr.empcode||'').toUpperCase();
-        if(!code||!name){skip++;return Promise.resolve();}
-        var rec={employeeCode:code,name:name,
-          department:nr.department||nr.dept||'',
-          plantLocation: (!isSuperAdmin() && userPrimaryPlant()) ? userPrimaryPlant() : (nr.plant_location||nr.plant||''),
-          designation:nr.designation||'',phone:nr.phone||nr.mobile||'',
-          email:nr.email||nr.email_id||nr.emailid||'',
-          isActive:true};
-        return DB().collection('candidates').where('employeeCode','==',code).get().then(function(ex){
-          if(!ex.empty){
-            return DB().collection('candidates').doc(ex.docs[0].id).update(rec)
-              .then(function(){updated++;}).catch(function(){skip++;});
+      var total=rows.length;
+      if(!total){ toast('No rows found in the file','wn'); return; }
+
+      showProgOverlay('⬆️','Importing Employees…','Reading existing employee list…');
+
+      // Fetch the employee master ONCE up front (a single broad query, same
+      // pattern used elsewhere in this app) and dedupe by Employee Code in
+      // memory — doing a Firestore query per row here was slow/unreliable
+      // and is why imports could silently fail or appear to hang.
+      DB().collection('candidates').get().then(function(existingSnap){
+        var byCode={};
+        existingSnap.docs.forEach(function(d){
+          var c=d.data();
+          if(c.employeeCode) byCode[String(c.employeeCode).toUpperCase()]=d.id;
+        });
+
+        var added=0,updated=0,skip=0,done=0,errs=[];
+        setProgOverlay(0,total);
+
+        var promises=rows.map(function(row,idx){
+          var nr=normR(row);
+          var name=nr.name||nr.employee_name||'', code=(nr.employee_code||nr.empcode||'').toUpperCase();
+          if(!code||!name){
+            skip++; errs.push('Row '+(idx+2)+': missing Employee Code or Name');
+            done++; setProgOverlay(done,total);
+            return Promise.resolve();
           }
-          rec.createdAt=firebase.firestore.FieldValue.serverTimestamp();
-          return DB().collection('candidates').add(rec)
-            .then(function(){added++;}).catch(function(){skip++;});
-        }).catch(function(){skip++;});
+          var rec={employeeCode:code,name:name,
+            department:nr.department||nr.dept||'',
+            plantLocation: (!isSuperAdmin() && userPrimaryPlant()) ? userPrimaryPlant() : (nr.plant_location||nr.plant||''),
+            designation:nr.designation||'',phone:nr.phone||nr.mobile||'',
+            email:nr.email||nr.email_id||nr.emailid||'',
+            isActive:true};
+
+          var existId = byCode[code];
+          var op;
+          if (existId) {
+            op = DB().collection('candidates').doc(existId).update(rec).then(function(){ updated++; });
+          } else {
+            rec.createdAt = firebase.firestore.FieldValue.serverTimestamp();
+            op = DB().collection('candidates').add(rec).then(function(ref){ byCode[code]=ref.id; added++; });
+          }
+          return op
+            .catch(function(err){ skip++; errs.push('Row '+(idx+2)+' ('+code+'): '+err.message); })
+            .then(function(){ done++; setProgOverlay(done,total); });
+        });
+
+        Promise.all(promises).then(function(){
+          hideProgOverlay();
+          toast('Imported '+added+', updated '+updated+', skipped '+skip,'ok');
+          if (errs.length) showImportErrors(errs);
+          pgCands();
+        });
+      }).catch(function(err){
+        hideProgOverlay();
+        toast('Could not read the existing employee list: '+err.message,'er');
       });
-      Promise.all(promises).then(function(){toast('Imported '+added+', updated '+updated+', skipped '+skip,'ok');pgCands();});
     };r.readAsBinaryString(file);
   };inp.click();
+}
+function showImportErrors(errs){
+  var body = '<div style="font-size:12px;color:var(--tx2);margin-bottom:10px">'+errs.length+' row(s) were skipped. Fix these in your file and re-import if needed:</div>'+
+    '<div style="max-height:260px;overflow:auto;font-family:var(--mo);font-size:11px;background:var(--bg3);border:1px solid var(--bd);border-radius:8px;padding:10px;white-space:pre-wrap">'+
+    errs.slice(0,200).map(function(m){return esc(m);}).join('\n')+
+    (errs.length>200?'\n… and '+(errs.length-200)+' more':'')+
+    '</div>';
+  openMo('Import — Skipped Rows', body, [{lbl:'Close',cls:'b bg',fn:'closeMo()'}]);
 }
 function showProgOverlay(icon,title,sub){
   var ov=G('vProgOverlay');if(!ov)return;
