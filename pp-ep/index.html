@@ -1698,6 +1698,7 @@ var CFG = {
   logo:       "📋",
   resultsPublished: false,
   resultMode: "single",
+  portalPeriod: { mode: "all", year: "", month: "", dates: [] }, // Super Admin-controlled default period shown on the employee-facing Toppers/Analytics view
   publishedPlants: {},
   bulkAccess: {},
   plantCerts: {},
@@ -2204,6 +2205,7 @@ function applySettingsSnap(snap) {
   if (d.companyEmail) CFG.companyEmail = d.companyEmail;
   if (d.resultsPublished !== undefined) CFG.resultsPublished = d.resultsPublished;
   if (d.resultMode !== undefined) CFG.resultMode = d.resultMode;
+  if (d.portalPeriod !== undefined) CFG.portalPeriod = d.portalPeriod || { mode:'all', year:'', month:'', dates:[] };
   if (d.publishedPlants !== undefined) CFG.publishedPlants = d.publishedPlants || {};
   if (d.bulkAccess !== undefined) CFG.bulkAccess = d.bulkAccess || {};
   if (d.plantCerts !== undefined) CFG.plantCerts = d.plantCerts || {};
@@ -2274,6 +2276,7 @@ function saveSettings(cb) {
     companyName: CFG.company, companyEmail: CFG.companyEmail||'',
     resultsPublished: CFG.resultsPublished||false,
     resultMode: CFG.resultMode||'single',
+    portalPeriod: CFG.portalPeriod||{ mode:'all', year:'', month:'', dates:[] },
     publishedPlants: CFG.publishedPlants||{},
     bulkAccess: CFG.bulkAccess||{},
     plantCerts: CFG.plantCerts||{},
@@ -2959,6 +2962,64 @@ function calWidgetHtml(prefix, attsForDots){
   '</div>';
 }
 
+// ── Employee Portal default period (Super Admin controlled) ──────────
+// The Toppers/Analytics view on the public employee portal is locked to
+// whatever period Super Admin sets here, instead of being freely
+// changeable by each employee. Admins still get full year/month/date
+// filtering on this dashboard for their own exploration; this just
+// "publishes" the current selection as the employee-facing default.
+function portalPeriodLabel(p) {
+  p = p || CFG.portalPeriod || {mode:'all'};
+  if (p.mode === 'dates' && p.dates && p.dates.length) {
+    var sorted = p.dates.slice().sort();
+    return sorted.length+' selected date'+(sorted.length>1?'s':'')+' ('+sorted.join(', ')+')';
+  }
+  if (p.mode === 'month' && (p.year || p.month!=='')) {
+    var mn = (p.month!==undefined && p.month!=='' && p.month!=null) ? MONTH_NAMES[parseInt(p.month,10)]+' ' : (p.year ? 'All Months, ' : '');
+    return mn+(p.year||'All Years');
+  }
+  return 'All Time (no period restriction)';
+}
+
+function applyPortalDefaultFilter(atts) {
+  var p = CFG.portalPeriod || { mode:'all' };
+  if (p.mode === 'dates' && p.dates && p.dates.length) {
+    var set = {}; p.dates.forEach(function(d){ set[d]=true; });
+    return atts.filter(function(a){ var ds=_attDateStr(a); return ds && set[ds]; });
+  }
+  if (p.mode === 'month' && (p.year || p.month!=='')) {
+    return filterAttsByYearMonth(atts, p.year||'', p.month!==undefined?p.month:'');
+  }
+  return atts; // 'all' — no restriction
+}
+
+function setPortalDefaultPeriod() {
+  if (!isSuperAdmin()) return;
+  var st = _calState.dash;
+  var p;
+  if (st && st.sel && st.sel.length) {
+    p = { mode:'dates', year:'', month:'', dates: st.sel.slice() };
+  } else if (_dashActiveYear || _dashActiveMonth) {
+    p = { mode:'month', year:_dashActiveYear||'', month:_dashActiveMonth||'', dates:[] };
+  } else {
+    p = { mode:'all', year:'', month:'', dates:[] };
+  }
+  CFG.portalPeriod = p;
+  saveSettings(function(){
+    toast('Employee Portal default set to: '+portalPeriodLabel(p),'ok');
+    pgDash();
+  });
+}
+
+function clearPortalDefaultPeriod() {
+  if (!isSuperAdmin()) return;
+  CFG.portalPeriod = { mode:'all', year:'', month:'', dates:[] };
+  saveSettings(function(){
+    toast('Employee Portal now shows All Time (no period restriction)','ok');
+    renderSettings();
+  });
+}
+
 function pgDash(plantFilter) {
   if (plantFilter !== undefined) {
     _dashActivePlant = plantFilter;
@@ -3068,7 +3129,14 @@ function pgDash(plantFilter) {
     // Build pills from exam-filtered (but NOT yet year/month-filtered) attempts
     // so user can see all available years/months for the current exam
     var ymPillsHtml = buildYearMonthPills(atts, _dashActiveYear, _dashActiveMonth, 'dashSetYear', 'dashSetMonth');
-    var calHtml = '<div style="margin-bottom:10px">'+calWidgetHtml('dash', atts)+'</div>';
+    var calHtml = '<div style="margin-bottom:10px">'+calWidgetHtml('dash', atts)+
+      (isSuperAdmin() ?
+        '<div style="margin-top:8px;padding:8px 10px;background:var(--bg2);border:1px dashed var(--bd);border-radius:8px;font-size:11px;color:var(--tx3)">'+
+          '🔒 Employee Portal currently shows: <b style="color:var(--tx)">'+esc(portalPeriodLabel())+'</b>'+
+          '<button class="b bl bxs" style="margin-left:8px" onclick="setPortalDefaultPeriod()">📌 Set current selection as Employee Portal default</button>'+
+        '</div>'
+      : '')+
+      '</div>';
 
     // ── Filter by selected year / month (or custom picked dates) ──
     atts = applyDateOrMonthFilter(atts, 'dash', _dashActiveYear, _dashActiveMonth);
@@ -7898,6 +7966,16 @@ function renderSettings() {
           '<div><div style="font-size:13px;font-weight:600">Double Exam — Common + Department Specific</div><div style="font-size:11px;color:var(--tx3)">One block for the Common exam, one for the Dept. Specific exam, Overall = average of both. Set each exam\'s Type & Assessment Group when creating it.</div></div>'+
         '</label>'+
       '</div>'+
+    '</div></div>'+
+
+    // ── Employee Portal Period (Super Admin controlled) ──
+    '<div class="card"><div class="ch"><span class="ct">📅 Employee Portal Period</span>'+
+      '<span class="bk bb">'+esc(portalPeriodLabel())+'</span></div><div class="cb">'+
+      '<div style="font-size:13px;color:var(--tx2);margin-bottom:14px;line-height:1.5">Controls which period\'s Toppers & score distribution employees see on the public Results Portal. Employees cannot change this themselves — only Super Admin can, either here or from the Admin Dashboard (open the dashboard, pick the Year/Month or specific dates you want, then click "Set current selection as Employee Portal default").</div>'+
+      '<div style="display:flex;gap:8px;flex-wrap:wrap">'+
+        '<button class="b '+((CFG.portalPeriod&&CFG.portalPeriod.mode==='all')?'bp':'bg')+' bsm" onclick="clearPortalDefaultPeriod()">Show All Time (no restriction)</button>'+
+        '<button class="b bg bsm" onclick="goPage(\'dashboard\')">Go to Admin Dashboard to pick a period →</button>'+
+      '</div>'+
     '</div></div></div>'+
 
     // ── Departments, Plants & Topics ──
@@ -9519,7 +9597,7 @@ function fetchEmployeeResult() {
     var globalPublished = !!cfgData.resultsPublished;
     var pp = cfgData.publishedPlants || {};
     var empPlant = atts[0].plantLocation || '';
-    CFG.resultsPublished = globalPublished; CFG.publishedPlants = pp; CFG.bulkAccess = cfgData.bulkAccess || {}; CFG.plantCerts = cfgData.plantCerts || {}; CFG.resultMode = cfgData.resultMode || 'single';
+    CFG.resultsPublished = globalPublished; CFG.publishedPlants = pp; CFG.bulkAccess = cfgData.bulkAccess || {}; CFG.plantCerts = cfgData.plantCerts || {}; CFG.resultMode = cfgData.resultMode || 'single'; CFG.portalPeriod = cfgData.portalPeriod || { mode:'all', year:'', month:'', dates:[] };
     var published = (empPlant && Object.prototype.hasOwnProperty.call(pp, empPlant))
       ? !!pp[empPlant] : globalPublished;
     if (!published) { showRpErr('Results have not been published yet. Please check back later.'); return; }
@@ -10058,15 +10136,14 @@ function renderPortalAnalytics() {
 
     if (!allPortalAtts.length) { setHtml('rpAnalytics',''); return; }
 
-    // ── Year / Month tabs (current month selected by default) ──
-    var periodPills = buildYearMonthPills(atts, _portalActiveYear, _portalActiveMonth, 'portalSetYear', 'portalSetMonth', true);
-    var periodHtml = '<div style="margin-bottom:8px">'+periodPills+'</div>'+
-      '<div style="margin-bottom:16px">'+calWidgetHtml('portal', atts)+'</div>';
-    atts = applyDateOrMonthFilter(atts, 'portal', _portalActiveYear, _portalActiveMonth);
+    // ── Period: fixed by Super Admin, not editable by the employee ──
+    var periodHtml = '<div style="margin-bottom:16px;padding:8px 14px;background:#f1f5f0;border:1px solid #c8d8c8;border-radius:10px;font-family:var(--fn,\'Segoe UI\',sans-serif);font-size:12px;color:#3c4f3c">'+
+      '📅 Showing results for: <b>'+esc(portalPeriodLabel())+'</b></div>';
+    atts = applyPortalDefaultFilter(atts);
     if (CFG.resultMode === 'double') atts = buildDoubleOverallAtts(atts, exams);
     if (!atts.length) {
       setHtml('rpAnalytics','<div class="ep-analytics">'+portalPlantTabHtml+periodHtml+
-        '<div style="text-align:center;padding:24px;font-size:13px;color:var(--tx3)">No completed exams in the selected period. Tap <b>All Months</b> or <b>All Years</b> to see earlier results, or adjust the date picker above.</div></div>');
+        '<div style="text-align:center;padding:24px;font-size:13px;color:var(--tx3)">No completed exams in the selected period.</div></div>');
       return;
     }
 
@@ -11077,7 +11154,7 @@ function loginEmpLookup() {
     var globalPublished = !!cfgData.resultsPublished;
     var pp = cfgData.publishedPlants || {};
     var empPlant = latest.plantLocation || '';
-    CFG.resultsPublished = globalPublished; CFG.publishedPlants = pp; CFG.bulkAccess = cfgData.bulkAccess || {}; CFG.plantCerts = cfgData.plantCerts || {}; CFG.resultMode = cfgData.resultMode || 'single';
+    CFG.resultsPublished = globalPublished; CFG.publishedPlants = pp; CFG.bulkAccess = cfgData.bulkAccess || {}; CFG.plantCerts = cfgData.plantCerts || {}; CFG.resultMode = cfgData.resultMode || 'single'; CFG.portalPeriod = cfgData.portalPeriod || { mode:'all', year:'', month:'', dates:[] };
     var published = (empPlant && Object.prototype.hasOwnProperty.call(pp, empPlant))
       ? !!pp[empPlant] : globalPublished;
     if (!published) {
