@@ -198,6 +198,11 @@ tr:hover td{background:rgba(255,255,255,.012);color:var(--tx)}
 .tmr{display:flex;align-items:center;gap:6px;background:var(--ambg);border:1px solid var(--ambd);padding:5px 12px;border-radius:7px;font-family:var(--mo);font-size:14px;font-weight:700;color:var(--am)}
 .tmr.urg{background:var(--rdbg);border-color:var(--rdbd);color:var(--rd);animation:tp 1s infinite}
 @keyframes tp{0%,100%{opacity:1}50%{opacity:.5}}
+/* loading spinner */
+@keyframes ldrspin{to{transform:rotate(360deg)}}
+.ldr-wrap{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;height:180px;color:var(--tx3)}
+.ldr-ring{width:34px;height:34px;border-radius:50%;border:3px solid var(--bd);border-top-color:var(--bl);animation:ldrspin .7s linear infinite}
+.ldr-txt{font-size:12px;letter-spacing:.3px}
 /* progress */
 .pw{background:var(--bg3);height:4px;border-radius:2px;overflow:hidden}
 .pf{height:100%;background:var(--bl);border-radius:2px;transition:width .3s}
@@ -2881,7 +2886,7 @@ var _calState = {
 function _calRefresh(prefix){
   if (prefix==='portal') { renderPortalAnalytics(); }
   else if (prefix==='settings') { renderSettings(); }
-  else { pgDash(); }
+  else { pgDash(undefined, true); }
 }
 
 function calToggleOpen(prefix){
@@ -3009,7 +3014,7 @@ function setPortalDefaultPeriod() {
   CFG.portalPeriod = p;
   saveSettings(function(){
     toast('Employee Portal default set to: '+portalPeriodLabel(p),'ok');
-    pgDash();
+    pgDash(undefined, true);
   });
 }
 
@@ -3066,14 +3071,26 @@ function savePortalPeriodFromSettings(){
   });
 }
 
-function pgDash(plantFilter) {
+// Raw server data for the dashboard, cached in memory. Switching a Year/Month pill,
+// a calendar date, an exam, or a plant tab only changes how this SAME data is sliced
+// and re-rendered — it must NOT trigger a fresh network round-trip every click.
+// Only a genuine page entry (goPage('dashboard')) or the explicit 🔄 Refresh button
+// re-fetches from the server.
+window._dashCache = null;
+function dashForceRefresh() { window._dashCache = null; pgDash(); }
+
+function pgDash(plantFilter, skipFetch) {
   if (plantFilter !== undefined) {
     _dashActivePlant = plantFilter;
     // Changing plant resets year/month selection
     _dashActiveYear  = '';
     _dashActiveMonth = '';
   }
-  setHtml('vPgCnt', loading());
+  if (skipFetch && window._dashCache) {
+    _dashRenderFromData(window._dashCache.res);
+    return;
+  }
+  setHtml('vPgCnt', loading('Loading dashboard data…'));
   // source:'server' on every query here, to match the public portal's analytics fetch —
   // otherwise the dashboard can briefly show a locally cached (stale/incomplete) attempts
   // list while the portal, which always reads fresh, already reflects the latest data.
@@ -3083,6 +3100,13 @@ function pgDash(plantFilter) {
     DB().collection('attempts').where('status','==','completed').get({ source: 'server' }),
     isSuperAdmin() ? Promise.resolve(null) : DB().collection('candidates').get({ source: 'server' })
   ]).then(function(res) {
+    window._dashCache = { res: res, ts: Date.now() };
+    _dashRenderFromData(res);
+  }).catch(function(e){ setHtml('vPgCnt', errB(e.message)); });
+}
+
+function _dashRenderFromData(res) {
+    setHtml('vPgAct', '<button class="b bg bsm" onclick="dashForceRefresh()">🔄 Refresh</button>');
     var eSraw=res[0], aSraw=res[2], candsAllSnap=res[3];
     var cSdocs = filterDocsByPlant(res[1].docs.map(function(d){return Object.assign({id:d.id},d.data());}));
     var cS = { docs: cSdocs, size: cSdocs.length };
@@ -3108,9 +3132,9 @@ function pgDash(plantFilter) {
       allAtts.forEach(function(a){ if(a.plantLocation) usedPlants[a.plantLocation]=true; });
       var tabPlants = PLANTS.filter(function(p){ return usedPlants[p]; });
       if (tabPlants.length > 1) {
-        var tabs = '<button class="dash-plant-tab'+(!_dashActivePlant?' dash-plant-tab-act':'')+'" onclick="pgDash(\'\')">\uD83C\uDFED All Plants</button>';
+        var tabs = '<button class="dash-plant-tab'+(!_dashActivePlant?' dash-plant-tab-act':'')+'" onclick="pgDash(\'\',true)">\uD83C\uDFED All Plants</button>';
         tabPlants.forEach(function(p){
-          tabs += '<button class="dash-plant-tab'+(_dashActivePlant===p?' dash-plant-tab-act':'')+' dash-plant-tab-clickable" onclick="pgDash(this.getAttribute(\'data-plant\'))" data-plant="'+esc(p)+'">'+esc(p)+'</button>';
+          tabs += '<button class="dash-plant-tab'+(_dashActivePlant===p?' dash-plant-tab-act':'')+' dash-plant-tab-clickable" onclick="pgDash(this.getAttribute(\'data-plant\'),true)" data-plant="'+esc(p)+'">'+esc(p)+'</button>';
         });
         plantTabHtml = '<div class="dash-plant-tabs" id="dashPlantTabs">'+tabs+'</div>';
       }
@@ -3346,7 +3370,6 @@ function pgDash(plantFilter) {
 
       ) : '')
     );
-  }).catch(function(e){ setHtml('vPgCnt', errB(e.message)); });
 }
 function sc(lbl,col,val_,sub) {
   return '<div class="sc"><div class="sl">'+lbl+'</div><div class="sv" style="'+col+'">'+val_+'</div><div class="ss">'+sub+'</div></div>';
@@ -3382,21 +3405,21 @@ function dashSetExam(id) {
   // Close dropdown
   var dd = G('dashExamDropdown');
   if (dd) dd.classList.add('h');
-  // Re-render dashboard (preserve plant filter)
-  pgDash();
+  // Re-render dashboard (preserve plant filter) — reuse already-loaded data, no re-fetch
+  pgDash(undefined, true);
 }
 
 function dashSetYear(yr) {
   _dashActiveYear  = yr || '';
   _dashActiveMonth = ''; // reset month when year changes
   _calState.dash.sel = []; // a year/month pill click replaces any custom date picks
-  pgDash();
+  pgDash(undefined, true);
 }
 
 function dashSetMonth(mo) {
   _dashActiveMonth = mo !== undefined ? String(mo) : '';
   _calState.dash.sel = [];
-  pgDash();
+  pgDash(undefined, true);
 }
 
 // Close dropdown when clicking outside
@@ -10975,7 +10998,7 @@ function saveEmailSettings() {
   });
 }
 
-function loading(){return '<div style="display:flex;align-items:center;justify-content:center;height:180px;color:var(--tx3)">Loading...</div>';}
+function loading(msg){return '<div class="ldr-wrap"><div class="ldr-ring"></div><div class="ldr-txt">'+(msg||'Loading…')+'</div></div>';}
 function noRows(c,m){return '<tr><td colspan="'+c+'" style="text-align:center;color:var(--tx3);padding:22px">'+m+'</td></tr>';}
 function errB(m){return '<div style="color:var(--rd);padding:14px;background:var(--rdbg);border:1px solid var(--rdbd);border-radius:8px;font-size:13px">Error: '+m+'</div>';}
 
