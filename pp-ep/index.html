@@ -10157,7 +10157,10 @@ function _deptEq(a,b){ return String(a||'').trim().toLowerCase() === String(b||'
 // Dept. Specific exam was made for it) should not have its Overall Average
 // halved just because the other "slot" was never expected of them.
 // `allExams` may be an object map (keyed by id) or an array of exam docs.
-function computeDoubleOverall(ca, da, allExams, group, dept) {
+function computeDoubleOverall(ca, da, allExams, group, dept, examFilter) {
+  // examFilter (optional): only exams for which it returns true are considered when
+  // checking whether the missing slot was expected — so exams outside the selected
+  // dates (e.g. an earlier June test in the same Assessment Group) are ignored.
   var arr = Array.isArray(allExams) ? allExams : Object.keys(allExams||{}).map(function(k){return allExams[k];});
   // An attempt that actually exists obviously applies — no need to re-verify it by
   // matching department names against the exam list (and a stray mismatch there,
@@ -10169,6 +10172,7 @@ function computeDoubleOverall(ca, da, allExams, group, dept) {
   if (!ca || !da) {
     arr.forEach(function(e){
       if ((e.examGroup||'').trim()!==group) return;
+      if (examFilter && !examFilter(e)) return;
       if (!ca && e.examType==='common') hasCommon=true;
       else if (!da && e.examType==='dept' && _deptEq(e.department, dept)) hasDept=true;
     });
@@ -10200,11 +10204,15 @@ function buildDoubleOverallAtts(rawAtts, exams) {
     if (!cur || aMs >= curMs) g[type] = a;
   });
   var examsArr = Object.keys(exams).map(function(k){return exams[k];});
+  // rawAtts is already restricted to the selected dates, so only exams that have
+  // attempts inside that window may count as "expected" slots.
+  var activeIds = {}; rawAtts.forEach(function(a){ if(a.examId) activeIds[a.examId]=true; });
+  var activeFilter = function(e){ return !!activeIds[e.id]; };
   var combined = Object.keys(byKey).map(function(k){
     var g = byKey[k], ca = g.common, da = g.dept, base = da || ca;
     var cex = ca ? (exams[ca.examId]||{}) : {}, dex = da ? (exams[da.examId]||{}) : {};
     var dept = base.department || dex.department || cex.department;
-    var slotInfo = computeDoubleOverall(ca, da, examsArr, g.group, dept);
+    var slotInfo = computeDoubleOverall(ca, da, examsArr, g.group, dept, activeFilter);
     var overall = slotInfo.overall;
     var passScore = (dex.passingMarks || cex.passingMarks || CFG.passScore || 60);
     var lastDate = (da && da.submittedAt) || (ca && ca.submittedAt);
@@ -10218,6 +10226,17 @@ function buildDoubleOverallAtts(rawAtts, exams) {
     };
   });
   return combined.concat(singles);
+}
+
+// Is this exam inside the Super Admin's Employee Portal period? Used by the
+// employee-facing Double Exam views, which only hold one employee's attempts.
+function _examInPortalPeriod(e) {
+  var p = CFG.portalPeriod || { mode:'all' };
+  if (p.mode !== 'dates' && !(p.mode==='month' && (p.year || (p.month!==undefined && p.month!=='')))) return true;
+  var ts = e.startDateTime || e.endDateTime || e.createdAt;
+  if (!ts) return true; // undated exam — can't exclude it
+  var probe = { submittedAt: ts };
+  return applyPortalDefaultFilter([probe]).length > 0;
 }
 
 function groupAttsForDouble(atts, exams) {
@@ -10254,6 +10273,8 @@ function renderPersonalResultsDouble(atts, exams, code) {
     : '';
 
   var filteredAtts = filterAttsByYearMonth(atts, _portalActiveYear, _portalActiveMonth);
+  // If Super Admin fixed specific dates for the portal, pair only attempts from those dates
+  if (CFG.portalPeriod && CFG.portalPeriod.mode === 'dates') filteredAtts = applyPortalDefaultFilter(filteredAtts);
   var grouped = groupAttsForDouble(filteredAtts, exams);
   var cardCount = grouped.groups.length + grouped.singles.length;
 
@@ -10295,7 +10316,7 @@ function renderPersonalResultsDouble(atts, exams, code) {
     var plant = base.plantLocation || '';
     var dept  = base.department || baseEx.department || '';
     var allExamsArr = window._portalAllExams || Object.keys(exams).map(function(k){return exams[k];});
-    var slotInfo = computeDoubleOverall(ca, da, allExamsArr, g.group, dept);
+    var slotInfo = computeDoubleOverall(ca, da, allExamsArr, g.group, dept, _examInPortalPeriod);
     var overall = slotInfo.overall;
     var passScore = (dex.passingMarks || cex.passingMarks || CFG.passScore || 60);
     var isPass = overall >= passScore;
@@ -11538,7 +11559,7 @@ function loginEmpLookup() {
         var exams = {};
         snapAll.docs.forEach(function(d){ exams[d.id]=Object.assign({id:d.id},d.data()); });
         var allExamsArr = snapAll.docs.map(function(d){return Object.assign({id:d.id},d.data());});
-        var grouped = groupAttsForDouble(atts, exams);
+        var grouped = groupAttsForDouble(applyPortalDefaultFilter(atts), exams);
         var totalCount = grouped.groups.length + grouped.singles.length;
         if (grouped.groups.length) {
           renderLoginEmpCardDouble(grouped.groups[0], exams, totalCount, allExamsArr);
@@ -11568,7 +11589,7 @@ function renderLoginEmpCardDouble(g, exams, totalCount, allExamsArr) {
   var dPct = da ? (da.percentage||0) : 0;
   var plant = base.plantLocation || '';
   var dept  = base.department || dex.department || cex.department || '';
-  var slotInfo = computeDoubleOverall(ca, da, allExamsArr || Object.keys(exams).map(function(k){return exams[k];}), g.group, dept);
+  var slotInfo = computeDoubleOverall(ca, da, allExamsArr || Object.keys(exams).map(function(k){return exams[k];}), g.group, dept, _examInPortalPeriod);
   var overall = slotInfo.overall;
   var passScore = (dex.passingMarks || cex.passingMarks || CFG.passScore || 60);
   var isPass = overall >= passScore;
