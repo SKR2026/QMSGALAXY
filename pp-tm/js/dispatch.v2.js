@@ -168,6 +168,41 @@ async function loadDispatchList(user, listEl, filters = {}) {
   }
 }
 
+// ── Parts table helpers ───────────────────────────────────────
+function escAttr(v) {
+  return String(v ?? "").replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+}
+function partRowHtml(p = {}) {
+  const cell = (cls, val, ph, extra = "") =>
+    `<td style="padding:.3rem .35rem"><input class="${cls}" style="width:100%;box-sizing:border-box" value="${escAttr(val)}" placeholder="${ph}" ${extra}></td>`;
+  return `<tr>
+    ${cell("pt-partno",   p.partNo,      "PN-001")}
+    ${cell("pt-partname", p.partName,    "Bearing Assembly")}
+    ${cell("pt-unit",     p.unit ?? "Nos","Nos", 'list="dUnitList"')}
+    ${cell("pt-qty",      p.qty,         "0", 'type="number" min="0" step="any"')}
+    ${cell("pt-boxes",    p.boxes,       "0", 'type="number" min="0" step="1"')}
+    ${cell("pt-invno",    p.invoiceNo,   "INV-001")}
+    ${cell("pt-invdate",  p.invoiceDate, "",  'type="date"')}
+    ${cell("pt-tpt",      p.tptName,     "Transporter")}
+    ${cell("pt-lr",       p.lrNo,        "LR No")}
+    <td style="padding:.3rem .35rem;text-align:center"><button type="button" class="pt-del" title="Remove row" style="background:none;border:none;color:#c62828;cursor:pointer;font-size:1.1rem">🗑</button></td>
+  </tr>`;
+}
+function collectParts(backdrop) {
+  const v = (tr, c) => (tr.querySelector("." + c)?.value || "").trim();
+  return [...backdrop.querySelectorAll("#dPartsBody tr")].map(tr => ({
+    partNo: v(tr, "pt-partno"),
+    partName: v(tr, "pt-partname"),
+    unit: v(tr, "pt-unit"),
+    qty: parseFloat(v(tr, "pt-qty")),
+    boxes: parseInt(v(tr, "pt-boxes") || "0") || 0,
+    invoiceNo: v(tr, "pt-invno"),
+    invoiceDate: v(tr, "pt-invdate"),
+    tptName: v(tr, "pt-tpt"),
+    lrNo: v(tr, "pt-lr"),
+  })).filter(p => p.partNo || p.partName || !isNaN(p.qty) || p.boxes || p.invoiceNo || p.invoiceDate || p.tptName || p.lrNo);
+}
+
 // ── Create Dispatch Modal ─────────────────────────────────────
 async function openDispatchModal(user) {
   // Load destination plants (excluding current plant)
@@ -202,33 +237,38 @@ async function openDispatchModal(user) {
           </div>
         </div>
 
-        <!-- Section: Material -->
-        <div class="form-row">
+        <!-- Section: Parts / Material line items -->
+        <div class="form-row single">
           <div class="form-group">
-            <label>Material Description *</label>
-            <input type="text" id="dMaterial" placeholder="e.g. HDPE Granules">
-          </div>
-          <div class="form-group">
-            <label>Unit *</label>
-            <select id="dUnit">
-              <option value="Nos">Nos</option>
-              <option value="Kg">Kg</option>
-              <option value="MT">MT</option>
-              <option value="Boxes">Boxes</option>
-              <option value="Bags">Bags</option>
-              <option value="Ltrs">Ltrs</option>
-            </select>
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.4rem">
+              <label style="margin:0">📦 Parts / Material Details *</label>
+              <button type="button" class="btn btn-outline btn-sm" id="dAddPartBtn">＋ Add Row</button>
+            </div>
+            <div style="overflow-x:auto">
+              <table id="dPartsTable" style="width:100%;min-width:1000px;border-collapse:collapse;font-size:.86rem">
+                <thead>
+                  <tr style="background:#f0f2f8">
+                    <th style="padding:.4rem .5rem;text-align:left">Part No.</th>
+                    <th style="padding:.4rem .5rem;text-align:left;min-width:160px">Part Name / Description</th>
+                    <th style="padding:.4rem .5rem;text-align:left;width:80px">Unit</th>
+                    <th style="padding:.4rem .5rem;text-align:left;width:90px">Qty</th>
+                    <th style="padding:.4rem .5rem;text-align:left;width:90px">No of Boxes</th>
+                    <th style="padding:.4rem .5rem;text-align:left">Invoice No</th>
+                    <th style="padding:.4rem .5rem;text-align:left">Invoice Date</th>
+                    <th style="padding:.4rem .5rem;text-align:left">TPT Name</th>
+                    <th style="padding:.4rem .5rem;text-align:left">LR No</th>
+                    <th style="width:36px"></th>
+                  </tr>
+                </thead>
+                <tbody id="dPartsBody">${partRowHtml()}</tbody>
+              </table>
+            </div>
+            <datalist id="dUnitList">
+              <option value="Nos"><option value="Kg"><option value="MT"><option value="Boxes"><option value="Bags"><option value="Ltrs">
+            </datalist>
           </div>
         </div>
-        <div class="form-row triple">
-          <div class="form-group">
-            <label>Quantity Dispatched *</label>
-            <input type="number" id="dQty" placeholder="0.00" min="0" step="0.01">
-          </div>
-          <div class="form-group">
-            <label>No. of Boxes/Bags</label>
-            <input type="number" id="dBoxes" placeholder="0" min="0">
-          </div>
+        <div class="form-row">
           <div class="form-group">
             <label>Batch / Lot No.</label>
             <input type="text" id="dBatch" placeholder="LOT-001">
@@ -293,6 +333,27 @@ async function openDispatchModal(user) {
   backdrop.querySelector("#saveDispatchBtn").onclick = async () => {
     await saveDispatch(backdrop, user);
   };
+
+  // Parts table: add / remove rows
+  const partsBody = backdrop.querySelector("#dPartsBody");
+  backdrop.querySelector("#dAddPartBtn").onclick = () => {
+    // Pre-fill invoice / transporter / LR from the previous row for convenience
+    const last = partsBody.lastElementChild;
+    const g = c => last?.querySelector("." + c)?.value || "";
+    partsBody.insertAdjacentHTML("beforeend", partRowHtml({
+      unit: g("pt-unit") || "Nos",
+      invoiceNo: g("pt-invno"), invoiceDate: g("pt-invdate"),
+      tptName: g("pt-tpt"), lrNo: g("pt-lr"),
+    }));
+  };
+  partsBody.addEventListener("click", e => {
+    const btn = e.target.closest(".pt-del");
+    if (!btn) return;
+    const tr = btn.closest("tr");
+    if (partsBody.children.length <= 1) {
+      tr.querySelectorAll("input").forEach(i => { i.value = i.classList.contains("pt-unit") ? "Nos" : ""; });
+    } else tr.remove();
+  });
 }
 
 // ── Generate Dispatch ID ──────────────────────────────────────
@@ -317,14 +378,19 @@ async function saveDispatch(backdrop, user) {
   const toPlantId = toPlantEl.value;
   const toPlantName = toPlantEl.selectedOptions[0]?.dataset.name || "";
 
+  const items = collectParts(backdrop);
+  const badItem = items.some(it => !(it.partNo || it.partName) || isNaN(it.qty) || it.qty <= 0);
+
   const fields = {
     date:          backdrop.querySelector("#dDate").value,
     toPlantId,
     toPlantName,
-    material:      backdrop.querySelector("#dMaterial").value.trim(),
-    unit:          backdrop.querySelector("#dUnit").value,
-    qtyDispatched: parseFloat(backdrop.querySelector("#dQty").value),
-    boxes:         parseInt(backdrop.querySelector("#dBoxes").value || "0"),
+    items,   // [{partNo,partName,unit,qty,boxes,invoiceNo,invoiceDate,tptName,lrNo}]
+    // Legacy flat fields (kept so receipt, reports and e-mails keep working)
+    material:      items.map(i => i.partNo || i.partName).join(", "),
+    unit:          items[0]?.unit || "Nos",
+    qtyDispatched: items.reduce((s, i) => s + (i.qty || 0), 0),
+    boxes:         items.reduce((s, i) => s + (i.boxes || 0), 0),
     batch:         backdrop.querySelector("#dBatch").value.trim(),
     vehicleNo:     backdrop.querySelector("#dVehicleNo").value.trim().toUpperCase(),
     vehicleType:   backdrop.querySelector("#dVehicleType").value,
@@ -336,7 +402,7 @@ async function saveDispatch(backdrop, user) {
   };
 
   // Validation
-  const required = ["date", "toPlantId", "material", "vehicleNo", "driverName", "driverPhone", "departureTime"];
+  const required = ["date", "toPlantId", "vehicleNo", "driverName", "driverPhone", "departureTime"];
   for (const f of required) {
     if (!fields[f]) {
       errEl.textContent = "Please fill all required fields (marked *).";
@@ -344,8 +410,8 @@ async function saveDispatch(backdrop, user) {
       return;
     }
   }
-  if (isNaN(fields.qtyDispatched) || fields.qtyDispatched <= 0) {
-    errEl.textContent = "Quantity dispatched must be greater than 0.";
+  if (!items.length || badItem || fields.qtyDispatched <= 0) {
+    errEl.textContent = "Add at least one part row; every row needs a Part No. or Name and a Qty greater than 0.";
     errEl.classList.remove("hidden");
     return;
   }
@@ -409,7 +475,7 @@ window.viewDispatch = async (id) => {
   const backdrop = document.createElement("div");
   backdrop.className = "modal-backdrop";
   backdrop.innerHTML = `
-    <div class="modal">
+    <div class="modal" style="max-width:1100px;width:96vw">
       <div class="modal-header">
         <span>Dispatch Details — <span class="dispatch-id">${dp.dispatchId}</span></span>
         <button class="btn-close">✕</button>
@@ -437,6 +503,20 @@ window.viewDispatch = async (id) => {
           ${dp.receiptRemarks ? row("Receipt Remarks", dp.receiptRemarks) : ""}
           ${row("Remarks", dp.remarks || "—")}
         </table>
+        ${dp.items && dp.items.length ? `
+        <div style="font-weight:700;color:#1565c0;margin:1rem 0 .5rem">📋 Item-wise Details</div>
+        <div style="overflow-x:auto">
+          <table style="width:100%;min-width:900px;border-collapse:collapse;font-size:.85rem">
+            <thead><tr style="background:#1a2b4a;color:#fff">
+              ${["#","Part No.","Part Name","Unit","Qty","No of Boxes","Invoice No","Invoice Date","TPT Name","LR No"]
+                .map(h => `<th style="padding:.4rem .5rem;border:1px solid #2d4070;text-align:left;white-space:nowrap">${h}</th>`).join("")}
+            </tr></thead>
+            <tbody>${dp.items.map((it, i) => `<tr>
+              ${[i+1, it.partNo, it.partName || it.description, it.unit || dp.unit, it.qty, it.boxes, it.invoiceNo, it.invoiceDate, it.tptName, it.lrNo]
+                .map(v => `<td style="padding:.4rem .5rem;border:1px solid #d0dff0">${v || v === 0 ? v : "—"}</td>`).join("")}
+            </tr>`).join("")}</tbody>
+          </table>
+        </div>` : ""}
       </div>
       <div class="modal-footer">
         <button class="btn btn-outline" onclick="this.closest('.modal-backdrop').remove()">Close</button>

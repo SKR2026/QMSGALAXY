@@ -62,6 +62,21 @@ export async function saveEmailConfig(config) {
 
 export function getEmailConfig() { return EMAIL_CONFIG; }
 
+// ── Internal: normalise part rows for the e-mail payload ─────
+function _cleanItems(items) {
+  return (Array.isArray(items) ? items : []).map(it => ({
+    partNo:      it.partNo      || "",
+    partName:    it.partName    || it.description || "",
+    unit:        it.unit        || "",
+    qty:         it.qty         ?? 0,
+    boxes:       it.boxes       ?? 0,
+    invoiceNo:   it.invoiceNo   || "",
+    invoiceDate: it.invoiceDate || "",
+    tptName:     it.tptName     || "",
+    lrNo:        it.lrNo        || "",
+  }));
+}
+
 // ── Internal: call the Cloud Function ────────────────────────
 async function callSendEmail(payload) {
   try {
@@ -88,6 +103,7 @@ export async function sendDispatchEmail(dispatch, user) {
       fromPlantName:    dispatch.fromPlantName,
       toPlantName:      dispatch.toPlantName,
       toPlantId:        dispatch.toPlantId,        // ← for auto plant-contact lookup
+      items:            _cleanItems(dispatch.items),   // ← part-wise rows incl. invoice / TPT / LR
       material:         dispatch.material,
       qtyDispatched:    dispatch.qtyDispatched,
       unit:             dispatch.unit,
@@ -121,6 +137,7 @@ export async function sendReceiptEmail(dispatch, receipt, user) {
       toPlantName:   dispatch.toPlantName,
       fromPlantId:   dispatch.fromPlantId,         // ← notify from-plant contacts
       toPlantId:     dispatch.toPlantId,           // ← notify to-plant contacts
+      items:         _cleanItems(dispatch.items),
       material:      dispatch.material,
       qtyDispatched: dispatch.qtyDispatched,
       unit:          dispatch.unit,
