@@ -5951,28 +5951,79 @@ function showUnsubmitted() {
     var answered = Object.keys(a.answers||{}).filter(function(k){ return (a.answers[k]||[]).length; }).length;
     var total = (a.assignedQuestions||[]).length;
     var started = a.startedAt && a.startedAt.toDate ? a.startedAt.toDate().toLocaleString('en-IN') : '—';
-    return '<tr><td class="tc">'+esc(a.employeeCode||'—')+'</td><td class="tn">'+esc(a.candidateName||'—')+'</td>'+
+    return '<tr><td style="width:28px"><input type="checkbox" class="unsChk" data-id="'+a.id+'" onchange="unsChkChange()"></td>'+
+      '<td class="tc">'+esc(a.employeeCode||'—')+'</td><td class="tn">'+esc(a.candidateName||'—')+'</td>'+
       '<td style="font-size:12px">'+esc(ex.name||'—')+'</td><td style="color:var(--tx2)">'+esc(a.plantLocation||'—')+'</td>'+
       '<td style="font-size:12px">'+started+'</td><td>'+answered+' / '+total+'</td>'+
       '<td><button class="b bs bxs" onclick="finalizeAttempt(\''+a.id+'\')">✔ Finalize</button></td></tr>';
   }).join('');
   openMo('⏳ Started but not submitted',
     '<div style="font-size:12px;color:var(--tx2);margin-bottom:10px">Finalize scores the attempt using the answers already saved (unanswered questions get 0) and adds it to Results.</div>'+
-    '<div class="tw"><table><thead><tr><th>Code</th><th>Name</th><th>Exam</th><th>Plant</th><th>Started</th><th>Answered</th><th></th></tr></thead>'+
-    '<tbody>'+(rows||noRows(7,'Nothing pending.'))+'</tbody></table></div>',
+    '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">'+
+      '<span id="unsSelCnt" style="font-size:12px;color:var(--tx3)">0 selected</span>'+
+      '<button class="b bs bsm" id="unsFinBtn" onclick="finalizeSelectedAtts()" disabled>✔ Finalize Selected</button>'+
+      (isSuperAdmin() ? '<button class="b bd_ bsm" id="unsDelBtn" onclick="deleteSelectedAtts()" disabled>🗑 Delete Selected</button>' : '')+
+    '</div>'+
+    '<div class="tw"><table><thead><tr><th style="width:28px"><input type="checkbox" id="unsChkAll" onchange="unsSelAll(this)" title="Select all"></th><th>Code</th><th>Name</th><th>Exam</th><th>Plant</th><th>Started</th><th>Answered</th><th></th></tr></thead>'+
+    '<tbody>'+(rows||noRows(8,'Nothing pending.'))+'</tbody></table></div>',
     [{lbl:'Close',cls:'b bg',fn:'closeMo()'}]);
+}
+
+function _unsSelIds(){ var ids=[]; document.querySelectorAll('.unsChk:checked').forEach(function(c){ ids.push(c.getAttribute('data-id')); }); return ids; }
+function unsSelAll(cb){ document.querySelectorAll('.unsChk').forEach(function(c){ c.checked = cb.checked; }); unsChkChange(); }
+function unsChkChange(){
+  var n = _unsSelIds().length, all = document.querySelectorAll('.unsChk').length;
+  var t = document.getElementById('unsSelCnt'); if (t) t.textContent = n+' selected';
+  ['unsFinBtn','unsDelBtn'].forEach(function(id){ var b=document.getElementById(id); if(b) b.disabled = !n; });
+  var ca = document.getElementById('unsChkAll');
+  if (ca) { ca.indeterminate = n>0 && n<all; ca.checked = all>0 && n===all; }
+}
+function finalizeSelectedAtts(){
+  var ids = _unsSelIds();
+  if (!ids.length) { toast('No attempts selected','wn'); return; }
+  if (!confirm('Finalize '+ids.length+' attempt(s) using their saved answers? Unanswered questions get 0.')) return;
+  var list = window._runsub || [];
+  var btn = document.getElementById('unsFinBtn'); if (btn) { btn.disabled = true; btn.textContent = 'Finalizing…'; }
+  var ok = 0, fail = 0;
+  // one at a time keeps Firestore reads gentle for large selections
+  ids.reduce(function(chain, id){
+    return chain.then(function(){
+      var a = list.filter(function(x){ return x.id===id; })[0];
+      if (!a) { fail++; return; }
+      return _finalizeOneAttempt(a).then(function(){ ok++; }).catch(function(){ fail++; });
+    });
+  }, Promise.resolve()).then(function(){
+    closeMo(); toast(ok+' finalized'+(fail?(', '+fail+' failed'):''), fail?'wn':'ok'); pgResults();
+  });
+}
+function deleteSelectedAtts(){
+  if (!isSuperAdmin()) { toast('Only Super Admin can delete attempts.','er'); return; }
+  var ids = _unsSelIds();
+  if (!ids.length) { toast('No attempts selected','wn'); return; }
+  if (!confirm('Permanently delete '+ids.length+' unsubmitted attempt(s)? This cannot be undone.')) return;
+  Promise.all(ids.map(function(id){ return DB().collection('attempts').doc(id).delete(); }))
+    .then(function(){ closeMo(); toast('Deleted '+ids.length+' attempt(s)','ok'); pgResults(); })
+    .catch(function(e){ toast('Error: '+e.message,'er'); });
 }
 
 function finalizeAttempt(attId) {
   var a = (window._runsub||[]).filter(function(x){ return x.id===attId; })[0];
   if (!a) return;
   if (!confirm('Finalize the exam for '+(a.candidateName||a.employeeCode||'this candidate')+' using their saved answers?')) return;
+  _finalizeOneAttempt(a)
+    .then(function(){ closeMo(); toast('Attempt finalized and added to Results.','ok'); pgResults(); })
+    .catch(function(e){ toast('Error: '+e.message,'er'); });
+}
+
+/** Scores one in-progress attempt from its saved answers and marks it completed. Returns a promise. */
+function _finalizeOneAttempt(a) {
+  var attId = a.id;
   var ex = (window._rexAll||{})[a.examId] || {};
   var qids = (a.assignedQuestions||[]).map(function(q){ return q.questionId; }).filter(Boolean);
   // Batch fetch in chunks of 30 (Firestore 'in' limit) instead of N individual reads
   var qChunks = [], qi2;
   for (qi2 = 0; qi2 < qids.length; qi2 += 30) qChunks.push(qids.slice(qi2, qi2+30));
-  Promise.all(qChunks.map(function(chunk){
+  return Promise.all(qChunks.map(function(chunk){
     return DB().collection('questions').where(firebase.firestore.FieldPath.documentId(),'in',chunk).get();
   })).then(function(chunkSnaps){
       var marks = 0, maxMarks = 0, ans = a.answers || {};
@@ -5996,9 +6047,7 @@ function finalizeAttempt(attId) {
         certNo: a.certNo || ('CERT-'+new Date().getFullYear()+'-'+(ex.department||'GEN').substring(0,3).toUpperCase()+'-'+(a.employeeCode||'XXX')+'-'+rnd()),
         finalizedByAdmin: CURRENT_USER.uid || ''
       });
-    })
-    .then(function(){ closeMo(); toast('Attempt finalized and added to Results.','ok'); pgResults(); })
-    .catch(function(e){ toast('Error: '+e.message,'er'); });
+    });
 }
 
 // ── FIX A WRONG/MISSING EMPLOYEE CODE ON A COMPLETED ATTEMPT (Super Admin only) ──
