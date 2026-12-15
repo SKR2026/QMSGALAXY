@@ -13,6 +13,8 @@
 <!-- PDF export CDN -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<!-- jsPDF AutoTable for employee list PDF export -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
 <!-- SheetJS for XLSX read/write -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <style>
@@ -129,6 +131,13 @@ tr:hover td{background:var(--g50)}
 .bio-btn.show{display:flex}
 .bio-icon{font-size:28px;line-height:1}
 .bio-label{font-size:11px;color:rgba(255,255,255,.55);font-weight:400}
+
+/* Employee export dropdown */
+.emp-exp-item{display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:none;border:none;border-radius:7px;padding:7px 10px;font-size:12px;font-weight:600;color:var(--g800);cursor:pointer;font-family:inherit}
+.emp-exp-item:hover:not(:disabled){background:var(--g50)}
+.emp-exp-item:disabled{cursor:not-allowed}
+.emp-exp-sep{height:1px;background:var(--g100);margin:4px 2px}
+.emp-exp-hd{font-size:10px;font-weight:800;color:var(--g400);letter-spacing:.06em;text-transform:uppercase;padding:5px 10px 2px}
 </style>
 <style id="lc-login-base">
 /* ══════════════════════════════════════════════
@@ -2832,6 +2841,96 @@ function levelCellHTML(e){
 function abbrevCellHTML(e){
   return e.abbrev?`<span style="display:inline-block;background:var(--g50);border:1px solid var(--g200);color:var(--navy);border-radius:6px;padding:1px 7px;font-size:10.5px;font-weight:800;letter-spacing:.04em">${esc(e.abbrev)}</span>`:'<span style="color:var(--g400)">—</span>';
 }
+
+// ── Employee list export (Excel / PDF — all or selected) ─────────
+function empSelSet(){ return S._empSel||(S._empSel=new Set()); }
+function empExportMenuHTML(){
+  const ctx=window._empExp||{list:[],pool:[]};
+  const sel=empSelSet();
+  const n=ctx.pool.filter(e=>sel.has(e.id)).length;
+  const all=ctx.list.length;
+  const dis=n?'':'disabled style="opacity:.45"';
+  return `<div style="position:relative;display:inline-block">
+    <button class="btn bs bsm" id="emp-exp-btn" title="Export employee list">⬇ Export<span id="emp-exp-btn-n">${n?` (${n})`:''}</span> ▾</button>
+    <div id="emp-exp-menu" style="display:none;position:absolute;right:0;top:calc(100% + 4px);z-index:300;background:#fff;border:1px solid var(--g200);border-radius:10px;box-shadow:0 8px 24px rgba(15,31,61,.18);min-width:270px;padding:6px">
+      <div class="emp-exp-hd">Excel (.xlsx)</div>
+      <button class="emp-exp-item" data-exp="xlsx-all">📊 All employees <span style="color:var(--g400);font-weight:500">(${all}, current filters)</span></button>
+      <button class="emp-exp-item" data-exp="xlsx-sel" ${dis}>📊 Selected employees <span style="color:var(--g400);font-weight:500">(<span class="exp-sel-n">${n}</span>)</span></button>
+      <div class="emp-exp-sep"></div>
+      <div class="emp-exp-hd">PDF</div>
+      <button class="emp-exp-item" data-exp="pdf-all">📄 All employees <span style="color:var(--g400);font-weight:500">(${all}, current filters)</span></button>
+      <button class="emp-exp-item" data-exp="pdf-sel" ${dis}>📄 Selected employees <span style="color:var(--g400);font-weight:500">(<span class="exp-sel-n">${n}</span>)</span></button>
+      <div class="emp-exp-sep"></div>
+      <button class="emp-exp-item" data-exp="sel-filtered">☑ Select all ${all} filtered</button>
+      <button class="emp-exp-item" data-exp="sel-clear" ${dis}>☐ Clear selection</button>
+    </div>
+  </div>`;
+}
+
+function empExportData(list){
+  const byId=new Map(S.employees.map(e=>[e.id,e]));
+  const head=['S.No','Employee Name','Emp Code','Abbrev.','Department','Designation','Level','Email','Contact','Plant','Reports To'];
+  const rows=list.map((e,i)=>[
+    i+1, e.name||'', String(e.empCode||''), e.abbrev||'', e.dept||'', e.designation||'',
+    empLevelText(e)||'', e.email||'', String(e.contact||''),
+    e.plant||(S.plants.find(p=>p.id===e.plantId)?.name)||'',
+    byId.get(e.parentId)?.name||''
+  ]);
+  return {head,rows};
+}
+
+function exportEmployees(fmt,scope){
+  const ctx=window._empExp;
+  if(!ctx){ toast('Nothing to export','er'); return; }
+  const sel=empSelSet();
+  const list=scope==='sel'?ctx.pool.filter(e=>sel.has(e.id)):ctx.list;
+  if(!list.length){ toast(scope==='sel'?'Select at least one employee first':'No employees to export','er'); return; }
+  const {head,rows}=empExportData(list);
+  const stamp=new Date().toISOString().slice(0,10);
+  const base=`Employees_${scope==='sel'?`Selected_${list.length}`:'All'}_${stamp}`;
+  try{
+    if(fmt==='xlsx'){
+      if(typeof XLSX==='undefined') throw new Error('Excel library not loaded — check your internet connection');
+      const ws=XLSX.utils.aoa_to_sheet([head,...rows]);
+      ws['!cols']=head.map((h,ci)=>({wch:Math.min(45,Math.max(h.length,...rows.map(r=>String(r[ci]??'').length))+2)}));
+      ws['!autofilter']={ref:XLSX.utils.encode_range({s:{r:0,c:0},e:{r:rows.length,c:head.length-1}})};
+      const wb=XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb,ws,'Employees');
+      XLSX.writeFile(wb,base+'.xlsx');
+    } else {
+      const JsPDF=window.jspdf&&window.jspdf.jsPDF;
+      if(!JsPDF) throw new Error('PDF library not loaded — check your internet connection');
+      const doc=new JsPDF({orientation:'landscape',unit:'pt',format:'a4'});
+      if(typeof doc.autoTable!=='function') throw new Error('PDF table library not loaded — check your internet connection');
+      const company=S.companyName||'Organisation';
+      doc.setFont('helvetica','bold'); doc.setFontSize(15); doc.setTextColor(15,31,61);
+      doc.text(`${company} — ${scope==='sel'?'Selected Employees':'Employee List'}`,28,34);
+      doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(100,110,125);
+      const dateStr=new Date().toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'});
+      const filt=scope==='all'&&ctx.desc?` · ${ctx.desc}`:'';
+      doc.text(`${list.length} employee${list.length!==1?'s':''}${filt} · Generated ${dateStr}`,28,50);
+      doc.autoTable({
+        startY:60, head:[head], body:rows, theme:'grid',
+        styles:{fontSize:7.5,cellPadding:3,overflow:'linebreak',lineColor:[205,213,224],lineWidth:.4,textColor:[26,37,53]},
+        headStyles:{fillColor:[15,31,61],textColor:255,fontStyle:'bold'},
+        alternateRowStyles:{fillColor:[240,244,250]},
+        columnStyles:{0:{cellWidth:26},1:{cellWidth:100},2:{cellWidth:46},3:{cellWidth:40},4:{cellWidth:58},5:{cellWidth:125},6:{cellWidth:40},7:{cellWidth:120},8:{cellWidth:62},9:{cellWidth:62},10:{cellWidth:85}},
+        margin:{left:28,right:28,bottom:34}
+      });
+      const pages=doc.getNumberOfPages();
+      for(let i=1;i<=pages;i++){
+        doc.setPage(i); doc.setFontSize(8); doc.setTextColor(132,148,170);
+        doc.text(`Page ${i} of ${pages}`,doc.internal.pageSize.getWidth()-28,doc.internal.pageSize.getHeight()-16,{align:'right'});
+      }
+      doc.save(base+'.pdf');
+    }
+    toast(`✓ Exported ${list.length} employee${list.length!==1?'s':''} to ${fmt==='xlsx'?'Excel':'PDF'}`,'ok');
+  }catch(err){
+    console.error('Employee export failed:',err);
+    toast('Export failed: '+(err.message||err),'er');
+  }
+}
+
 function employeesHTML(){
   const fp=S.filterPlant;
   const sq=(S._empSearch||'').toLowerCase().trim();
@@ -2850,6 +2949,13 @@ function employeesHTML(){
   // Build sorted unique dept list from ALL employees (not filtered) for the dropdown
   const allDepts=[...new Set(S.employees.map(e=>(e.dept||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
 
+  {
+    const _d=[];
+    if(fp) _d.push('Plant: '+(S.plants.find(p=>p.id===fp)?.name||fp));
+    if(dq) _d.push('Dept: '+(allDepts.find(d=>d.toLowerCase()===dq)||dq));
+    if(sq) _d.push('Search: "'+sq+'"');
+    window._empExp={list:filtered,pool:S.employees,desc:_d.join(', ')};
+  }
   // Clamp page index
   const totalPages=Math.max(1,Math.ceil(filtered.length/EMP_PAGE_SIZE));
   if(S._empPage>=totalPages) S._empPage=totalPages-1;
@@ -2875,6 +2981,7 @@ function employeesHTML(){
     <input class="inp" id="emp-search-inp" value="${S._empSearch||''}" placeholder="🔍 Search name, code, abbrev., level…" style="width:200px;padding:6px 10px;font-size:12px"/>
     <select class="inp" id="fp-sel" style="width:130px;padding:6px 10px;font-size:12px"><option value="">All Plants</option>${S.plants.map(p=>`<option value="${p.id}" ${fp===p.id?'selected':''}>${p.name}</option>`).join('')}</select>
     <select class="inp" id="dept-sel" style="width:150px;padding:6px 10px;font-size:12px"><option value="">All Departments</option>${allDepts.map(d=>`<option value="${d.toLowerCase()}" ${dq===d.toLowerCase()?'selected':''}>${d}</option>`).join('')}</select>
+    ${empExportMenuHTML()}
     <button class="btn bo bsm" id="bulk-emp-btn">⬆ Bulk Upload</button>
     ${isSA?`<button class="btn bd bsm" id="bulk-del-btn" style="display:none">🗑 Delete (<span id="bulk-del-count">0</span>)</button>`:''}
     <button class="btn bp bsm" id="add-emp-btn">+ Add</button>
@@ -2882,7 +2989,7 @@ function employeesHTML(){
 </div>
 <div class="card"><div class="tw"><table style="font-size:12px">
   <thead><tr style="font-size:11px">
-    ${isSA?`<th style="width:28px;padding:7px 8px"><input type="checkbox" id="sel-all" title="Select all on this page" style="cursor:pointer;width:13px;height:13px"/></th>`:''}
+    <th style="width:28px;padding:7px 8px"><input type="checkbox" id="sel-all" title="Select all on this page" style="cursor:pointer;width:13px;height:13px"/></th>
     <th style="padding:7px 10px">Employee</th>
     <th style="padding:7px 8px">Code</th>
     <th style="padding:7px 8px">Abbrev.</th>
@@ -2895,7 +3002,7 @@ function employeesHTML(){
     <th style="padding:7px 8px">Actions</th>
   </tr></thead>
   <tbody>${pageEmps.map(e=>`<tr style="line-height:1">
-    ${isSA?`<td style="padding:5px 8px;text-align:center"><input type="checkbox" class="emp-chk" data-id="${e.id}" style="cursor:pointer;width:13px;height:13px"/></td>`:''}
+    <td style="padding:5px 8px;text-align:center"><input type="checkbox" class="emp-chk" data-id="${e.id}" ${empSelSet().has(e.id)?'checked':''} style="cursor:pointer;width:13px;height:13px"/></td>
     <td style="padding:5px 10px"><div class="fl ac" style="gap:7px">${avatarThumbSm(e)}<span style="font-weight:600;font-size:12px">${e.name}</span></div></td>
     <td style="padding:5px 8px;color:var(--steel);font-weight:600">${e.empCode||'—'}</td>
     <td style="padding:5px 8px">${abbrevCellHTML(e)}</td>
@@ -2909,7 +3016,7 @@ function employeesHTML(){
       <button class="btn bo bsm bic ee-btn" data-id="${e.id}" style="padding:3px 6px;font-size:11px">✎</button>
       <button class="btn bd bsm bic de-btn" data-id="${e.id}" data-name="${e.name}" style="padding:3px 6px;font-size:11px">✕</button>
     </div></td>
-  </tr>`).join('')||noData(isSA?11:10,'👤','No employees found','')}
+  </tr>`).join('')||noData(11,'👤','No employees found','')}
   </tbody>
 </table></div></div>
 ${pgCtrl}`;
@@ -4010,11 +4117,16 @@ ${employees.length===0
 function paEmployeesHTML(emps,plantId){
   const sq=(S._empSearch||'').toLowerCase().trim();
   const filtered=sq?emps.filter(e=>(e.name||'').toLowerCase().includes(sq)||(e.empCode||'').toLowerCase().includes(sq)||(e.designation||'').toLowerCase().includes(sq)||(e.dept||'').toLowerCase().includes(sq)||(e.abbrev||'').toLowerCase().includes(sq)||empLevelText(e).toLowerCase().includes(sq)):emps;
+  {
+    const _d=[]; const _pl=S.plants.find(p=>p.id===plantId)?.name; if(_pl) _d.push('Plant: '+_pl); if(sq) _d.push('Search: "'+sq+'"');
+    window._empExp={list:filtered,pool:emps,desc:_d.join(', ')};
+  }
   emps=filtered;
   return `<div class="fl ac jb mb16">
   <div><h2 style="font-size:17px;font-weight:800;color:var(--navy)">My Plant Employees</h2><p style="font-size:13px;color:var(--g400)">${filtered.length} of ${S.employees.filter(e=>e.plantId===plantId).length} employees</p></div>
   <div class="fl g2h" style="flex-wrap:wrap">
     <input class="inp" id="emp-search-inp" value="${S._empSearch||''}" placeholder="🔍 Search…" style="width:180px;padding:6px 10px;font-size:12px"/>
+    ${empExportMenuHTML()}
     <button class="btn bo bsm" id="bulk-emp-btn">⬆ Bulk Upload</button>
     <button class="btn bp bsm" id="add-emp-btn">+ Add</button>
   </div>
@@ -4026,6 +4138,7 @@ function paEmployeesHTML(emps,plantId){
 </div>
 <div class="card"><div class="tw"><table style="font-size:12px">
   <thead><tr style="font-size:11px">
+    <th style="width:28px;padding:7px 8px"><input type="checkbox" id="sel-all" title="Select all on this page" style="cursor:pointer;width:13px;height:13px"/></th>
     <th style="padding:7px 10px">Employee</th>
     <th style="padding:7px 8px">Code</th>
     <th style="padding:7px 8px">Abbrev.</th>
@@ -4040,6 +4153,7 @@ function paEmployeesHTML(emps,plantId){
   <tbody>${emps.map(e=>{
     const parent=emps.find(p=>p.id===e.parentId);
     return `<tr style="line-height:1">
+      <td style="padding:5px 8px;text-align:center"><input type="checkbox" class="emp-chk" data-id="${e.id}" ${empSelSet().has(e.id)?'checked':''} style="cursor:pointer;width:13px;height:13px"/></td>
       <td style="padding:5px 10px"><div class="fl ac" style="gap:7px">${avatarThumbSm(e)}<span style="font-weight:600;font-size:12px">${e.name}</span></div></td>
       <td style="padding:5px 8px;color:var(--steel);font-weight:600">${e.empCode||'—'}</td>
       <td style="padding:5px 8px">${abbrevCellHTML(e)}</td>
@@ -4054,7 +4168,7 @@ function paEmployeesHTML(emps,plantId){
         <button class="btn bd bsm bic de-btn" data-id="${e.id}" data-name="${e.name}" style="padding:3px 6px;font-size:11px">✕</button>
       </div></td>
     </tr>`;
-  }).join('')||noData(10,'👤','No employees yet','Add employees to build your org chart.')}
+  }).join('')||noData(11,'👤','No employees yet','Add employees to build your org chart.')}
   </tbody>
 </table></div></div>`;
 }
@@ -6125,6 +6239,40 @@ function bindAll(){
     if(emp){ S.detailPerson=null; openModal('employee',emp); }
   });
 
+  // ── Employee export menu (Excel / PDF, all or selected) ──────────
+  function updateExportMenu(){
+    const ctx=window._empExp; if(!ctx) return;
+    const sel=empSelSet();
+    const n=ctx.pool.filter(e=>sel.has(e.id)).length;
+    document.querySelectorAll('.exp-sel-n').forEach(el=>el.textContent=n);
+    const lbl=$('emp-exp-btn-n'); if(lbl) lbl.textContent=n?` (${n})`:'';
+    ['xlsx-sel','pdf-sel','sel-clear'].forEach(m=>{
+      const b=document.querySelector(`[data-exp="${m}"]`);
+      if(b){ b.disabled=n===0; b.style.opacity=n?'':'.45'; }
+    });
+  }
+  const expBtn=$('emp-exp-btn'), expMenu=$('emp-exp-menu');
+  expBtn?.addEventListener('click',e=>{
+    e.stopPropagation();
+    expMenu.style.display=expMenu.style.display==='block'?'none':'block';
+  });
+  if(!window._empExpDocBound){
+    window._empExpDocBound=true;
+    document.addEventListener('click',e=>{
+      const m=$('emp-exp-menu');
+      if(m&&!m.contains(e.target)) m.style.display='none';
+    });
+  }
+  document.querySelectorAll('[data-exp]').forEach(b=>b.addEventListener('click',()=>{
+    if(b.disabled) return;
+    const a=b.dataset.exp;
+    if(expMenu) expMenu.style.display='none';
+    if(a==='sel-filtered'){ const ctx=window._empExp; ctx&&ctx.list.forEach(e=>empSelSet().add(e.id)); render(); return; }
+    if(a==='sel-clear'){ empSelSet().clear(); render(); return; }
+    const [fmt,scope]=a.split('-');
+    exportEmployees(fmt,scope);
+  }));
+
   // ── Bulk delete (super admin only) ───────────────────────────────
   const bulkDelBtn=$('bulk-del-btn');
   const selAllChk=$('sel-all');
@@ -6132,11 +6280,15 @@ function bindAll(){
   const updateBulkBar=()=>{
     const checked=[...empChks()].filter(c=>c.checked);
     const count=checked.length;
+    // Keep the cross-page selection in sync with the checkboxes on this page
+    const _sel=empSelSet();
+    empChks().forEach(c=>{ if(c.checked) _sel.add(c.dataset.id); else _sel.delete(c.dataset.id); });
+    updateExportMenu();
     if(bulkDelBtn){
       bulkDelBtn.style.display=count>0?'inline-flex':'none';
       const span=$('bulk-del-count'); if(span) span.textContent=count;
     }
-    if(selAllChk) selAllChk.indeterminate=count>0&&count<empChks().length;
+    if(selAllChk){ selAllChk.checked=count>0&&count===empChks().length; selAllChk.indeterminate=count>0&&count<empChks().length; }
   };
   selAllChk?.addEventListener('change',()=>{
     empChks().forEach(c=>c.checked=selAllChk.checked);
@@ -6146,6 +6298,7 @@ function bindAll(){
     if(selAllChk) selAllChk.checked=[...empChks()].every(x=>x.checked);
     updateBulkBar();
   }));
+  if(empChks().length) updateBulkBar();
   bulkDelBtn?.addEventListener('click',async()=>{
     const ids=[...empChks()].filter(c=>c.checked).map(c=>c.dataset.id);
     if(!ids.length) return;
@@ -6165,6 +6318,7 @@ function bindAll(){
       catch(e){ failed++; console.error('Bulk delete error:',e); }
     }
     hideProgress();
+    ids.forEach(id=>empSelSet().delete(id));
     toast(`🗑 Deleted ${done} employee${done!==1?'s':''}${failed?', '+failed+' failed':''}`, done>0?'ok':'er');
     // render will reset the button state
   });
