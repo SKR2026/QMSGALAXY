@@ -286,6 +286,14 @@ window.openReceiptModal = async (dispatchDocId) => {
               <div><strong>Vehicle:</strong> ${dp.vehicleNo}</div>
               <div><strong>Driver:</strong> ${dp.driverName}</div>
               <div><strong>Dispatch Date:</strong> ${dp.date}</div>
+              ${(() => {
+                const its = dp.items || [];
+                const uniq = k => [...new Set(its.map(i => i[k]).filter(Boolean))].join(", ") || "—";
+                return `<div><strong>Invoice No:</strong> ${uniq("invoiceNo")}</div>
+              <div><strong>Invoice Date:</strong> ${uniq("invoiceDate")}</div>
+              <div><strong>TPT Name:</strong> ${uniq("tptName")}</div>
+              <div><strong>LR No:</strong> ${uniq("lrNo")}</div>`;
+              })()}
             </div>
           </div>
         </div>
@@ -650,6 +658,10 @@ window.viewDispatch = async (dispatchDocId) => {
       <td style="padding:.4rem .6rem;border:1px solid #d0dff0;text-align:center;font-weight:700;color:#333">${recvQty !== "—" ? recvQty : "—"}</td>
       <td style="padding:.4rem .6rem;border:1px solid #d0dff0;text-align:center;color:#555">${rv ? (rv.boxesReceived||0) : "—"}</td>
       <td style="padding:.4rem .6rem;border:1px solid #d0dff0;text-align:center">${diffStr}</td>
+      <td style="padding:.4rem .6rem;border:1px solid #d0dff0">${it.invoiceNo||"—"}</td>
+      <td style="padding:.4rem .6rem;border:1px solid #d0dff0">${it.invoiceDate||"—"}</td>
+      <td style="padding:.4rem .6rem;border:1px solid #d0dff0">${it.tptName||"—"}</td>
+      <td style="padding:.4rem .6rem;border:1px solid #d0dff0">${it.lrNo||"—"}</td>
     </tr>`;
   }).join("");
 
@@ -671,7 +683,7 @@ window.viewDispatch = async (dispatchDocId) => {
   const backdrop = document.createElement("div");
   backdrop.className = "modal-backdrop";
   backdrop.innerHTML = `
-    <div class="modal" style="max-width:860px;width:96vw">
+    <div class="modal" style="max-width:1150px;width:96vw">
       <div class="modal-header">
         <span>📋 Dispatch Details — <span class="dispatch-id">${dp.dispatchId}</span></span>
         <button class="btn-close" onclick="this.closest('.modal-backdrop').remove()">✕</button>
@@ -695,7 +707,7 @@ window.viewDispatch = async (dispatchDocId) => {
         <!-- Item-wise comparison table -->
         <div style="font-weight:700;color:#1565c0;margin-bottom:.5rem;font-size:.93rem">📋 Item-wise Details</div>
         <div style="overflow-x:auto;margin-bottom:1rem">
-          <table style="width:100%;border-collapse:collapse;font-size:.86rem;table-layout:fixed">
+          <table style="width:100%;min-width:1000px;border-collapse:collapse;font-size:.86rem;table-layout:fixed">
             <thead>
               <tr style="background:#1a2b4a;color:#fff">
                 <th style="padding:.45rem .5rem;border:1px solid #2d4070;width:36px;text-align:center">#</th>
@@ -707,6 +719,10 @@ window.viewDispatch = async (dispatchDocId) => {
                 <th style="padding:.45rem .5rem;border:1px solid #2d4070;width:80px;text-align:center">Received</th>
                 <th style="padding:.45rem .5rem;border:1px solid #2d4070;width:70px;text-align:center">Boxes Recd</th>
                 <th style="padding:.45rem .5rem;border:1px solid #2d4070;width:90px;text-align:center">Difference</th>
+                <th style="padding:.45rem .5rem;border:1px solid #2d4070;width:100px;text-align:left">Invoice No</th>
+                <th style="padding:.45rem .5rem;border:1px solid #2d4070;width:100px;text-align:left">Invoice Date</th>
+                <th style="padding:.45rem .5rem;border:1px solid #2d4070;width:100px;text-align:left">TPT Name</th>
+                <th style="padding:.45rem .5rem;border:1px solid #2d4070;width:90px;text-align:left">LR No</th>
               </tr>
             </thead>
             <tbody>${itemRows}</tbody>
@@ -718,6 +734,7 @@ window.viewDispatch = async (dispatchDocId) => {
                 <td style="padding:.5rem .6rem;border:1px solid #90caf9;text-align:center">${totalRecvQty??'—'}</td>
                 <td style="padding:.5rem .6rem;border:1px solid #90caf9"></td>
                 <td style="padding:.5rem .6rem;border:1px solid #90caf9;text-align:center">${totalDiffStr}</td>
+                <td colspan="4" style="padding:.5rem .6rem;border:1px solid #90caf9"></td>
               </tr>
             </tfoot>
           </table>
