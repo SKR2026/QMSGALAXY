@@ -174,7 +174,7 @@ function escAttr(v) {
 }
 function partRowHtml(p = {}) {
   const cell = (cls, val, ph, extra = "") =>
-    `<td style="padding:.3rem .35rem"><input class="${cls}" style="width:100%;box-sizing:border-box" value="${escAttr(val)}" placeholder="${ph}" ${extra}></td>`;
+    `<td style="padding:.25rem .25rem"><input class="${cls}" style="width:100%;box-sizing:border-box;padding:.35rem .4rem;font-size:.82rem;min-width:0" value="${escAttr(val)}" placeholder="${ph}" ${extra}></td>`;
   return `<tr>
     ${cell("pt-partno",   p.partNo,      "PN-001")}
     ${cell("pt-partname", p.partName,    "Bearing Assembly")}
@@ -218,7 +218,7 @@ async function openDispatchModal(user) {
   const backdrop = document.createElement("div");
   backdrop.className = "modal-backdrop";
   backdrop.innerHTML = `
-    <div class="modal modal-fullscreen">
+    <div class="modal modal-fullscreen" style="width:98vw;max-width:1500px;max-height:96vh">
       <div class="modal-header">
         <span>🚚 Create Dispatch</span>
         <button class="btn-close">✕</button>
@@ -245,7 +245,8 @@ async function openDispatchModal(user) {
               <button type="button" class="btn btn-outline btn-sm" id="dAddPartBtn">＋ Add Row</button>
             </div>
             <div style="overflow-x:auto">
-              <table id="dPartsTable" style="width:100%;min-width:1000px;border-collapse:collapse;font-size:.86rem">
+              <table id="dPartsTable" style="width:100%;min-width:900px;table-layout:fixed;border-collapse:collapse;font-size:.82rem">
+                <colgroup><col style="width:11%"><col style="width:20%"><col style="width:7%"><col style="width:8%"><col style="width:8%"><col style="width:11%"><col style="width:13%"><col style="width:11%"><col style="width:8%"><col style="width:3%"></colgroup>
                 <thead>
                   <tr style="background:#f0f2f8">
                     <th style="padding:.4rem .5rem;text-align:left">Part No.</th>
