@@ -3041,9 +3041,7 @@ function renderHome() {
     const d = l.createdAt.toDate ? l.createdAt.toDate() : new Date(l.createdAt);
     return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
   }).length;
-  const adoptions = _dashAdoptionCount !== null
-    ? _dashAdoptionCount
-    : lessons.reduce((a,l) => a + (l.adoptionCount||0), 0);
+  const adoptions = clAdoptionTotal(lessons);
   const plants = [...new Set(lessons.map(l=>l.plant))].length;
 
   var homeKpis = [
@@ -4147,31 +4145,36 @@ function setAdoptType(type) {
 }
 
 // ── DASHBOARD ──────────────────────────────────────────────────────────
-// Live adoption count cache (populated by refreshAdoptionCount)
-let _dashAdoptionCount = null;
+// Adopting plant of every verified adoption (populated by refreshAdoptionCount)
+let _dashAdoptionPlants = null;
+function clAdoptionTotal(lessons) {
+  if (!_dashAdoptionPlants) return lessons.reduce((a,l) => a + (l.adoptionCount||0), 0);
+  return hf_selectedPlant
+    ? _dashAdoptionPlants.filter(p => p === hf_selectedPlant).length
+    : _dashAdoptionPlants.length;
+}
 async function refreshAdoptionCount() {
   try {
     const snap = await db.collectionGroup('adoptions').where('verificationStatus','==','verified').get();
-    _dashAdoptionCount = snap.size;
+    _dashAdoptionPlants = snap.docs.map(d => d.data().plant);
     // Patch any KPI tiles already rendered
-    const tile = document.getElementById('dash-kpi-adoptions-val');
-    if (tile) tile.textContent = _dashAdoptionCount;
-    const htile = document.getElementById('home-kpi-adoptions-val');
-    if (htile) htile.textContent = _dashAdoptionCount;
+    ['dash-kpi-adoptions-val','home-kpi-adoptions-val'].forEach(id => {
+      const tile = document.getElementById(id);
+      if (tile) tile.textContent = clAdoptionTotal([]);
+    });
   } catch(e) {
-    // fallback: sum adoptionCount fields
-    const lessons = getFilteredLessonsGlobal ? getFilteredLessonsGlobal() : [];
-    _dashAdoptionCount = lessons.reduce((a,l) => a + (l.adoptionCount||0), 0);
+    console.warn('Adoption count failed:', e.message); // tiles keep the per-lesson totals
   }
 }
 
+let _dashRender = 0;
 function renderDashboard() {
+  const render = ++_dashRender;
+  const plant = hf_selectedPlant;
   const lessons = getFilteredLessonsGlobal();
   const total = lessons.length;
   // Fix 6: Use actual collectionGroup count for accuracy (async patch after render)
-  const adoptions = _dashAdoptionCount !== null
-    ? _dashAdoptionCount
-    : lessons.reduce((a,l) => a + (l.adoptionCount||0), 0);
+  const adoptions = clAdoptionTotal(lessons);
   // Trigger live refresh — will patch tile when ready
   refreshAdoptionCount();
   const plants = [...new Set(lessons.map(l=>l.plant))].length;
@@ -4278,7 +4281,9 @@ function renderDashboard() {
   // Async: fetch real adoption docs and build monthly bar chart
   (async () => {
     try {
-      const aSnap = await db.collectionGroup('adoptions').get();
+      const allSnap = await db.collectionGroup('adoptions').get();
+      if (render !== _dashRender) return;
+      const aSnap = { docs: allSnap.docs.filter(d => !plant || d.data().plant === plant) };
       const adoptMonthCounts = Array.from({length:12}, (_,i) => {
         const targetCyMonth = cyMonthOf(i);
         return aSnap.docs.filter(d => {
@@ -4371,12 +4376,14 @@ function renderDashboard() {
       // For dept and status, query Firestore adoptions collection group
       
       // Fetch all adoption docs once — use for plant, category, dept, status
-      const adoptSnap = await db.collectionGroup('adoptions').get();
+      const everySnap = await db.collectionGroup('adoptions').get();
+      if (render !== _dashRender) return;
+      const adoptSnap = { docs: everySnap.docs.filter(d => !plant || d.data().plant === plant) };
       const adoptDocs = adoptSnap.docs.map(d => {
         const data = d.data();
         // Enrich with lesson category/plant from in-memory lessons if missing
         const lessonId = d.ref.parent.parent.id;
-        const lesson = lessons.find(l => l.id === lessonId);
+        const lesson = allLessons.find(l => l.id === lessonId);
         return { ...data, _lessonCategory: lesson?.category || data.category, _lessonPlant: lesson?.plant };
       });
 
@@ -4435,7 +4442,13 @@ function renderDashboard() {
         const lessonId = adoptSnap.docs[adoptDocs.indexOf(a)]?.ref.parent.parent.id;
         if (lessonId) adoptCountByLesson[lessonId] = (adoptCountByLesson[lessonId]||0) + 1;
       });
-      const topA = [...lessons]
+      let pool = lessons;
+      if (plant) { // same year/month filters, any source plant
+        hf_selectedPlant = '';
+        pool = getFilteredLessonsGlobal();
+        hf_selectedPlant = plant;
+      }
+      const topA = [...pool]
         .map(l => ({ ...l, _realAdoptCount: adoptCountByLesson[l.id] || 0 }))
         .filter(l => l._realAdoptCount > 0)
         .sort((a,b) => b._realAdoptCount - a._realAdoptCount)
@@ -7887,8 +7900,8 @@ async function sendTestDigest() {
   const total       = allLessons.filter(l => !l.deleted).length;
   const published   = allLessons.filter(l => l.status === 'Published').length;
   const pendingPub  = allLessons.filter(l => l.isPublicSubmission && l.status === 'Pending Approval').length;
-  const adopted     = _dashAdoptionCount !== null
-    ? _dashAdoptionCount
+  const adopted     = _dashAdoptionPlants
+    ? _dashAdoptionPlants.length // digest covers all plants
     : allLessons.reduce((a,l) => a + (l.adoptionCount||0), 0);
   const topRated    = [...allLessons]
     .filter(l => l.status === 'Published' && (l.ratingCount||0) > 0)
