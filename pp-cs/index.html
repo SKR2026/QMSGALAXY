@@ -4969,13 +4969,18 @@ function Dashboard({ responses, plants, questions, surveyUrl, companyName, logoU
   const [confirmDel,  setConfirmDel]  = useState(false);
   const [detailRow,   setDetailRow]   = useState(null);
   const [exporting,   setExporting]   = useState(false);
+  // Filters set by clicking on the charts
+  const [deptPick,    setDeptPick]    = useState(null);   // rated department
+  const [factorPick,  setFactorPick]  = useState(null);   // factor id
+  const [qPick,       setQPick]       = useState(null);   // { id, band: "low" | "high" }
 
   const availableYears = useMemo(()=>{
     const yrs = new Set(responses.map(r=>r.ts ? new Date(r.ts).getFullYear() : null).filter(Boolean));
     return Array.from(yrs).sort((a,b)=>b-a);
   },[responses]);
 
-  const filtered = useMemo(()=>{
+  // Year, plant and search only
+  const base = useMemo(()=>{
     return responses.filter(r=>{
       if (plantFilter!=="__all__" && r.plant!==plantFilter) return false;
       if (yearFilter!=="__all__" && r.ts && new Date(r.ts).getFullYear()!==Number(yearFilter)) return false;
@@ -4987,16 +4992,50 @@ function Dashboard({ responses, plants, questions, surveyUrl, companyName, logoU
     });
   },[responses,plantFilter,yearFilter,search]);
 
+  const matchesDeptFactor = r => (!deptPick && !factorPick) || Object.entries(r.deptRatings||{}).some(([dept,factors])=>
+    (!deptPick || dept===deptPick) && DEPT_FACTORS.some(f=>(!factorPick || f.id===factorPick) && factors?.[f.id]));
+  const matchesQuestion = r => {
+    if (!qPick) return true;
+    const v=r.ratings?.[qPick.id];
+    return !!v && (qPick.band==="low" ? v<=3 : v>=4);
+  };
+  const filtered = base.filter(r=>matchesDeptFactor(r) && matchesQuestion(r));
+  // A chart is not narrowed by its own selection, so the other bars stay clickable
+  const deptChartRows     = base.filter(matchesQuestion);
+  const questionChartRows = base.filter(matchesDeptFactor);
+
+  const hasPick    = !!(deptPick || factorPick || qPick);
+  const clearPicks = () => { setDeptPick(null); setFactorPick(null); setQPick(null); };
+  const toggleDept   = d  => setDeptPick(c=>c===d?null:d);
+  const toggleFactor = id => setFactorPick(c=>c===id?null:id);
+  const toggleDeptFactor = (d,id) => {
+    const same = deptPick===d && factorPick===id;
+    setDeptPick(same?null:d); setFactorPick(same?null:id);
+  };
+  const toggleQuestion = id => setQPick(c=>{
+    if (c && c.id===id) return null;
+    const anyLow = questionChartRows.some(r=>r.ratings?.[id] && r.ratings[id]<=3);
+    return { id, band: anyLow ? "low" : "high" };
+  });
+  // Makes an element clickable by mouse and keyboard
+  const clickable = (onClick, label, on) => ({
+    className:"chart-click", role:"button", tabIndex:0, "aria-label":label, "aria-pressed":!!on, onClick,
+    onKeyDown:e=>{ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); onClick(); } }
+  });
+  // Don't keep rows ticked after they have been filtered out of view
+  useEffect(()=>{ setSelected(new Set()); },[deptPick,factorPick,qPick]);
+
   const overallAvg  = filtered.length ? filtered.reduce((s,r)=>s+(r.overall||0),0)/filtered.length : 0;
   const recYes      = filtered.filter(r=>r.recommend==="yes").length;
   const recPct      = filtered.length ? Math.round(recYes/filtered.length*100) : 0;
   const plantsCount = new Set(filtered.map(r=>r.plant).filter(Boolean)).size;
-  const qAvg        = qid => { const v=filtered.map(r=>r.ratings?.[qid]).filter(Boolean); return v.length?v.reduce((a,b)=>a+b,0)/v.length:0; };
+  const avgFor      = (rows,qid) => { const v=rows.map(r=>r.ratings?.[qid]).filter(Boolean); return v.length?v.reduce((a,b)=>a+b,0)/v.length:0; };
+  const qAvg        = qid => avgFor(filtered,qid);
 
   // Department factor averages: { dept: { factorId: avg } }
-  const deptFactorAvgs = useMemo(()=>{
+  const calcDeptFactorAvgs = rows => {
     const acc = {};
-    filtered.forEach(r=>{
+    rows.forEach(r=>{
       if (!r.deptRatings) return;
       Object.entries(r.deptRatings).forEach(([dept,factors])=>{
         if (!acc[dept]) acc[dept]={};
@@ -5015,7 +5054,15 @@ function Dashboard({ responses, plants, questions, surveyUrl, companyName, logoU
       });
     });
     return result;
-  },[filtered]);
+  };
+  const chartAvgs = calcDeptFactorAvgs(deptChartRows);
+  const shownFactors = DEPT_FACTORS.filter(f=>!factorPick || f.id===factorPick);
+  // For the table and PDF: only the picked department / factor
+  const deptFactorAvgs = Object.fromEntries(
+    Object.entries(calcDeptFactorAvgs(filtered))
+      .filter(([dept])=>!deptPick || dept===deptPick)
+      .map(([dept,factors])=>[dept, Object.fromEntries(shownFactors.map(f=>[f.id,factors[f.id]||0]))])
+  );
 
   const toggle    = id => setSelected(s=>{const n=new Set(s);n.has(id)?n.delete(id):n.add(id);return n;});
   const selectAll = ()  => setSelected(new Set(filtered.map(r=>r.id)));
@@ -5070,6 +5117,25 @@ function Dashboard({ responses, plants, questions, surveyUrl, companyName, logoU
         </button>
       </div>
 
+      {hasPick ? (
+        <div className="chart-filters">
+          <span className="filter-label">Chart filters</span>
+          {deptPick && <button className="chip" onClick={()=>setDeptPick(null)}>Department rated: {deptPick} ✕</button>}
+          {factorPick && <button className="chip" onClick={()=>setFactorPick(null)}>Factor: {DEPT_FACTORS.find(f=>f.id===factorPick)?.label} ✕</button>}
+          {qPick && (
+            <span className="chip-group">
+              <button className="chip" title={questions.find(q=>q.id===qPick.id)?.text} onClick={()=>setQPick(null)}>
+                Question: {(t=>t.length>40?t.slice(0,39)+"…":t)(questions.find(q=>q.id===qPick.id)?.text||"")} ✕
+              </button>
+              {[["low","Rated 1–3"],["high","Rated 4–5"]].map(([band,label])=>(
+                <button key={band} className={"pill"+(qPick.band===band?" active":"")} onClick={()=>setQPick({id:qPick.id,band})}>{label}</button>
+              ))}
+            </span>
+          )}
+          <button className="btn-sm" onClick={clearPicks}>Clear all</button>
+        </div>
+      ) : base.length>0 && <p className="chart-hint">Click a bar in any chart to filter the dashboard. Click it again to clear.</p>}
+
       <div className="kpi-qr-row">
         <div className="kpi-grid">
           <StatCard label="Total Responses" value={filtered.length}/>
@@ -5085,16 +5151,18 @@ function Dashboard({ responses, plants, questions, surveyUrl, companyName, logoU
         )}
       </div>
 
-      {filtered.length>0 && (
+      {base.length>0 && (
         <div className="gauge-row">
           <div className="gauge-panel"><Gauge value={overallAvg}/><div className="gauge-lbl">Overall Satisfaction</div></div>
           <div className="cat-panel">
             <div className="panel-title">Question Averages</div>
             {questions.length===0 && <p className="muted">No questions configured.</p>}
             {questions.map(q=>{
-              const avg=qAvg(q.id);
+              const avg=avgFor(questionChartRows,q.id);
+              const on=qPick?.id===q.id;
               return (
-                <div key={q.id} className="cat-row">
+                <div key={q.id} {...clickable(()=>toggleQuestion(q.id), "Filter by question: "+q.text, on)}
+                  className={"cat-row chart-click"+(on?" picked":qPick?" dimmed":"")}>
                   <div className="cat-name" title={q.text}>{q.text}</div>
                   <div className="cat-bar-wrap"><div className="cat-bar" style={{width:avg>0?`${avg/5*100}%`:"0%",background:scoreColor(avg)}}/></div>
                   <div className="cat-score" style={{color:scoreColor(avg)}}>{avg>0?fmt1(avg):"—"}</div>
@@ -5105,19 +5173,20 @@ function Dashboard({ responses, plants, questions, surveyUrl, companyName, logoU
         </div>
       )}
 
-      {filtered.length>0 && Object.keys(deptFactorAvgs).length>0 && (
+      {base.length>0 && Object.keys(chartAvgs).length>0 && (
         <div className="chart-grid">
           {/* Chart 1: Department Overall Averages */}
           {(()=>{
             const CHART_COLORS=["#1B3A6B","#2E7D32","#E65100","#1565C0","#4A148C","#BF360C","#00695C","#37474F"];
-            const deptData = Object.entries(deptFactorAvgs).map(([dept,factors])=>{
-              const vals=DEPT_FACTORS.map(f=>factors[f.id]||0).filter(v=>v>0);
+            const deptOrder = Object.keys(chartAvgs);
+            const deptData = Object.entries(chartAvgs).map(([dept,factors])=>{
+              const vals=shownFactors.map(f=>factors[f.id]||0).filter(v=>v>0);
               return { name:dept, avg: vals.length ? vals.reduce((a,b)=>a+b,0)/vals.length : 0 };
             }).sort((a,b)=>b.avg-a.avg);
             const barH=28, gap=8, chartH=deptData.length*(barH+gap)+40;
             return (
               <div className="panel">
-                <div className="panel-title">&#128202; Department Overall Averages</div>
+                <div className="panel-title">&#128202; Department Overall Averages{factorPick?" · "+shownFactors[0].label:""}</div>
                 <svg width="100%" viewBox={"0 0 320 "+(chartH+10)} style={{overflow:"visible"}}>
                   {[1,2,3,4,5].map(v=>(
                     <g key={v}>
@@ -5128,9 +5197,12 @@ function Dashboard({ responses, plants, questions, surveyUrl, companyName, logoU
                   {deptData.map((d,i)=>{
                     const y=10+i*(barH+gap);
                     const w=Math.max(2,(d.avg/5)*250);
-                    const col=CHART_COLORS[i%CHART_COLORS.length];
+                    const col=CHART_COLORS[deptOrder.indexOf(d.name)%CHART_COLORS.length];
                     return (
-                      <g key={d.name}>
+                      <g key={d.name} {...clickable(()=>toggleDept(d.name), "Filter by department "+d.name, deptPick===d.name)}
+                        opacity={deptPick && deptPick!==d.name ? 0.3 : 1}>
+                        <title>{d.name}: {d.avg.toFixed(2)}</title>
+                        <rect x={0} y={y-gap/2} width={320} height={barH+gap} fill="transparent"/>
                         <text x={38} y={y+barH/2+4} textAnchor="end" fontSize="10" fill="#555">{d.name.length>12?d.name.slice(0,11)+"~":d.name}</text>
                         <rect x={40} y={y} width={250} height={barH} rx="3" fill="#F5F3EE"/>
                         <rect x={40} y={y} width={w} height={barH} rx="3" fill={col}/>
@@ -5146,8 +5218,8 @@ function Dashboard({ responses, plants, questions, surveyUrl, companyName, logoU
           {(()=>{
             const FACTOR_COLORS=["#1B3A6B","#2E7D32","#E65100","#1565C0","#BF360C"];
             const factorData = DEPT_FACTORS.map((f,i)=>{
-              const vals=Object.values(deptFactorAvgs).map(factors=>factors[f.id]||0).filter(v=>v>0);
-              return { label:f.label, avg: vals.length ? vals.reduce((a,b)=>a+b,0)/vals.length : 0, color:FACTOR_COLORS[i] };
+              const vals=Object.entries(chartAvgs).filter(([dept])=>!deptPick||dept===deptPick).map(([,factors])=>factors[f.id]||0).filter(v=>v>0);
+              return { id:f.id, label:f.label, avg: vals.length ? vals.reduce((a,b)=>a+b,0)/vals.length : 0, color:FACTOR_COLORS[i] };
             });
             const svgW=300, svgH=200, padB=44, padT=20, padL=10, barW=36, gap=8;
             const totalW=factorData.length*(barW+gap)-gap;
@@ -5155,7 +5227,7 @@ function Dashboard({ responses, plants, questions, surveyUrl, companyName, logoU
             const maxH=svgH-padB-padT;
             return (
               <div className="panel">
-                <div className="panel-title">&#127919; Factor Averages (All Depts)</div>
+                <div className="panel-title">&#127919; Factor Averages ({deptPick||"All Depts"})</div>
                 <svg width="100%" viewBox={"0 0 "+svgW+" "+svgH} style={{overflow:"visible"}}>
                   {[0,1,2,3,4,5].map(v=>(
                     <g key={v}>
@@ -5169,7 +5241,10 @@ function Dashboard({ responses, plants, questions, surveyUrl, companyName, logoU
                     const by=padT+maxH-bh;
                     const words=f.label.split(" ");
                     return (
-                      <g key={f.label}>
+                      <g key={f.label} {...clickable(()=>toggleFactor(f.id), "Filter by factor "+f.label, factorPick===f.id)}
+                        opacity={factorPick && factorPick!==f.id ? 0.3 : 1}>
+                        <title>{f.label}: {f.avg>0?f.avg.toFixed(2):"no ratings"}</title>
+                        <rect x={x-gap/2} y={0} width={barW+gap} height={svgH} fill="transparent"/>
                         <rect x={x} y={padT} width={barW} height={maxH} rx="3" fill="#F5F3EE"/>
                         {bh>0 && <rect x={x} y={by} width={barW} height={bh} rx="3" fill={f.color}/>}
                         <text x={x+barW/2} y={by-3} textAnchor="middle" fontSize="9" fontWeight="bold" fill={f.color}>{f.avg>0?f.avg.toFixed(1):""}</text>
@@ -5186,7 +5261,7 @@ function Dashboard({ responses, plants, questions, surveyUrl, companyName, logoU
           {/* Chart 3: Dept vs Factor grouped bars */}
           {(()=>{
             const DEPT_COLORS=["#1B3A6B","#2E7D32","#E65100","#1565C0","#4A148C","#BF360C","#00695C","#37474F"];
-            const depts=Object.keys(deptFactorAvgs);
+            const depts=Object.keys(chartAvgs);
             const svgW=560, svgH=220, padB=50, padT=20, padL=30;
             const chartW=svgW-padL-10, maxH=svgH-padB-padT;
             const groupW=chartW/DEPT_FACTORS.length;
@@ -5209,16 +5284,22 @@ function Dashboard({ responses, plants, questions, surveyUrl, companyName, logoU
                     const bStartX=gx+(groupW-totalBW)/2;
                     return (
                       <g key={f.id}>
-                        <text x={gx+groupW/2} y={svgH-padB+14} textAnchor="middle" fontSize="8.5" fill="#555">{f.label.split(" ")[0]}</text>
-                        <text x={gx+groupW/2} y={svgH-padB+24} textAnchor="middle" fontSize="8" fill="#999">{f.label.split(" ").slice(1).join(" ")}</text>
+                        <g {...clickable(()=>toggleFactor(f.id), "Filter by factor "+f.label, factorPick===f.id)}>
+                          <rect x={gx} y={svgH-padB+3} width={groupW} height={26} fill="transparent"/>
+                          <text x={gx+groupW/2} y={svgH-padB+14} textAnchor="middle" fontSize="8.5" fill="#555" fontWeight={factorPick===f.id?"bold":"normal"}>{f.label.split(" ")[0]}</text>
+                          <text x={gx+groupW/2} y={svgH-padB+24} textAnchor="middle" fontSize="8" fill="#999">{f.label.split(" ").slice(1).join(" ")}</text>
+                        </g>
                         {depts.map((dept,di)=>{
-                          const avg=deptFactorAvgs[dept][f.id]||0;
+                          const avg=chartAvgs[dept][f.id]||0;
+                          const dim=(deptPick&&deptPick!==dept)||(factorPick&&factorPick!==f.id);
                           const bh=avg>0?(avg/5)*maxH:0;
                           const bx=bStartX+di*(dBarW+2);
                           const by=padT+maxH-bh;
                           return bh>0 ? (
-                            <g key={dept}>
-                              <rect x={bx} y={by} width={dBarW} height={bh} rx="2" fill={DEPT_COLORS[di%DEPT_COLORS.length]} opacity="0.88"/>
+                            <g key={dept} {...clickable(()=>toggleDeptFactor(dept,f.id), "Filter by "+dept+", "+f.label, deptPick===dept&&factorPick===f.id)}>
+                              <title>{dept} · {f.label}: {avg.toFixed(2)}</title>
+                              <rect x={bx-1} y={padT} width={dBarW+2} height={maxH} fill="transparent"/>
+                              <rect x={bx} y={by} width={dBarW} height={bh} rx="2" fill={DEPT_COLORS[di%DEPT_COLORS.length]} opacity={dim?0.2:0.88}/>
                             </g>
                           ) : null;
                         })}
@@ -5229,7 +5310,9 @@ function Dashboard({ responses, plants, questions, surveyUrl, companyName, logoU
                   {depts.map((dept,di)=>{
                     const lx=padL+di*Math.min(90,chartW/Math.max(depts.length,1));
                     return (
-                      <g key={dept}>
+                      <g key={dept} {...clickable(()=>toggleDept(dept), "Filter by department "+dept, deptPick===dept)}
+                        opacity={deptPick && deptPick!==dept ? 0.35 : 1}>
+                        <rect x={lx} y={svgH-21} width={Math.min(90,chartW/Math.max(depts.length,1))} height={14} fill="transparent"/>
                         <rect x={lx} y={svgH-18} width={8} height={8} rx="1" fill={DEPT_COLORS[di%DEPT_COLORS.length]}/>
                         <text x={lx+10} y={svgH-11} fontSize="8.5" fill="#555">{dept.length>12?dept.slice(0,11)+"~":dept}</text>
                       </g>
@@ -5250,7 +5333,7 @@ function Dashboard({ responses, plants, questions, surveyUrl, companyName, logoU
               <thead>
                 <tr>
                   <th style={{textAlign:"left",padding:"7px 10px",fontSize:11,textTransform:"uppercase",letterSpacing:"0.5px",color:"#aaa",borderBottom:"1px solid #E0DBCF",minWidth:130}}>Department</th>
-                  {DEPT_FACTORS.map(f=>(
+                  {shownFactors.map(f=>(
                     <th key={f.id} style={{textAlign:"center",padding:"7px 8px",fontSize:11,textTransform:"uppercase",letterSpacing:"0.4px",color:"#1B3A6B",borderBottom:"1px solid #E0DBCF",minWidth:110}}>{f.label}</th>
                   ))}
                   <th style={{textAlign:"center",padding:"7px 8px",fontSize:11,textTransform:"uppercase",letterSpacing:"0.4px",color:"#fff",background:"#1B3A6B",borderBottom:"1px solid #E0DBCF",minWidth:110,borderRadius:"0 6px 0 0"}}>Overall Avg</th>
@@ -5260,7 +5343,7 @@ function Dashboard({ responses, plants, questions, surveyUrl, companyName, logoU
                 {Object.entries(deptFactorAvgs).map(([dept,factors],di)=>(
                   <tr key={dept} style={{background:di%2===0?"#FAFAF8":"#fff"}}>
                     <td style={{padding:"9px 10px",fontWeight:600,color:"#333",borderBottom:"1px solid #F0EDE4"}}>{dept}</td>
-                    {DEPT_FACTORS.map(f=>{
+                    {shownFactors.map(f=>{
                       const avg=factors[f.id]||0;
                       return (
                         <td key={f.id} style={{textAlign:"center",padding:"9px 6px",borderBottom:"1px solid #F0EDE4"}}>
@@ -5271,7 +5354,7 @@ function Dashboard({ responses, plants, questions, surveyUrl, companyName, logoU
                       );
                     })}
                     {(()=>{
-                      const vals=DEPT_FACTORS.map(f=>factors[f.id]||0).filter(v=>v>0);
+                      const vals=shownFactors.map(f=>factors[f.id]||0).filter(v=>v>0);
                       const overallDeptAvg=vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:0;
                       return (
                         <td style={{textAlign:"center",padding:"9px 6px",borderBottom:"1px solid #F0EDE4",background:"rgba(27,58,107,0.06)"}}>
@@ -5301,7 +5384,7 @@ function Dashboard({ responses, plants, questions, surveyUrl, companyName, logoU
           </div>
         </div>
         {filtered.length===0
-          ? <p className="muted" style={{textAlign:"center",padding:"2rem"}}>No responses yet.</p>
+          ? <p className="muted" style={{textAlign:"center",padding:"2rem"}}>{hasPick?"No responses match these filters.":"No responses yet."}</p>
           : (
             <div className="table-wrap">
               <table className="resp-table">
@@ -6365,6 +6448,16 @@ textarea.inp{resize:vertical;}
 .filter-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;flex:1;min-width:0;}
 .filter-group{display:flex;align-items:center;gap:10px;min-width:0;}
 .filter-label{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.6px;color:#aaa;}
+.chart-filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:14px;}
+.chip{background:#E8EEF7;color:#1B3A6B;border:1px solid #1B3A6B;border-radius:20px;padding:5px 12px;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;}
+.chip-group{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;}
+.chart-hint{font-size:12px;color:#999;margin:0 0 12px;}
+.chart-click{cursor:pointer;outline:none;transition:opacity .15s;}
+.chart-click:hover{filter:brightness(1.12);}
+.chart-click:focus-visible{outline:2px solid #1B3A6B;outline-offset:2px;}
+.cat-row.chart-click{border-radius:6px;}
+.cat-row.picked{background:#E8EEF7;}
+.cat-row.dimmed{opacity:.45;}
 .filter-sep{width:1px;align-self:stretch;min-height:28px;background:#D0CBBD;}
 @media(max-width:768px){.filter-sep{width:100%;min-height:0;height:1px;}.filter-row{flex:none;}}
 .qr-corner{display:flex;flex-direction:column;align-items:center;gap:6px;}
