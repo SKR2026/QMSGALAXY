@@ -565,7 +565,9 @@ function Dashboard({responses,theme,plants,departments,shifts,companyName,logoUr
   const inYear=(r)=>yf==="All"||yearOf(r)===yf;
   const years=useMemo(()=>Array.from(new Set(responses.map(yearOf))).filter((y)=>y!=="NaN").sort().reverse(),[responses]);
   useEffect(()=>{if(yf!=="All"&&!years.includes(yf))setYf("All");},[years,yf]);
-  const pickYear=(y)=>{setYf(y);setSelIds({});}; // drop ticks so hidden rows can't be deleted
+  const pickYear=(y)=>setYf(y);
+  const [wk,setWk]=useState("All");   // week picked on the trend chart
+  const [fac,setFac]=useState("All"); // factor picked in the factor table
   const tableRef=useRef(null);
   const scrollToTable=()=>setTimeout(()=>tableRef.current&&tableRef.current.scrollIntoView({behavior:"smooth",block:"start"}),50);
   const applyFilter=(opts)=>{
@@ -573,10 +575,17 @@ function Dashboard({responses,theme,plants,departments,shifts,companyName,logoUr
     if(opts.ff!==undefined)setFf(opts.ff);
     if(opts.tf!==undefined)setTf(opts.tf);
     if(opts.pf!==undefined)setPf(opts.pf);
-    scrollToTable();
+    if(opts.wk!==undefined)setWk(opts.wk);
+    if(opts.fac!==undefined)setFac(opts.fac);
   };
-  const clearFilters=()=>{setRf("All");setFf("All");setTf("All");};
+  const clearFilters=()=>{setRf("All");setFf("All");setTf("All");setWk("All");setFac("All");};
+  const flip=(cur,v)=>cur===v?"All":v;
+  const flipPlant=(p)=>pf===p?ALL_PLANTS_ID:p;
+  // Makes a table cell or label clickable by mouse and keyboard
+  const clickable=(fn,title)=>({className:"chart-click",role:"button",tabIndex:0,title,onClick:fn,
+    onKeyDown:(e)=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();fn();}}});
   const [selIds,setSelIds]=useState({});
+  useEffect(()=>setSelIds({}),[yf,pf,rf,ff,tf,wk,fac]); // drop ticks so hidden rows can't be deleted
   const [bulkBusy,setBulkBusy]=useState(false);
   const [bulkErr,setBulkErr]=useState("");
   const [expBusy,setExpBusy]=useState(false);
@@ -594,39 +603,55 @@ function Dashboard({responses,theme,plants,departments,shifts,companyName,logoUr
     return rows;
   },[responses]);
 
-  const filteredResponses=useMemo(()=>responses.filter((r)=>inYear(r)&&(pf===ALL_PLANTS_ID||r.plant===pf)&&(tf==="All"||r.tenure===tf)),[responses,pf,tf,yf]);
-  const filteredFlatRows=useMemo(()=>flatRows.filter((r)=>inYear(r)&&(pf===ALL_PLANTS_ID||r.plant===pf)&&(tf==="All"||r.tenure===tf)),[flatRows,pf,tf,yf]);
-  const filtered=useMemo(()=>flatRows.filter((r)=>inYear(r)&&(pf===ALL_PLANTS_ID||r.plant===pf)&&(rf==="All"||r.ratedDept===rf)&&(ff==="All"||r.submitterDept===ff)&&(tf==="All"||r.tenure===tf)),[flatRows,pf,rf,ff,tf,yf]);
-  const overall=useMemo(()=>{const v=filtered.filter((r)=>r.rating>0);return v.length?v.reduce((s,r)=>s+r.rating,0)/v.length:0;},[filtered]);
-
-  const deptData=useMemo(()=>{
+  const weekOf=(ts)=>{const d=new Date(ts),y=d.getFullYear(),w=Math.ceil(((d-new Date(y,0,1))/86400000+1)/7);return `${y}-W${String(w).padStart(2,"0")}`;};
+  // "skip" leaves one filter out, so a chart keeps all its bars while one of them is picked
+  const respOk=(r,skip)=>inYear(r)&&(skip.pf||pf===ALL_PLANTS_ID||r.plant===pf)&&(skip.tf||tf==="All"||r.tenure===tf)&&(skip.ff||ff==="All"||r.submitterDept===ff);
+  const rowOk=(row,skip)=>(skip.rf||rf==="All"||row.ratedDept===rf)&&(skip.wk||wk==="All"||weekOf(row.ts)===wk)&&(skip.fac||fac==="All"||row.factors[fac]>0);
+  const rowsFor=(skip={})=>flatRows.filter((r)=>respOk(r,skip)&&rowOk(r,skip));
+  const respFor=(skip={})=>{
+    const needsRating=(!skip.rf&&rf!=="All")||(!skip.wk&&wk!=="All")||(!skip.fac&&fac!=="All");
+    const ids=needsRating?new Set(flatRows.filter((r)=>rowOk(r,skip)).map((r)=>r.id)):null;
+    return responses.filter((r)=>respOk(r,skip)&&(!ids||ids.has(r.id)));
+  };
+  const scoreOf=(r)=>fac==="All"?r.rating:(r.factors[fac]||0);
+  const byDept=(rows)=>{
     const m={};
-    filtered.forEach((r)=>{if(!r.rating)return;if(!m[r.ratedDept])m[r.ratedDept]={total:0,count:0};m[r.ratedDept].total+=r.rating;m[r.ratedDept].count+=1;});
+    rows.forEach((r)=>{const v=scoreOf(r);if(!v)return;if(!m[r.ratedDept])m[r.ratedDept]={total:0,count:0};m[r.ratedDept].total+=v;m[r.ratedDept].count+=1;});
     return Object.entries(m).map(([name,d])=>({name,score:Math.round((d.total/d.count)*10)/10,count:d.count})).sort((a,b)=>b.score-a.score||b.count-a.count);
-  },[filtered]);
+  };
+  const byWeek=(rows)=>{
+    const m={};
+    rows.forEach((r)=>{const v=scoreOf(r);if(!v)return;const k=weekOf(r.ts);if(!m[k])m[k]={total:0,count:0};m[k].total+=v;m[k].count+=1;});
+    return Object.entries(m).sort(([a],[b])=>a.localeCompare(b)).map(([week,d])=>({week,score:parseFloat((d.total/d.count).toFixed(2))}));
+  };
+  const byTenure=(list)=>{
+    const m={};
+    list.forEach((r)=>{if(r.tenure)m[r.tenure]=(m[r.tenure]||0)+1;});
+    const total=Object.values(m).reduce((a,v)=>a+v,0);
+    return TENURE_OPTIONS.filter((k)=>m[k]).map((k)=>({key:k,name:k,count:m[k],pct:total?Math.round(m[k]/total*100):0,color:TENURE_COLORS[k]}));
+  };
 
+  const filteredResponses=respFor();
+  const filteredFlatRows=flatRows.filter((r)=>respOk(r,{ff:1}));
+  const filtered=rowsFor();
+  const scored=filtered.map(scoreOf).filter((v)=>v>0);
+  const overall=scored.length?scored.reduce((a,v)=>a+v,0)/scored.length:0;
+
+  const deptData=byDept(filtered);          // KPI cards and exports
+  const deptChart=byDept(rowsFor({rf:1}));  // bar chart
   const topDept=deptData[0],lowDept=deptData.length>1?deptData[deptData.length-1]:null;
 
-  const trendData=useMemo(()=>{
-    const wm={};
-    filtered.forEach((r)=>{if(!r.rating)return;const d=new Date(r.ts),y=d.getFullYear(),wk=Math.ceil(((d-new Date(y,0,1))/86400000+1)/7),key=`${y}-W${String(wk).padStart(2,"0")}`;if(!wm[key])wm[key]={total:0,count:0};wm[key].total+=r.rating;wm[key].count+=1;});
-    return Object.entries(wm).sort(([a],[b])=>a.localeCompare(b)).map(([week,d])=>({week,score:parseFloat((d.total/d.count).toFixed(2))}));
-  },[filtered]);
-
-  const tenureData=useMemo(()=>{
-    const m={};
-    filteredResponses.forEach((r)=>{if((ff==="All"||r.submitterDept===ff)&&r.tenure)m[r.tenure]=(m[r.tenure]||0)+1;});
-    const total=Object.values(m).reduce((s,v)=>s+v,0);
-    return TENURE_OPTIONS.filter((k)=>m[k]).map((k)=>({key:k,name:k,count:m[k],pct:total?Math.round(m[k]/total*100):0,color:TENURE_COLORS[k]}));
-  },[filteredResponses,ff]);
+  const trendData=byWeek(filtered);          // exports
+  const trendChart=byWeek(rowsFor({wk:1}));
+  const tenureData=byTenure(respFor({tf:1})); // donut
   const tenureTotal=tenureData.reduce((s,d)=>s+d.count,0);
 
   const comments=useMemo(()=>filtered.filter((r)=>r.comment).slice(-10).reverse(),[filtered]);
 
   // Per-department per-factor averages  { dept: { factorId: avg } }
-  const factorAvgs=useMemo(()=>{
+  const factorAvgs=(()=>{
     const acc={};
-    filtered.forEach((r)=>{
+    rowsFor({rf:1,fac:1}).forEach((r)=>{
       if(!r.factors||!Object.keys(r.factors).length) return;
       if(!acc[r.ratedDept]) acc[r.ratedDept]={};
       DEPT_FACTORS.forEach(f=>{
@@ -640,9 +665,9 @@ function Dashboard({responses,theme,plants,departments,shifts,companyName,logoUr
       DEPT_FACTORS.forEach(f=>{ const arr=fm[f.id]||[]; result[dept][f.id]=arr.length?arr.reduce((a,b)=>a+b,0)/arr.length:0; });
     });
     return result;
-  },[filtered]);
+  })();
   const ratedOpts=useMemo(()=>Array.from(new Set([...departments,...filteredFlatRows.map((r)=>r.ratedDept)])),[departments,filteredFlatRows]);
-  const fromOpts=useMemo(()=>Array.from(new Set([...departments,...filteredResponses.map((r)=>r.submitterDept)])),[departments,filteredResponses]);
+  const fromOpts=Array.from(new Set([...departments,...respFor({ff:1}).map((r)=>r.submitterDept)]));
 
   const selCount=Object.values(selIds).filter(Boolean).length;
   const allSel=filteredResponses.length>0&&filteredResponses.every((r)=>selIds[r.id]);
@@ -737,6 +762,8 @@ function Dashboard({responses,theme,plants,departments,shifts,companyName,logoUr
         y+=10;
       };
 
+      const tenurePdf=byTenure(filteredResponses);
+
       // ── Cover header ───────────────────────────────────────────
       doc.setFillColor(30,34,41);
       doc.rect(0,0,W,38,"F");
@@ -800,9 +827,9 @@ function Dashboard({responses,theme,plants,departments,shifts,companyName,logoUr
       doc.setFont("helvetica","normal");
       doc.setTextColor(154,161,168);
       doc.text(`Generated: ${new Date().toLocaleString()}`,margin,31);
-      if(yf!=="All"||pf!==ALL_PLANTS_ID||rf!=="All"||ff!=="All"){
-        const filterText=[yf!=="All"?yf:null,pf!==ALL_PLANTS_ID?pf:null,rf!=="All"?rf:null,ff!=="All"?ff:null].filter(Boolean).join(" · ");
-        doc.text(`Filter: ${filterText}`,W-margin,31,{align:"right"});
+      const filterText=[yf!=="All"?yf:null,pf!==ALL_PLANTS_ID?pf:null,rf!=="All"?"Rated: "+rf:null,ff!=="All"?"From: "+ff:null,tf!=="All"?"Tenure: "+tf:null,wk!=="All"?wk:null,fac!=="All"?DEPT_FACTORS.find(f=>f.id===fac).label:null].filter(Boolean).join(" · ");
+      if(filterText){
+        doc.text(doc.splitTextToSize(`Filter: ${filterText}`,contentW*0.65),W-margin,28,{align:"right"});
       }
       doc.setTextColor(30,30,30);
       y=46;
@@ -944,9 +971,9 @@ function Dashboard({responses,theme,plants,departments,shifts,companyName,logoUr
       y+=rowH+4;
 
       // ── Tenure donut + legend bars ────────────────────────────
-      if(tenureData.length){
+      if(tenurePdf.length){
         sectionHead("Responses by Tenure");
-        const tenureBlockH=Math.max(52, tenureData.length*14+16);
+        const tenureBlockH=Math.max(52, tenurePdf.length*14+16);
         if(y>pageH-tenureBlockH-10){doc.addPage();y=margin;}
 
         // ── Draw donut using canvas → image (reliable cross-browser) ──
@@ -954,9 +981,9 @@ function Dashboard({responses,theme,plants,departments,shifts,companyName,logoUr
         const donutCanvas=document.createElement("canvas");
         donutCanvas.width=donutSize; donutCanvas.height=donutSize;
         const dCtx=donutCanvas.getContext("2d");
-        const dTotal2=tenureData.reduce((s,d)=>s+d.count,0);
+        const dTotal2=tenurePdf.reduce((s,d)=>s+d.count,0);
         let ang=-Math.PI/2;
-        tenureData.forEach((d)=>{
+        tenurePdf.forEach((d)=>{
           const span=(d.count/dTotal2)*Math.PI*2;
           dCtx.beginPath();
           dCtx.moveTo(donutSize/2,donutSize/2);
@@ -982,7 +1009,7 @@ function Dashboard({responses,theme,plants,departments,shifts,companyName,logoUr
         // white dividing lines between segments (inner radius → outer radius only, not through center)
         const innerR=donutSize*0.34;
         ang=-Math.PI/2;
-        tenureData.forEach((d)=>{
+        tenurePdf.forEach((d)=>{
           const span=(d.count/dTotal2)*Math.PI*2;
           dCtx.beginPath();
           dCtx.moveTo(
@@ -1007,7 +1034,7 @@ function Dashboard({responses,theme,plants,departments,shifts,companyName,logoUr
         const barTrackW=lw*0.52;
         const barH=3.5;
         const rowGap=14;
-        tenureData.forEach((d,i)=>{
+        tenurePdf.forEach((d,i)=>{
           const ly=y+6+i*rowGap;
           const hex=d.color.replace("#","");
           const n=parseInt(hex,16);
@@ -1043,7 +1070,7 @@ function Dashboard({responses,theme,plants,departments,shifts,companyName,logoUr
           doc.setTextColor(107,106,98);
           doc.text(String(d.count),barX+barTrackW+14,ly+3.5);
         });
-        y+=Math.max(donutMM+4, tenureData.length*rowGap+10);
+        y+=Math.max(donutMM+4, tenurePdf.length*rowGap+10);
       }
 
       // ── Dept bar chart ─────────────────────────────────────────
@@ -1347,6 +1374,19 @@ function Dashboard({responses,theme,plants,departments,shifts,companyName,logoUr
     setExpXlsBusy(false);
   };
 
+  const chips=[
+    rf!=="All"&&["Rated: "+rf,()=>setRf("All")],
+    ff!=="All"&&["From: "+ff,()=>setFf("All")],
+    tf!=="All"&&["Tenure: "+tf,()=>setTf("All")],
+    wk!=="All"&&["Week: "+wk,()=>setWk("All")],
+    fac!=="All"&&["Factor: "+DEPT_FACTORS.find(f=>f.id===fac).label,()=>setFac("All")],
+    pf!==ALL_PLANTS_ID&&["Plant: "+pf,()=>setPf(ALL_PLANTS_ID)],
+  ].filter(Boolean);
+  const chipBar=chips.length>0&&(<div style={{display:"flex",gap:6,flexWrap:"wrap",alignItems:"center"}}>
+    {chips.map(([label,clear])=><button key={label} className="filter-chip" onClick={clear} title="Clear filter">{label} ✕</button>)}
+    <button className="filter-chip plain" onClick={()=>{clearFilters();setPf(ALL_PLANTS_ID);}}>Clear all</button>
+  </div>);
+
   return(
     <div className="dash-grid">
       {(years.length>0||plants.length>1)&&<div className="plant-pill-bar">
@@ -1386,6 +1426,8 @@ function Dashboard({responses,theme,plants,departments,shifts,companyName,logoUr
         <div className="filter-count">{filtered.length} rating{filtered.length===1?"":"s"}</div>
       </div>
 
+      <div style={{marginBottom:10}}>{chipBar||<span style={{fontSize:12,color:"var(--text-tertiary)"}}>Click a chart or table value to filter the dashboard. Click it again to clear.</span>}</div>
+
       {/* ── Top row: Gauge + KPIs (left) | Tenure chart (right) ── */}
       <div style={{display:"flex",gap:12,marginBottom:12,flexWrap:"wrap",alignItems:"stretch"}}>
         {/* left: gauge + kpi */}
@@ -1394,8 +1436,8 @@ function Dashboard({responses,theme,plants,departments,shifts,companyName,logoUr
           <div className="kpi-grid" style={{flex:"2 1 240px"}}>
             <StatCard label="Total Submissions" value={filteredResponses.length} onClick={()=>{clearFilters();scrollToTable();}} title="Click to show all responses"/>
             <StatCard label="Total Ratings" value={filtered.length} onClick={()=>{clearFilters();scrollToTable();}} title="Click to show all responses"/>
-            <StatCard label="Highest Rated" value={topDept?topDept.name:"—"} sub={topDept?`${fmt1(topDept.score)} / 5.0`:""} accent="#4C9A6A" onClick={topDept?()=>applyFilter({rf:topDept.name}):null} title={topDept?"Click to filter by "+topDept.name:""}/>
-            <StatCard label="Needs Attention" value={lowDept?lowDept.name:"—"} sub={lowDept?`${fmt1(lowDept.score)} / 5.0`:""} accent="#E8552D" onClick={lowDept?()=>applyFilter({rf:lowDept.name}):null} title={lowDept?"Click to filter by "+lowDept.name:""}/>
+            <StatCard label="Highest Rated" value={topDept?topDept.name:"—"} sub={topDept?`${fmt1(topDept.score)} / 5.0`:""} accent="#4C9A6A" onClick={topDept?()=>{applyFilter({rf:topDept.name});scrollToTable();}:null} title={topDept?"Click to filter by "+topDept.name:""}/>
+            <StatCard label="Needs Attention" value={lowDept?lowDept.name:"—"} sub={lowDept?`${fmt1(lowDept.score)} / 5.0`:""} accent="#E8552D" onClick={lowDept?()=>{applyFilter({rf:lowDept.name});scrollToTable();}:null} title={lowDept?"Click to filter by "+lowDept.name:""}/>
           </div>
         </div>
         {/* right: tenure */}
@@ -1404,35 +1446,40 @@ function Dashboard({responses,theme,plants,departments,shifts,companyName,logoUr
           {tenureData.length?(<div className="tenure-donut-wrap">
             <div className="tenure-donut-chart">
               <ResponsiveContainer width="100%" height={180}>
-                <PieChart><Pie data={tenureData} dataKey="count" nameKey="name" cx="50%" cy="50%" innerRadius={52} outerRadius={80} paddingAngle={3} stroke="none" onClick={(d)=>d&&applyFilter({tf:d.key})} style={{cursor:"pointer"}}>
+                <PieChart><Pie data={tenureData} dataKey="count" nameKey="name" cx="50%" cy="50%" innerRadius={52} outerRadius={80} paddingAngle={3} stroke="none" onClick={(d)=>d&&applyFilter({tf:flip(tf,d.key)})} style={{cursor:"pointer"}}>
                   {tenureData.map((e,i)=><Cell key={i} fill={e.color} opacity={tf==="All"||tf===e.key?1:0.35}/>)}
                 </Pie><Tooltip contentStyle={{background:ct.tooltipBg,border:`1px solid ${ct.tooltipBorder}`,borderRadius:4}} formatter={(v,n,p)=>[`${v} (${p.payload.pct}%) — click to filter`,n]}/></PieChart>
               </ResponsiveContainer>
               <div className="tenure-donut-center" onClick={()=>applyFilter({tf:"All"})} style={{cursor:"pointer"}} title="Click to show all tenure"><div className="tenure-donut-total">{tenureTotal}</div><div className="tenure-donut-total-label">responses</div></div>
             </div>
-            <div className="tenure-stats-list">{tenureData.map((d)=>(<div className="tenure-stat-row" key={d.key} onClick={()=>applyFilter({tf:d.key})} title={`Filter by ${d.name}`} style={{cursor:"pointer",opacity:tf==="All"||tf===d.key?1:0.45,transition:"opacity 0.15s"}}><div className="tenure-stat-top"><span className="tenure-stat-dot" style={{background:d.color}}/><span className="tenure-stat-name">{d.name}</span><span className="tenure-stat-pct">{d.pct}%</span><span className="tenure-stat-count">{d.count}</span></div><div className="tenure-stat-bar-track"><div className="tenure-stat-bar-fill" style={{width:`${d.pct}%`,background:d.color}}/></div></div>))}</div>
+            <div className="tenure-stats-list">{tenureData.map((d)=>(<div className="tenure-stat-row" key={d.key} onClick={()=>applyFilter({tf:flip(tf,d.key)})} title={`Filter by ${d.name}`} style={{cursor:"pointer",opacity:tf==="All"||tf===d.key?1:0.45,transition:"opacity 0.15s"}}><div className="tenure-stat-top"><span className="tenure-stat-dot" style={{background:d.color}}/><span className="tenure-stat-name">{d.name}</span><span className="tenure-stat-pct">{d.pct}%</span><span className="tenure-stat-count">{d.count}</span></div><div className="tenure-stat-bar-track"><div className="tenure-stat-bar-fill" style={{width:`${d.pct}%`,background:d.color}}/></div></div>))}</div>
           </div>):<div className="empty-note">No responses yet.</div>}
         </div>
       </div>
 
       {/* ── Dept-wise (LEFT vertical) + Plant-wise (RIGHT horizontal) ── */}
-      {filteredResponses.length>0&&(()=>{
-        /* build maps */
+      {(()=>{
+        const deptList=respFor({ff:1}),plantList=respFor({pf:1});
+        if(!deptList.length&&!plantList.length)return null;
         const validPlantSet=new Set(plants);
         const deptMap={},plantMap={};
-        filteredResponses.forEach(r=>{
+        const add=(list,forDept,forPlant)=>list.forEach(r=>{
           /* skip responses from plants no longer in the live list */
           if(r.plant&&!validPlantSet.has(r.plant))return;
           /* dept */
           const d=r.submitterDept||"Unknown";
-          if(!deptMap[d])deptMap[d]={dept:d,count:0,empCodes:new Set(),avgSum:0,avgCount:0};
-          deptMap[d].count+=1;
-          if(r.employeeCode)deptMap[d].empCodes.add(r.employeeCode.toUpperCase());
+          if(forDept){
+            if(!deptMap[d])deptMap[d]={dept:d,count:0,empCodes:new Set(),avgSum:0,avgCount:0};
+            deptMap[d].count+=1;
+            if(r.employeeCode)deptMap[d].empCodes.add(r.employeeCode.toUpperCase());
+          }
           /* plant */
           const p=r.plant||"Unknown";
-          if(!plantMap[p])plantMap[p]={plant:p,count:0,empCodes:new Set(),avgSum:0,avgCount:0};
-          plantMap[p].count+=1;
-          if(r.employeeCode)plantMap[p].empCodes.add(r.employeeCode.toUpperCase());
+          if(forPlant){
+            if(!plantMap[p])plantMap[p]={plant:p,count:0,empCodes:new Set(),avgSum:0,avgCount:0};
+            plantMap[p].count+=1;
+            if(r.employeeCode)plantMap[p].empCodes.add(r.employeeCode.toUpperCase());
+          }
           /* avg for both */
           const vals=Object.values(r.deptRatings||{}).map(info=>{
             if(info&&info.factors){const fv=Object.values(info.factors).filter(v=>v>0);return fv.length?fv.reduce((a,b)=>a+b,0)/fv.length:0;}
@@ -1440,10 +1487,11 @@ function Dashboard({responses,theme,plants,departments,shifts,companyName,logoUr
           }).filter(v=>v>0);
           if(vals.length){
             const avg=vals.reduce((a,b)=>a+b,0)/vals.length;
-            deptMap[d].avgSum+=avg;deptMap[d].avgCount+=1;
-            plantMap[p].avgSum+=avg;plantMap[p].avgCount+=1;
+            if(forDept){deptMap[d].avgSum+=avg;deptMap[d].avgCount+=1;}
+            if(forPlant){plantMap[p].avgSum+=avg;plantMap[p].avgCount+=1;}
           }
         });
+        add(deptList,true,false);add(plantList,false,true);
         const deptRows=Object.values(deptMap).sort((a,b)=>b.count-a.count);
         const plantRows=Object.values(plantMap).sort((a,b)=>b.count-a.count);
         const dTotal=deptRows.reduce((s,r)=>s+r.count,0);
@@ -1508,7 +1556,7 @@ function Dashboard({responses,theme,plants,departments,shifts,companyName,logoUr
                     const avg=r.avgCount?r.avgSum/r.avgCount:0;
                     const isActive=pf===r.plant;
                     return(
-                      <tr key={r.plant} onClick={()=>{setPf(isActive?ALL_PLANTS_ID:r.plant);scrollToTable();}} title={isActive?"Click to clear filter":"Click to filter by "+r.plant} style={{background:isActive?"rgba(62,143,176,0.15)":i%2===0?"var(--bg-page)":"var(--bg-panel)",cursor:"pointer",transition:"background 0.15s"}}>
+                      <tr key={r.plant} onClick={()=>setPf(isActive?ALL_PLANTS_ID:r.plant)} title={isActive?"Click to clear filter":"Click to filter by "+r.plant} style={{background:isActive?"rgba(62,143,176,0.15)":i%2===0?"var(--bg-page)":"var(--bg-panel)",cursor:"pointer",transition:"background 0.15s"}}>
                         <td style={{...tdS,fontWeight:600,color:isActive?"#3E8FB0":"var(--text-primary)",maxWidth:120,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}} title={r.plant}>{r.plant}{isActive&&<span style={{marginLeft:4,fontSize:10,color:"#3E8FB0"}}>✕</span>}</td>
                         <td style={{...tdS,textAlign:"center",fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,color:"#3E8FB0"}}>{r.count}</td>
                         <td style={{...tdS,textAlign:"center",fontFamily:"'IBM Plex Mono',monospace",color:"#4C9A6A"}}>{r.empCodes.size}</td>
@@ -1533,11 +1581,13 @@ function Dashboard({responses,theme,plants,departments,shifts,companyName,logoUr
       })()}
 
       {/* ── Dept × Plant Participation Matrix ── */}
-      {filteredResponses.length>0&&(()=>{
+      {(()=>{
+        const matrixList=respFor({ff:1,pf:1});
+        if(!matrixList.length)return null;
         /* use live plants list; collect depts from responses */
         const validPlants=new Set(plants);
         const deptSet=new Set();
-        filteredResponses.forEach(r=>{
+        matrixList.forEach(r=>{
           if(r.submitterDept)deptSet.add(r.submitterDept);
         });
         const plantCols=[...plants].sort();   /* only configured plants */
@@ -1545,7 +1595,7 @@ function Dashboard({responses,theme,plants,departments,shifts,companyName,logoUr
         /* matrix: deptMap[dept][plant] = Set of employeeCodes */
         const matrix={};
         depts.forEach(d=>{matrix[d]={};plantCols.forEach(p=>{matrix[d][p]=new Set();});});
-        filteredResponses.forEach(r=>{
+        matrixList.forEach(r=>{
           const d=r.submitterDept||"Unknown",p=r.plant||"Unknown";
           /* skip responses whose plant is no longer in the live list */
           if(!validPlants.has(p))return;
@@ -1570,7 +1620,7 @@ function Dashboard({responses,theme,plants,departments,shifts,companyName,logoUr
         });
         /* grand total: unique emp in configured plants only */
         const grandSet=new Set();
-        filteredResponses.forEach(r=>{if(validPlants.has(r.plant||""))grandSet.add((r.employeeCode||r.id||"?").toUpperCase());});
+        matrixList.forEach(r=>{if(validPlants.has(r.plant||""))grandSet.add((r.employeeCode||r.id||"?").toUpperCase());});
         const grandTotal=grandSet.size;
 
         /* hide rows where every configured-plant cell is empty */
@@ -1594,19 +1644,19 @@ function Dashboard({responses,theme,plants,departments,shifts,companyName,logoUr
                 <thead>
                   <tr>
                     <th style={{...thS,textAlign:"left",minWidth:150}}>Department</th>
-                    {plantCols.map(p=><th key={p} style={thS}>{p}</th>)}
+                    {plantCols.map(p=><th key={p} {...clickable(()=>setPf(flipPlant(p)),"Filter by plant "+p)} style={{...thS,color:pf===p?"#3E8FB0":thS.color}}>{p}</th>)}
                     <th style={{...thS,background:"var(--bg-page)",color:"var(--text-primary)"}}>Total</th>
                   </tr>
                 </thead>
                 <tbody>
                   {visibleDepts.map((d,di)=>(
                     <tr key={d} style={{background:di%2===0?"var(--bg-page)":"var(--bg-panel)"}}>
-                      <td style={{...tdS,textAlign:"left",fontWeight:600,color:"var(--text-primary)",fontFamily:"inherit",padding:"8px 10px"}}>{d}</td>
+                      <td {...clickable(()=>setFf(flip(ff,d)),"Filter by submitting department "+d)} style={{...tdS,textAlign:"left",fontWeight:600,color:ff===d?"#9B6BD1":"var(--text-primary)",fontFamily:"inherit",padding:"8px 10px"}}>{d}</td>
                       {plantCols.map(p=>{
                         const n=matrix[d][p].size;
                         return(
-                          <td key={p} style={{...tdS,background:cellBg(n),color:n>0?"var(--text-primary)":"var(--text-tertiary)",fontWeight:n>0?700:400}}
-                            title={n>0?`${n} employee${n===1?"":"s"} from ${d} at ${p}`:""}>
+                          <td key={p} {...(n>0?clickable(()=>{const same=ff===d&&pf===p;setFf(same?"All":d);setPf(same?ALL_PLANTS_ID:p);},`${n} employee${n===1?"":"s"} from ${d} at ${p} — click to filter`):{})}
+                            style={{...tdS,background:cellBg(n),color:n>0?"var(--text-primary)":"var(--text-tertiary)",fontWeight:n>0?700:400,opacity:(ff==="All"||ff===d)&&(pf===ALL_PLANTS_ID||pf===p)?1:0.35}}>
                             {n>0?n:"—"}
                           </td>
                         );
@@ -1637,14 +1687,14 @@ function Dashboard({responses,theme,plants,departments,shifts,companyName,logoUr
       <div style={{display:"flex",gap:12,marginBottom:12,flexWrap:"wrap",alignItems:"stretch"}}>
         <div className="panel" style={{flex:"3 1 420px",margin:0}}>
           <div className="panel-title">Average Rating by Department</div>
-          {deptData.length?(<ResponsiveContainer width="100%" height={Math.max(120,deptData.length*32)}>
-            <BarChart data={deptData} layout="vertical" margin={{left:10,right:40,top:5,bottom:5}}>
+          {deptChart.length?(<ResponsiveContainer width="100%" height={Math.max(120,deptChart.length*32)}>
+            <BarChart data={deptChart} layout="vertical" margin={{left:10,right:40,top:5,bottom:5}}>
               <CartesianGrid strokeDasharray="3 3" stroke={ct.grid} horizontal={false}/>
               <XAxis type="number" domain={[0,5]} stroke={ct.axis} fontSize={11} ticks={[1,2,3,4,5]}/>
               <YAxis type="category" dataKey="name" stroke={ct.axis} fontSize={11} width={typeof window!=="undefined"&&window.innerWidth<600?110:180}/>
               <Tooltip contentStyle={{background:ct.tooltipBg,border:`1px solid ${ct.tooltipBorder}`,borderRadius:4}} labelStyle={{color:ct.tooltipLabel}} formatter={(v,n,p)=>[`${v} (${p.payload.count} rating${p.payload.count===1?"":"s"}) — click to filter`,"Avg"]}/>
-              <Bar dataKey="score" radius={[0,3,3,0]} onClick={(d)=>d&&applyFilter({rf:rf===d.name?"All":d.name})} style={{cursor:"pointer"}}>
-                {deptData.map((d,i)=><Cell key={i} fill={d.score>=4?"#4C9A6A":d.score>=3?"#F5B400":"#E8552D"} opacity={rf==="All"||rf===d.name?1:0.35}/>)}
+              <Bar dataKey="score" radius={[0,3,3,0]} onClick={(d)=>d&&applyFilter({rf:flip(rf,d.name)})} style={{cursor:"pointer"}}>
+                {deptChart.map((d,i)=><Cell key={i} fill={d.score>=4?"#4C9A6A":d.score>=3?"#F5B400":"#E8552D"} opacity={rf==="All"||rf===d.name?1:0.35}/>)}
               </Bar>
             </BarChart>
           </ResponsiveContainer>):<div className="empty-note">No ratings match the current filters.</div>}
@@ -1652,13 +1702,13 @@ function Dashboard({responses,theme,plants,departments,shifts,companyName,logoUr
         <div style={{flex:"2 1 260px",display:"flex",flexDirection:"column",gap:12}}>
           <div className="panel" style={{margin:0}}>
             <div className="panel-title">Rating Trend (Weekly Average)</div>
-            {trendData.length>1?(<ResponsiveContainer width="100%" height={140}>
-              <LineChart data={trendData} margin={{left:0,right:20,top:8,bottom:5}}>
+            {trendChart.length>1?(<ResponsiveContainer width="100%" height={140}>
+              <LineChart data={trendChart} style={{cursor:"pointer"}} onClick={(e)=>e&&e.activeLabel&&applyFilter({wk:flip(wk,e.activeLabel)})} margin={{left:0,right:20,top:8,bottom:5}}>
                 <CartesianGrid strokeDasharray="3 3" stroke={ct.grid}/>
                 <XAxis dataKey="week" stroke={ct.axis} fontSize={11}/>
                 <YAxis domain={[1,5]} stroke={ct.axis} fontSize={11} ticks={[1,2,3,4,5]}/>
                 <Tooltip contentStyle={{background:ct.tooltipBg,border:`1px solid ${ct.tooltipBorder}`,borderRadius:4}} labelStyle={{color:ct.tooltipLabel}}/>
-                <Line type="monotone" dataKey="score" stroke="#F5B400" strokeWidth={2} dot={{r:3}}/>
+                <Line type="monotone" dataKey="score" stroke="#F5B400" strokeWidth={2} dot={(p)=><circle key={p.payload.week} cx={p.cx} cy={p.cy} r={wk===p.payload.week?6:3} fill={wk===p.payload.week?"#F5B400":"var(--bg-panel)"} stroke="#F5B400" strokeWidth={2}/>}/>
               </LineChart>
             </ResponsiveContainer>):<div className="empty-note">Not enough data to show a trend yet.</div>}
           </div>
@@ -1672,7 +1722,7 @@ function Dashboard({responses,theme,plants,departments,shifts,companyName,logoUr
       {/* ── Factor Breakdown + Dept Participation — unified table ── */}
       {(()=>{
         const deptPart={};
-        filteredResponses.forEach(r=>{
+        respFor({ff:1}).forEach(r=>{
           const d=r.submitterDept;if(!d)return;
           if(!deptPart[d]){deptPart[d]={count:0,empCodes:new Set()};}
           deptPart[d].count+=1;
@@ -1697,7 +1747,7 @@ function Dashboard({responses,theme,plants,departments,shifts,companyName,logoUr
                     <th style={{...thS,textAlign:"left",minWidth:140,borderRight:dividerCol}}>Department</th>
                     {/* factor columns */}
                     {DEPT_FACTORS.map(f=>(
-                      <th key={f.id} style={{...thS,minWidth:72}}><span style={{display:"block",fontSize:13}}>{f.icon}</span>{f.label}</th>
+                      <th key={f.id} {...clickable(()=>setFac(flip(fac,f.id)),"Filter by factor "+f.label)} style={{...thS,minWidth:72,color:fac===f.id?"#F5B400":thS.color}}><span style={{display:"block",fontSize:13}}>{f.icon}</span>{f.label}</th>
                     ))}
                     <th style={{...thS,minWidth:62,borderRight:dividerCol}}>Overall</th>
                     {/* participation columns */}
@@ -1715,16 +1765,17 @@ function Dashboard({responses,theme,plants,departments,shifts,companyName,logoUr
                     const pct=total?Math.round(part.count/total*100):0;
                     return(
                       <tr key={dept} style={{background:di%2===0?"var(--bg-page)":"var(--bg-panel)"}}>
-                        <td style={{...tdS,textAlign:"left",fontFamily:"inherit",fontWeight:600,color:"var(--text-primary)",padding:"6px 10px",borderRight:dividerCol}}>{dept}</td>
+                        <td {...clickable(()=>setRf(flip(rf,dept)),"Filter by rated department "+dept)} style={{...tdS,textAlign:"left",fontFamily:"inherit",fontWeight:600,color:rf===dept?"#4C9A6A":"var(--text-primary)",padding:"6px 10px",borderRight:dividerCol}}>{dept}</td>
                         {DEPT_FACTORS.map(f=>{const v=fm[f.id]||0;return(
-                          <td key={f.id} style={tdS}>
+                          <td key={f.id} {...(v>0?clickable(()=>{const same=rf===dept&&fac===f.id;setRf(same?"All":dept);setFac(same?"All":f.id);},`Filter by ${dept}, ${f.label}`):{})}
+                            style={{...tdS,opacity:(rf==="All"||rf===dept)&&(fac==="All"||fac===f.id)?1:0.35}}>
                             {v>0?<span style={{fontWeight:700,color:scoreCol(v)}}>{fmt1(v)}</span>:<span style={{color:"var(--text-tertiary)"}}>—</span>}
                           </td>
                         );})}
                         <td style={{...tdS,borderRight:dividerCol}}>
                           {overallAvg>0?<span style={{fontWeight:700,color:scoreCol(overallAvg)}}>{fmt1(overallAvg)}</span>:<span style={{color:"var(--text-tertiary)"}}>—</span>}
                         </td>
-                        <td style={{...tdS,color:"#3E8FB0",fontWeight:700}}>{part.count||"—"}</td>
+                        <td {...(part.count?clickable(()=>setFf(flip(ff,dept)),"Filter by submissions from "+dept):{})} style={{...tdS,color:"#3E8FB0",fontWeight:700,background:ff===dept?"rgba(99,102,241,0.15)":undefined}}>{part.count||"—"}</td>
                         <td style={{...tdS,color:"#4C9A6A",fontWeight:700}}>{part.empCodes.size||"—"}</td>
                         <td style={{...tdS,textAlign:"left",padding:"6px 8px"}}>
                           <div style={{display:"flex",alignItems:"center",gap:5}}>
@@ -1748,13 +1799,7 @@ function Dashboard({responses,theme,plants,departments,shifts,companyName,logoUr
         <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",flexWrap:"wrap",gap:12,marginBottom:8}}>
           <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"}}>
             <div className="panel-title" style={{marginBottom:0}}>All Responses</div>
-            {/* Active filter badges */}
-            {(rf!=="All"||ff!=="All"||tf!=="All")&&(<div style={{display:"flex",gap:6,flexWrap:"wrap",alignItems:"center"}}>
-              {rf!=="All"&&<span style={{fontSize:11,background:"rgba(76,154,106,0.2)",color:"#4C9A6A",border:"1px solid rgba(76,154,106,0.4)",borderRadius:20,padding:"2px 8px",fontWeight:600,cursor:"pointer"}} onClick={()=>setRf("All")} title="Clear filter">Rated: {rf} ✕</span>}
-              {ff!=="All"&&<span style={{fontSize:11,background:"rgba(99,102,241,0.2)",color:"#9B6BD1",border:"1px solid rgba(99,102,241,0.4)",borderRadius:20,padding:"2px 8px",fontWeight:600,cursor:"pointer"}} onClick={()=>setFf("All")} title="Clear filter">From: {ff} ✕</span>}
-              {tf!=="All"&&<span style={{fontSize:11,background:"rgba(245,180,0,0.2)",color:"#F5B400",border:"1px solid rgba(245,180,0,0.4)",borderRadius:20,padding:"2px 8px",fontWeight:600,cursor:"pointer"}} onClick={()=>setTf("All")} title="Clear filter">Tenure: {tf} ✕</span>}
-              <button style={{fontSize:11,background:"none",border:"1px solid var(--panel-border)",color:"var(--text-secondary)",borderRadius:20,padding:"2px 8px",cursor:"pointer"}} onClick={clearFilters}>Clear all</button>
-            </div>)}
+            {chipBar}
           </div>
           <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
             <button className="submit-btn small-btn" style={{background:"#4C9A6A"}} onClick={handleExportExcel} disabled={expXlsBusy||!flatRows.length}>{expXlsBusy?"…":"Export Excel"}</button>
@@ -1776,7 +1821,7 @@ function Dashboard({responses,theme,plants,departments,shifts,companyName,logoUr
             });
             return(<tr key={r.id}><td><input type="checkbox" checked={!!selIds[r.id]} onChange={()=>toggleSel(r.id)}/></td><td>{new Date(r.ts).toLocaleDateString()}</td><td>{r.employeeCode||"—"}</td><td>{r.employeeName||"—"}</td><td>{r.plant||"—"}</td><td>{r.submitterDept}</td><td className="responses-table-comment">{parts.join(" | ")||"—"}</td><td>{r.shift}</td><td>{r.tenure||"—"}</td></tr>);
           })}</tbody>
-        </table></div>):<div className="empty-note">No responses yet.</div>}
+        </table></div>):<div className="empty-note">{chips.length?"No responses match these filters.":"No responses yet."}</div>}
       </div>
     </div>
   );
@@ -3059,6 +3104,11 @@ function App(){
       .pill-group-label{font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-secondary);}
       .pill-sep{width:1px;height:22px;background:var(--text-tertiary);opacity:0.5;margin:0 8px;}
       @media(max-width:768px){.pill-sep{width:100%;height:1px;margin:2px 0;}}
+      .filter-chip{font-family:inherit;font-size:11px;font-weight:600;background:rgba(99,102,241,0.18);color:var(--text-primary);border:1px solid #6366F1;border-radius:20px;padding:3px 10px;cursor:pointer;}
+      .filter-chip.plain{background:none;border-color:var(--panel-border);color:var(--text-secondary);}
+      .chart-click{cursor:pointer;}
+      .chart-click:hover{text-decoration:underline;}
+      .chart-click:focus-visible{outline:2px solid #6366F1;outline-offset:-2px;}
       .filter-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px;}
       .filter-field{display:flex;flex-direction:column;gap:3px;min-width:140px;}
       .filter-field label{font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-secondary);}
