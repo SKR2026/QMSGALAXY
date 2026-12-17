@@ -3984,10 +3984,10 @@ function buildSalutation(name){
 }
 
 /* ── Core send via Google Apps Script relay ─────────────────────── */
-async function sendEmail(toEmail, toName, subject, htmlBody){
+async function sendEmail(toEmail, toName, subject, htmlBody, fromName){
   if(!EMAIL_CONFIG.gasUrl)
     throw new Error('Email relay not configured. Go to Admin → Email Settings and paste your Google Apps Script URL.');
-  const payload={to:toEmail,toName:toName||'',subject,body:htmlBody,fromName:EMAIL_CONFIG.fromName||'Gift Management System'};
+  const payload={to:toEmail,toName:toName||'',subject,body:htmlBody,fromName:fromName||EMAIL_CONFIG.fromName||'Gift Management System'};
   // Google Apps Script requires no-cors (browser CORS restriction).
   // We use no-cors so the request fires; we can't read the response body,
   // but GAS will process it and send the email regardless.
@@ -4025,6 +4025,56 @@ function fillTemplate(tmpl, vars){
 }
 
 
+/* ═══ SENDER ("FROM") NAMES — Firestore settings/senderNames ═══ */
+let SENDER_NAMES=[];
+const canManageSenderNames=()=>["superadmin","top_management"].includes(profile.role);
+const cleanSenderNames=list=>[...new Set((list||[]).map(n=>String(n).replace(/[<>"\r\n]/g,'').trim().slice(0,70)).filter(Boolean))];
+const senderNameOptions=()=>SENDER_NAMES.length?SENDER_NAMES:[EMAIL_CONFIG.fromName||'Gift Management System'];
+
+function fillSenderSelect(selected){
+  const sel=$("bgFrom");if(!sel)return;
+  sel.innerHTML=senderNameOptions().map(n=>`<option value="${esc(n)}"${n===selected?' selected':''}>${esc(n)}</option>`).join('');
+}
+
+async function loadSenderNames(){
+  try{
+    const doc=await db.collection("settings").doc("senderNames").get();
+    SENDER_NAMES=doc.exists?cleanSenderNames(doc.data().names):[];
+  }catch(e){
+    const m=$("bgFromMsg");
+    if(m)m.innerHTML=`<span style="color:var(--danger)">Could not load saved sender names: ${esc(e.message)}</span>`;
+  }
+  fillSenderSelect();
+  const btn=$("bg_send_btn");if(btn)btn.disabled=false;
+  const mb=$("bgFromManage");if(mb)mb.disabled=false;
+}
+
+function toggleSenderEditor(){
+  if(!canManageSenderNames())return;
+  const box=$("bgFromEditor");if(!box)return;
+  if(box.style.display==='none'){
+    $("bgFromList").value=senderNameOptions().join('\n');
+    $("bgFromMsg").innerHTML='';
+    box.style.display='';
+  } else box.style.display='none';
+}
+
+async function saveSenderNames(){
+  if(!canManageSenderNames())return;
+  const names=cleanSenderNames($("bgFromList").value.split('\n'));
+  const msg=$("bgFromMsg");
+  if(!names.length){msg.innerHTML=`<span style="color:var(--danger)">Enter at least one name.</span>`;return;}
+  try{
+    await db.collection("settings").doc("senderNames").set({names,updatedAt:ts(),updatedBy:currentUser.uid});
+    SENDER_NAMES=names;
+    fillSenderSelect(names[0]);
+    $("bgFromEditor").style.display='none';
+    msg.innerHTML=`<span style="color:var(--success)">✅ Sender names saved.</span>`;
+  }catch(e){
+    msg.innerHTML=`<span style="color:var(--danger)">❌ ${esc(e.message)}</span>`;
+  }
+}
+
 /* ═══ BULK GUEST EMAIL MODAL ═══ */
 function openBulkGuestEmailModal(guests){
   const withEmail=guests.filter(g=>g.guestEmail);
@@ -4054,6 +4104,17 @@ function openBulkGuestEmailModal(guests){
           <span id="bg_count" style="font-size:12px;color:var(--muted);align-self:center">${withEmail.length} selected</span>
         </div>
         <div style="max-height:180px;overflow-y:auto;border:1px solid var(--border);border-radius:8px;padding:8px;background:var(--bg);margin-bottom:12px">${rows}</div>
+        <label style="margin-bottom:6px">From (sender name)</label>
+        <div style="display:flex;gap:8px;margin-bottom:4px">
+          <select id="bgFrom" style="flex:1"><option value="">Loading…</option></select>
+          ${canManageSenderNames()?'<button type="button" class="secondary" id="bgFromManage" onclick="toggleSenderEditor()" disabled style="font-size:12px;padding:5px 10px;white-space:nowrap">✏ Manage names</button>':''}
+        </div>
+        ${canManageSenderNames()?`<div id="bgFromEditor" style="display:none;margin-bottom:6px">
+          <textarea id="bgFromList" rows="4" style="font-size:13px;padding:10px;border-radius:8px;width:100%;box-sizing:border-box"></textarea>
+          <p style="font-size:11px;color:var(--muted);margin:4px 0 6px">One sender name per line. The first line is the default.</p>
+          <button type="button" onclick="saveSenderNames()" style="font-size:12px;padding:5px 12px">💾 Save names</button>
+        </div>`:''}
+        <div id="bgFromMsg" style="font-size:12px;margin-bottom:10px"></div>
         <label style="margin-bottom:6px">Email Subject</label>
         <input id="bg_subject" value="${esc(fillTemplate(tmpl.subject||"Season's Greetings",{companyName:co}))}" style="margin-bottom:10px">
         <label style="margin-bottom:6px">Message Body (editable)</label>
@@ -4066,7 +4127,7 @@ function openBulkGuestEmailModal(guests){
       <div class="email-modal-footer">
         <button class="secondary" onclick="previewBulkGuest(${JSON.stringify(withEmail).replace(/"/g,'&quot;')})">👁 Preview</button>
         <button class="secondary" onclick="closeModal('bulkGuestModal')">Cancel</button>
-        <button id="bg_send_btn" onclick="sendBulkGuest(${JSON.stringify(withEmail).replace(/"/g,'&quot;')})">✉ Send to Selected</button>
+        <button id="bg_send_btn" disabled onclick="sendBulkGuest(${JSON.stringify(withEmail).replace(/"/g,'&quot;')})">✉ Send to Selected</button>
       </div>
     </div>
   </div>`;
@@ -4079,6 +4140,7 @@ function openBulkGuestEmailModal(guests){
     };
   });
   window._bg_guests=withEmail;
+  loadSenderNames();
 }
 
 function previewBulkGuest(guests){
@@ -4090,13 +4152,15 @@ function previewBulkGuest(guests){
   const gwSig=(EMAIL_TEMPLATES.guest_wishes?.signature!==undefined?EMAIL_TEMPLATES.guest_wishes.signature:defaultEmailTemplates().guest_wishes.signature);
   const body=buildTemplateEmailHtml('guest_wishes',msg,{companyName:co,salutation,guestName:esc(first.guestName||'Guest'),messageBody:msg,senderName:profile.name||'GMS Team',signature:gwSig});
   const preview=document.getElementById('bg_preview');
-  if(preview)preview.innerHTML=body;
+  const from=$("bgFrom")?.value||senderNameOptions()[0];
+  if(preview)preview.innerHTML=`<div style="font-size:12px;margin-bottom:8px"><strong>From:</strong> ${esc(from)}</div>`+body;
 }
 
 async function sendBulkGuest(guests){
   const co=BRANDING.companyName||'Gift Management System';
   const subject=document.getElementById('bg_subject')?.value?.trim()||`Season's Greetings from ${co}`;
   const msgBody=document.getElementById('bg_message')?.value||'';
+  const fromName=$("bgFrom")?.value||senderNameOptions()[0];
   const btn=document.getElementById('bg_send_btn');
   if(btn){btn.disabled=true;btn.textContent='Sending…';}
   let sent=0,failed=0;
@@ -4109,7 +4173,7 @@ async function sendBulkGuest(guests){
     const gwSig2=(EMAIL_TEMPLATES.guest_wishes?.signature!==undefined?EMAIL_TEMPLATES.guest_wishes.signature:defaultEmailTemplates().guest_wishes.signature);
     const body=buildTemplateEmailHtml('guest_wishes',msgBody,{companyName:co,salutation:gSal,guestName:esc(g.guestName||'Guest'),messageBody:msgBody,senderName:profile.name||'GMS Team',signature:gwSig2});
     try{
-      await sendEmail(g.guestEmail,g.guestName||'Guest',subject,body);
+      await sendEmail(g.guestEmail,g.guestName||'Guest',subject,body,fromName);
       await logEmail(g.guestEmail,g.guestName||'',subject,'guest_wishes','success');
       sent++;
     }catch(err){
