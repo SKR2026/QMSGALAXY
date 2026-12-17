@@ -1385,6 +1385,53 @@ async function visibleRequests(){
   return {forEach:cb=>docs.forEach(cb),size:docs.length,docs};
 }
 
+/* ═══ LAST GIFT CATEGORY OFFERED (matched by guest email) ═══ */
+let _lastGiftCache=null,_lastGiftCacheAt=0;
+const emailKey=e=>String(e||"").trim().toLowerCase();
+
+function buildLastGiftMap(docs){
+  const map={};
+  docs.forEach(x=>{
+    const key=emailKey(x.guestEmail);
+    if(!key||x._isDummy||!["approved","partially_approved","distributed"].includes(x.status))return;
+    const distributed=x.distributedAt?.toDate?x.distributedAt.toDate().toISOString().slice(0,10):"";
+    const date=x.actualDistributionDate||distributed||x.approvalDate||x.distributionDate||"";
+    if(!map[key]||date>map[key].date) map[key]={category:x.approvedCategory||x.giftCategory||"Uncategorised",date};
+  });
+  return map;
+}
+
+// Reads every request that has a guest email, so the match ignores upper/lower case. Reused for 1 minute.
+function getLastGiftMap(refresh){
+  if(refresh||!_lastGiftCache||Date.now()-_lastGiftCacheAt>60000){
+    _lastGiftCacheAt=Date.now();
+    _lastGiftCache=db.collection("giftRequests").where("guestEmail",">","").get()
+      .then(snap=>{const docs=[];snap.forEach(d=>docs.push(d.data()));return buildLastGiftMap(docs);})
+      .catch(err=>{_lastGiftCache=null;throw err;});
+  }
+  return _lastGiftCache;
+}
+
+function lastGiftText(g){
+  if(!g)return "";
+  const d=g.date?new Date(g.date+"T00:00:00"):null;
+  const when=d&&!isNaN(d)?d.toLocaleDateString("en-IN",{day:"2-digit",month:"short",year:"numeric"}):"";
+  return g.category+(when?" · "+when:"");
+}
+
+async function showLastGift(input){
+  const note=input.parentElement.querySelector(".g-last");if(!note)return;
+  const key=emailKey(input.value);
+  note.textContent="";
+  if(!key||!input.checkValidity())return;
+  let text;
+  try{
+    const found=(await getLastGiftMap())[key];
+    text=found?"Last gift category: "+lastGiftText(found):"No earlier gift found";
+  }catch(err){text="Could not check gift history";}
+  if(emailKey(input.value)===key)note.textContent=text; // ignore if the email changed meanwhile
+}
+
 /* ═══════════════════════════════════════════════
    NEW REQUEST FORM
 ═══════════════════════════════════════════════ */
@@ -1563,7 +1610,7 @@ function addGuestRow(){
       <option>Mr.</option><option>Mrs.</option><option>Ms.</option><option>Dr.</option><option>Prof.</option><option>Shri</option><option>Smt.</option><option>Er.</option>
     </select></td>
     <td style="padding:3px 4px"><input class="g-name" placeholder="Full name" style="font-size:12px;padding:4px 7px;width:100%;box-sizing:border-box;border:1px solid #bae6fd;border-radius:5px"></td>
-    <td style="padding:3px 4px"><input class="g-email" type="email" placeholder="email@co.com" style="font-size:12px;padding:4px 7px;width:100%;box-sizing:border-box;border:1px solid #bae6fd;border-radius:5px"></td>
+    <td style="padding:3px 4px"><input class="g-email" type="email" placeholder="email@co.com" style="font-size:12px;padding:4px 7px;width:100%;box-sizing:border-box;border:1px solid #bae6fd;border-radius:5px"><div class="g-last" style="font-size:11px;color:#0369a1;margin-top:3px"></div></td>
     <td style="padding:3px 4px"><input class="g-contact" placeholder="+91 XXXXX" style="font-size:12px;padding:4px 7px;width:100%;box-sizing:border-box;border:1px solid #bae6fd;border-radius:5px"></td>
     <td style="padding:3px 4px"><input class="g-desig" placeholder="Designation" style="font-size:12px;padding:4px 7px;width:100%;box-sizing:border-box;border:1px solid #bae6fd;border-radius:5px"></td>
     <td style="padding:3px 4px"><input class="g-dept" placeholder="Department" style="font-size:12px;padding:4px 7px;width:100%;box-sizing:border-box;border:1px solid #bae6fd;border-radius:5px"></td>
@@ -1574,6 +1621,9 @@ function addGuestRow(){
     </td>
     <td style="padding:3px 6px;text-align:center"><button type="button" onclick="removeGuestRow(this)" style="background:none;border:none;cursor:pointer;color:#ef4444;font-size:16px;padding:2px 4px" title="Remove">✕</button></td>`;
   tbody.appendChild(tr);
+  const email=tr.querySelector(".g-email");
+  email.onchange=()=>showLastGift(email);
+  email.oninput=()=>{tr.querySelector(".g-last").textContent="";};
   // wire org other
   tr.querySelector(".g-org").onchange=function(){
     tr.querySelector(".g-org-other").style.display=this.value==="__other__"?"block":"none";
@@ -2063,6 +2113,7 @@ async function notifyEmployeeStatusChange(reqData, update){
 ═══════════════════════════════════════════════ */
 let _guestAllRows=[];  // cached for client-side filter
 
+let _guestLastGift={};
 async function loadGuestList(){
   const el=$("guestListView");
   el.innerHTML=renderGuestShell();
@@ -2075,6 +2126,7 @@ async function loadGuestList(){
       if(!x.guestName&&!x.guestEmail&&!x.guestOrganisation)return; // skip records without any guest info
       _guestAllRows.push({id:d.id,...x});
     });
+    try{_guestLastGift=await getLastGiftMap(true);}catch(e){_guestLastGift=null;}
     renderGuestTable(_guestAllRows);
     // Update count badge
     const badge=$("guestCount");if(badge)badge.textContent=_guestAllRows.length;
@@ -2182,6 +2234,7 @@ function renderGuestTable(rows){
         <div style="font-weight:600">${esc(x.giftName||"—")}${x._isDummy?' <span title="Test/Dummy request" style="font-size:10px;padding:1px 5px;background:#fde047;color:#854d0e;border-radius:4px;font-weight:600">🧪 TEST</span>':''}</div>
         <div style="font-size:11px;color:var(--muted)">${esc(x.giftCategory||"")}${x.giftCategory&&x.occasion?" · ":""}${esc(x.occasion||"")}</div>
       </td>
+      <td style="font-size:12px">${(()=>{if(!x.guestEmail)return '—';if(!_guestLastGift)return 'Could not load';return esc(lastGiftText(_guestLastGift[emailKey(x.guestEmail)])||'None yet');})()}</td>
       <td style="text-align:right">
         <div>${qty}</div>
         ${cost?`<div style="font-size:11px;color:var(--muted)">₹${Number(cost).toLocaleString("en-IN")}</div>`:""}
@@ -2216,6 +2269,7 @@ function renderGuestTable(rows){
         <th>Organisation</th>
         <th>Contact</th>
         <th>Gift</th>
+        <th>Last Gift Category</th>
         <th style="text-align:right">Qty / Value</th>
         <th>Status</th>
         <th>Distributed By</th>
