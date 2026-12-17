@@ -208,6 +208,8 @@ tr:hover td{background:rgba(255,255,255,.012);color:var(--tx)}
 /* progress */
 .pw{background:var(--bg3);height:4px;border-radius:2px;overflow:hidden}
 .pf{height:100%;background:var(--bl);border-radius:2px;transition:width .3s}
+@keyframes pbmove{0%{margin-left:-40%}100%{margin-left:100%}}
+.pb-ind{width:40%!important;animation:pbmove 1.1s ease-in-out infinite}
 /* entry page */
 .ep{min-height:100vh;display:flex;align-items:center;justify-content:center;background:var(--bg);padding:20px}
 .ec{background:var(--bg2);border:1px solid var(--bd);border-radius:12px;padding:30px;width:100%;max-width:440px}
@@ -5261,7 +5263,7 @@ function doAssign(cid, eid, cname, ecode, ename, cdept, cplant) {
 
 function pgCands() {
   setHtml('vPgAct','<button class="b bg bsm" onclick="dlCandTpl()">⬇ Template</button><button class="b bg bsm" onclick="impCandXls()">⬆ Import</button><button class="b bg bsm" onclick="openAbsenteeMo()">📋 Absentee List</button>'+(isSuperAdmin()?'<button class="b bd_ bsm" onclick="findOrphanCands()">⚠️ Fix Missing Plants</button>':'')+'<button class="b bp bsm" onclick="addCandMo()">+ Add</button>');
-  setHtml('vPgCnt',loading());
+  setHtml('vPgCnt','<div class="ldr-wrap"><div class="pw" style="width:260px;height:8px"><div class="pf pb-ind"></div></div><div class="ldr-txt">Loading candidate list…</div></div>');
   DB().collection('candidates').where('isActive','==',true).get().then(function(snap){
     var cs=snap.docs.map(function(d){return Object.assign({id:d.id},d.data());});
     cs = filterDocsByPlant(cs);
@@ -5327,9 +5329,9 @@ function delSelCands() {
   var ids=[]; document.querySelectorAll('.cChk:checked').forEach(function(c){ids.push(c.getAttribute('data-id'));});
   if(!ids.length){toast('No candidates selected','wn');return;}
   if(!confirm('Remove '+ids.length+' selected candidate(s)?')) return;
-  Promise.all(ids.map(function(id){return DB().collection('candidates').doc(id).update({isActive:false});}))
-    .then(function(){toast('Removed '+ids.length+' candidate(s)','wn');pgCands();})
-    .catch(function(e){toast('Error: '+e.message,'er');});
+  removeCandsWithProgress(ids)
+    .then(function(){hideProgOverlay();toast('Removed '+ids.length+' candidate(s)','wn');pgCands();})
+    .catch(function(e){hideProgOverlay();toast('Removed '+(e.done||0)+' of '+ids.length+'. Error: '+e.message,'er');pgCands();});
 }
 function editCandMo(id) {
   var c=(window._cands||[]).find(function(x){return x.id===id;});
@@ -8988,6 +8990,25 @@ function dataMgmtDel(collection) {
   var prog = document.getElementById('vDataMgmtProgress');
   if (prog) { prog.style.display='block'; prog.textContent = 'Deleting ' + label + '…'; }
 
+  if (collection === 'candidates') {
+    // Permanent delete with a percentage bar.
+    if (prog) prog.style.display = 'none';
+    busyProgOverlay('🗑️','Deleting All Candidates…','Counting records…');
+    var done = 0;
+    DB().collection('candidates').get().then(function(snap){
+      var docs = snap.docs, total = docs.length;
+      setProgOverlay(0,total);
+      function next(){
+        if (done >= total) return Promise.resolve();
+        var chunk = docs.slice(done, done+50), b = DB().batch();
+        chunk.forEach(function(d){ b.delete(d.ref); });
+        return b.commit().then(function(){ done += chunk.length; setProgOverlay(done,total); return next(); });
+      }
+      return next().then(function(){ hideProgOverlay(); toast('Deleted '+total+' candidate(s)','ok'); });
+    }).catch(function(e){ hideProgOverlay(); toast('Deleted '+done+' before error: '+e.message,'er'); });
+    return;
+  }
+
   function deleteCollection(col, onDone) {
     col.limit(100).get().then(function(snap) {
       if (snap.empty) { onDone(); return; }
@@ -9716,14 +9737,19 @@ function impCandXls(){
   var inp=document.createElement('input');inp.type='file';inp.accept='.xlsx,.csv';
   inp.onchange=function(e){
     var file=e.target.files[0];if(!file)return;
+    busyProgOverlay('⬆️','Importing Employees…','Reading file…');
     var r=new FileReader();
+    r.onerror=function(){ hideProgOverlay(); toast('Could not read the file','er'); };
     r.onload=function(ev){
-      var wb=XLSX.read(ev.target.result,{type:'binary'});
-      var rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{raw:false,defval:''});
+      var rows;
+      try{
+        var wb=XLSX.read(ev.target.result,{type:'binary'});
+        rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{raw:false,defval:''});
+      }catch(err){ hideProgOverlay(); toast('Could not read the file: '+err.message,'er'); return; }
       var total=rows.length;
-      if(!total){ toast('No rows found in the file','wn'); return; }
+      if(!total){ hideProgOverlay(); toast('No rows found in the file','wn'); return; }
 
-      showProgOverlay('⬆️','Importing Employees…','Reading existing employee list…');
+      busyProgOverlay('⬆️','Importing Employees…','Reading existing employee list…');
 
       // Fetch the employee master ONCE up front (a single broad query, same
       // pattern used elsewhere in this app) and dedupe by Employee Code in
@@ -9777,7 +9803,7 @@ function impCandXls(){
         hideProgOverlay();
         toast('Could not read the existing employee list: '+err.message,'er');
       });
-    };r.readAsBinaryString(file);
+    };setTimeout(function(){r.readAsBinaryString(file);},50);
   };inp.click();
 }
 function showImportErrors(errs){
@@ -9793,6 +9819,7 @@ function showProgOverlay(icon,title,sub){
   G('vProgIcon').textContent=icon||'⏳';
   G('vProgTitle').textContent=title||'Processing…';
   G('vProgSub').textContent=sub||'Please wait';
+  G('vProgBar').classList.remove('pb-ind');
   G('vProgBar').style.width='0%';
   G('vProgPct').textContent='0%';
   ov.style.display='flex';
@@ -9800,16 +9827,38 @@ function showProgOverlay(icon,title,sub){
 function setProgOverlay(done,total){
   var pct=total>0?Math.round(done/total*100):0;
   var bar=G('vProgBar'),pctEl=G('vProgPct'),sub=G('vProgSub');
-  if(bar)bar.style.width=pct+'%';
+  if(bar){bar.classList.remove('pb-ind');bar.style.width=pct+'%';}
   if(pctEl)pctEl.textContent=pct+'%';
   if(sub)sub.textContent=done+' of '+total+' done';
+}
+/** For steps where no percentage is available (reading a file, one big query). */
+function busyProgOverlay(icon,title,sub){
+  showProgOverlay(icon,title,sub);
+  var bar=G('vProgBar'),pctEl=G('vProgPct');
+  if(bar)bar.classList.add('pb-ind');
+  if(pctEl)pctEl.textContent='';
+}
+/** Soft-removes candidates in batches of 50, updating the progress bar after each. */
+function removeCandsWithProgress(ids){
+  var total=ids.length, done=0;
+  showProgOverlay('🗑️','Removing Candidates…','0 of '+total+' done');
+  function next(){
+    if(done>=total) return Promise.resolve(total);
+    var chunk=ids.slice(done,done+50), batch=DB().batch();
+    chunk.forEach(function(id){batch.update(DB().collection('candidates').doc(id),{isActive:false});});
+    return batch.commit().then(function(){
+      done+=chunk.length; setProgOverlay(done,total);
+      return next();
+    });
+  }
+  return next().catch(function(e){ e.done=done; throw e; });
 }
 function hideProgOverlay(){
   var ov=G('vProgOverlay');
   if(!ov)return;
   // Flash to 100% briefly before hiding
   var bar=G('vProgBar'),pctEl=G('vProgPct');
-  if(bar)bar.style.width='100%';
+  if(bar){bar.classList.remove('pb-ind');bar.style.width='100%';}
   if(pctEl)pctEl.textContent='100%';
   setTimeout(function(){ov.style.display='none';},400);
 }
