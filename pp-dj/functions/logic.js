@@ -37,4 +37,9 @@ function nextState({ attempts = 0, maxAttempts = 3, pct, passPct }) {
 /** next refresher due date for the latest completion, or null when the module has no frequency */
 const refresherDue = (lastCompleted, frequencyDays) => (frequencyDays > 0 && lastCompleted ? addDays(lastCompleted, frequencyDays) : null);
 
-module.exports = { TZ, OPEN, today, addDays, shouldRun, gradeMcq, moduleApplies, dueDateFor, isNewJoiner, nextState, refresherDue };
+/** Gmail app passwords are shown as 4 groups of 4 letters ("abcd efgh ijkl mnop"); accept with or without spaces */
+const normalizeAppPassword = v => String(v ?? '').replace(/\s+/g, '');
+const isValidAppPassword = v => /^[A-Za-z0-9]{16}$/.test(normalizeAppPassword(v));
+const isValidEmail = v => /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(String(v ?? '').trim());
+
+module.exports = { normalizeAppPassword, isValidAppPassword, isValidEmail, TZ, OPEN, today, addDays, shouldRun, gradeMcq, moduleApplies, dueDateFor, isNewJoiner, nextState, refresherDue };

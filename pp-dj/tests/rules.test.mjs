@@ -67,6 +67,11 @@ await T('Audit log is append-only and cannot be forged for another plant', async
   await no(updateDoc(r, { action: 'Y' })); await no(deleteDoc(r));
 });
 await T('Notifications cannot be written by clients', () => no(addDoc(collection(as('sa'), 'notifications'), { to: ['a@b.c'] })));
+await T('Branding (logo) is readable before sign-in', () => ok(getDoc(doc(env.unauthenticatedContext().firestore(), 'systemSettings/branding'))));
+await T('Only Super Admin can change branding', () => no(setDoc(doc(as('pa1'), 'systemSettings/branding'), { logo: 'x' })));
+await T('Super Admin can change branding', () => ok(setDoc(doc(as('sa'), 'systemSettings/branding'), { logo: 'x' })));
+await T('other system settings still need sign-in', () => no(getDoc(doc(env.unauthenticatedContext().firestore(), 'systemSettings/general'))));
+await T('Gmail credentials are unreadable and unwritable by clients (even Super Admin)', async () => { await no(getDoc(doc(as('sa'), 'mailConfig/gmail'))); await no(setDoc(doc(as('sa'), 'mailConfig/gmail'), { pass: 'x' })); });
 await T('Unknown collections are denied', () => no(getDoc(doc(as('sa'), 'secret/x'))));
 await T('Deactivated plant admin cannot read plants list', () => no(getDocs(collection(as('gone'), 'plants'))));
 console.log(`\n${n} passed, ${fail} failed`); await env.cleanup(); process.exit(fail ? 1 : 0);

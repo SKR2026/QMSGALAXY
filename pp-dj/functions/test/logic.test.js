@@ -32,4 +32,10 @@ t('isNewJoiner uses configurable window and only Active employees', () => {
   assert.ok(L.isNewJoiner({ status: 'Active', doj: '2026-12-01' }, 90, '2026-12-19')); assert.ok(!L.isNewJoiner({ status: 'Active', doj: '2020-01-01' }, 90, '2026-12-19')); assert.ok(!L.isNewJoiner({ status: 'Separated', doj: '2026-12-01' }, 90, '2026-12-19'));
 });
 t('refresherDue from frequency', () => { assert.strictEqual(L.refresherDue('2026-01-10', 365), '2027-01-10'); assert.strictEqual(L.refresherDue('2026-01-10', 0), null); assert.strictEqual(L.refresherDue(null, 90), null); });
+t('Gmail app password: 16 chars, spaces ignored', () => {
+  assert.strictEqual(L.normalizeAppPassword('abcd efgh ijkl mnop'), 'abcdefghijklmnop');
+  assert.ok(L.isValidAppPassword('abcd efgh ijkl mnop')); assert.ok(L.isValidAppPassword('abcdefghijklmnop'));
+  assert.ok(!L.isValidAppPassword('abcdefghijklmno')); assert.ok(!L.isValidAppPassword('abcdefghijklmnopq')); assert.ok(!L.isValidAppPassword('abcd-efgh-ijkl-mn!')); assert.ok(!L.isValidAppPassword(''));
+});
+t('e-mail validation', () => { assert.ok(L.isValidEmail('a@gmail.com')); assert.ok(!L.isValidEmail('a@b')); assert.ok(!L.isValidEmail('a b@c.com')); });
 console.log(`${n} tests passed`);

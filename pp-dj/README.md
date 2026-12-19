@@ -19,7 +19,7 @@ public/
   js/
     firebase-config.js                       ← put your Firebase web config here
     fb.js  state.js  data.js  ui.js          SDK init · state & permission matrix · data layer · UI kit
-    crud.js  calc.js  exporter.js  certpdf.js
+    crud.js  calc.js  exporter.js  certpdf.js  brand.js   (brand.js = logo upload/resize + login/sidebar logo)
     lib/assign.js                            assign wizard, progress / result / completion actions
     modules/*.js                             one file per menu item (19 modules)
 functions/
@@ -31,6 +31,8 @@ firestore.rules  storage.rules  firestore.indexes.json  firebase.json  .firebase
 tests/  functions/test/                      unit tests + Firestore rules tests
 ```
 
+**Branding & account features:** *Master Settings → Branding* uploads the company logo (shown on the login window and above the sidebar; stored in the public-read `systemSettings/branding` doc). The sidebar collapses to an icon rail; the power button in the header signs out; every user can change their own password (key button in the header).
+
 ## 2. One-time setup
 
 1. **Firebase project** – create it at <https://console.firebase.google.com>, upgrade to the **Blaze** plan (required by Cloud Functions / scheduled jobs; usage for a few plants stays within a few dollars per month).
@@ -41,11 +43,7 @@ tests/  functions/test/                      unit tests + Firestore rules tests
    npm install -g firebase-tools && firebase login
    cd functions && npm install && cd ..
    ```
-5. **Gmail notifications** – use a dedicated Gmail / Google Workspace account with 2-step verification, create an *App password*, then:
-   ```bash
-   firebase functions:secrets:set GMAIL_USER            # e.g. dojo.notifications@yourcompany.com
-   firebase functions:secrets:set GMAIL_APP_PASSWORD    # the 16-character app password
-   ```
+5. **Gmail notifications** – use a dedicated Gmail / Google Workspace account with 2-step verification and create an *App password* (16 letters). After deploying, sign in as Super Admin → **Notifications → E-mail (Gmail) setup**, enter the address and the 16-character app password, save, and press *Send test e-mail to me*. The password is stored in the server-only `mailConfig/gmail` document (no client can read or write it, see `firestore.rules`) and is never shown again; leave the field blank later to keep it. No CLI secrets are needed any more.
    (Gmail limits sending to ~500 mails/day for consumer accounts, ~2,000 for Workspace. The scheduled job sends **digests**, not one mail per item, to stay well within that.)
 6. **Deploy**
    ```bash

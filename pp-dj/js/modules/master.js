@@ -1,7 +1,8 @@
 // Master Settings (Super Admin): plants, departments, sections, designations, categories, modules, scales, system settings
 import { crudPage, plantField, plantCol } from '../crud.js';
 import { state, ref, opts, nm, plantOpts, plantName, competencyScale } from '../state.js';
-import { loadRef, general, save, getOne } from '../data.js';
+import { loadRef, general, save, getOne, log } from '../data.js';
+import { logoFromFile, setCachedLogo, applyLogo } from '../brand.js';
 import { db, doc, setDoc, getDoc, serverTimestamp } from '../fb.js';
 import { $, esc, toast, badge, openModal, confirmBox } from '../ui.js';
 
@@ -80,10 +81,11 @@ const TABS = [
 
 export async function render(root) {
   root.innerHTML = `<ul class="nav nav-tabs mb-3 flex-wrap" id="mtabs">${TABS.map((t, i) => `<li class="nav-item"><a class="nav-link ${i ? '' : 'active'}" href="#" data-t="${t.id}">${t.label}</a></li>`).join('')}
-    <li class="nav-item"><a class="nav-link" href="#" data-t="competency">Competency Scale</a></li><li class="nav-item"><a class="nav-link" href="#" data-t="settings">System Rules</a></li><li class="nav-item"><a class="nav-link" href="#" data-t="seed">Defaults</a></li></ul><div id="mpane"></div>`;
+    <li class="nav-item"><a class="nav-link" href="#" data-t="branding"><i class="bi bi-image text-info me-1"></i>Branding</a></li><li class="nav-item"><a class="nav-link" href="#" data-t="competency">Competency Scale</a></li><li class="nav-item"><a class="nav-link" href="#" data-t="settings">System Rules</a></li><li class="nav-item"><a class="nav-link" href="#" data-t="seed">Defaults</a></li></ul><div id="mpane"></div>`;
   const pane = $('#mpane', root);
   const show = id => {
     root.querySelectorAll('#mtabs .nav-link').forEach(a => a.classList.toggle('active', a.dataset.t === id));
+    if (id === 'branding') return branding(pane);
     if (id === 'competency') return competency(pane);
     if (id === 'settings') return settings(pane);
     if (id === 'seed') return seed(pane);
@@ -91,6 +93,31 @@ export async function render(root) {
   };
   $('#mtabs', root).onclick = e => { const a = e.target.closest('[data-t]'); if (a) { e.preventDefault(); show(a.dataset.t); } };
   show('plants');
+}
+
+// ---------- branding (logo on the login window and above the sidebar) ----------
+async function branding(pane) {
+  let logo = (await getDoc(doc(db, 'systemSettings', 'branding'))).data()?.logo || '', pending = null;
+  const draw = () => {
+    pane.innerHTML = `<div class="panel"><h6>Branding logo</h6>
+      <p class="text-muted small mb-3">The logo is shown on the <b>login window</b> and <b>above the sidebar</b> (smaller when the sidebar is collapsed). PNG with a transparent background works best; it is resized to fit 480 × 160 px.</p>
+      <div class="row g-3"><div class="col-md-5"><div class="logo-preview" id="lp">${(pending || logo) ? `<img alt="Logo preview" src="${pending || logo}">` : '<span class="text-muted small">No logo uploaded – the default icon is used</span>'}</div></div>
+      <div class="col-md-7"><label class="form-label small fw-semibold">Choose logo image</label><input type="file" id="lf" class="form-control mb-3" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml">
+        <div id="lm" class="small mb-2"></div>
+        <button class="btn btn-primary btn-sm" id="lsv" ${pending ? '' : 'disabled'}><i class="bi bi-upload me-1"></i>Save logo</button>
+        <button class="btn btn-outline-danger btn-sm ms-1" id="lrm" ${logo ? '' : 'disabled'}><i class="bi bi-trash me-1"></i>Remove logo</button></div></div></div>`;
+    $('#lf', pane).onchange = async e => {
+      const m = $('#lm', pane);
+      try { pending = await logoFromFile(e.target.files[0]); draw(); } catch (ex) { pending = null; m.className = 'small mb-2 text-danger'; m.textContent = ex.message; }
+    };
+    const store = async v => {
+      await setDoc(doc(db, 'systemSettings', 'branding'), { logo: v, updatedAt: serverTimestamp(), updatedBy: state.user.uid }, { merge: true });
+      logo = v; pending = null; setCachedLogo(v); applyLogo(v); log('Update', 'branding', 'logo', v ? 'Logo uploaded' : 'Logo removed'); draw(); toast(v ? 'Logo saved' : 'Logo removed');
+    };
+    $('#lsv', pane).onclick = () => pending && store(pending).catch(e => toast(e.message, 'error'));
+    $('#lrm', pane).onclick = async () => { if (await confirmBox('Remove the logo?', { okLabel: 'Remove' })) store('').catch(e => toast(e.message, 'error')); };
+  };
+  draw();
 }
 
 // ---------- competency scale ----------

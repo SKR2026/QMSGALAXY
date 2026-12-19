@@ -2,7 +2,7 @@
  * DOJO 2.0 – trusted backend (Cloud Functions v2, region asia-south1)
  *
  *  Callable : manageUser, transferEmployee, generateNewJoinerTraining, submitAssessment,
- *             recordAssessment, completeAssignments, sendTestNotification
+ *             recordAssessment, completeAssignments, sendTestNotification, getGmailConfig, saveGmailConfig
  *  Triggers : employee created → new-joiner training, assignment/certificate events → notifications,
  *             notifications/{id} created → Gmail delivery
  *  Schedule : daily 07:30 IST – overdue / pending / upcoming / refresher / effectiveness / monthly-report notices
@@ -11,7 +11,6 @@ const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { onDocumentCreated, onDocumentUpdated } = require('firebase-functions/v2/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { setGlobalOptions } = require('firebase-functions/v2');
-const { defineSecret } = require('firebase-functions/params');
 const admin = require('firebase-admin');
 const nodemailer = require('nodemailer');
 const L = require('./logic');
@@ -19,7 +18,6 @@ const L = require('./logic');
 admin.initializeApp();
 const db = admin.firestore(), FV = admin.firestore.FieldValue;
 setGlobalOptions({ region: 'asia-south1', maxInstances: 10 });
-const GMAIL_USER = defineSecret('GMAIL_USER'), GMAIL_PASS = defineSecret('GMAIL_APP_PASSWORD');
 
 const STAFF = ['superAdmin', 'plantAdmin', 'deptHead', 'trainer'];
 const DEFAULT_NOTICES = {
@@ -78,19 +76,60 @@ async function notify(S, type, { plantId, employeeEmail, trainerEmails = [], dep
 }
 const li = a => `<li>${a.moduleName} – due ${a.dueDate}${a.employeeName ? ` (${a.employeeName})` : ''}</li>`;
 
-exports.deliverNotification = onDocumentCreated({ document: 'notifications/{id}', secrets: [GMAIL_USER, GMAIL_PASS] }, async ev => {
+// ---------------------------------------------------------------- Gmail configuration
+// Credentials live in `mailConfig/gmail` – a collection that NO client can read or write (see firestore.rules).
+// Only these functions touch it; the password is never returned to the browser.
+async function mailCfg() {
+  const s = await db.doc('mailConfig/gmail').get(), c = s.exists ? s.data() : null;
+  if (!c || !c.user || !c.pass) throw new Error('Gmail is not configured. Super Admin: Notifications → E-mail (Gmail) setup.');
+  return c;
+}
+const transportFor = c => nodemailer.createTransport({ service: 'gmail', auth: { user: c.user, pass: c.pass } });
+const fromOf = c => `"${(c.fromName || 'DOJO 2.0').replace(/["\r\n]/g, '')}" <${c.user}>`;
+
+exports.getGmailConfig = onCall(async req => {
+  await caller(req, ['superAdmin']);
+  const s = await db.doc('mailConfig/gmail').get(), c = s.exists ? s.data() : {};
+  return { user: c.user || '', fromName: c.fromName || 'DOJO 2.0', hasPassword: !!c.pass, updatedAt: c.updatedAt ? c.updatedAt.toMillis() : null };
+});
+
+exports.saveGmailConfig = onCall(async req => {
+  const me = await caller(req, ['superAdmin']), d = req.data || {}, ref = db.doc('mailConfig/gmail');
+  const user = String(d.user || '').trim().toLowerCase(), fromName = String(d.fromName || 'DOJO 2.0').trim().slice(0, 60) || 'DOJO 2.0';
+  if (!L.isValidEmail(user)) throw bad('Enter a valid Gmail address.');
+  const cur = (await ref.get()).data() || {}, data = { user, fromName, updatedAt: FV.serverTimestamp(), updatedBy: me.uid };
+  if (d.appPassword) {                                          // blank = keep the stored password
+    if (!L.isValidAppPassword(d.appPassword)) throw bad('The Gmail app password must be exactly 16 letters/digits (spaces are ignored).');
+    data.pass = L.normalizeAppPassword(d.appPassword);
+  } else if (!cur.pass) throw bad('Enter the 16-character Gmail app password.');
+  await ref.set(data, { merge: true });
+  await audit(me, 'Update', 'mailConfig', 'gmail', `Gmail sender set to ${user}${d.appPassword ? ' (password changed)' : ''}`, 'ALL');
+  return { ok: true };
+});
+
+exports.deliverNotification = onDocumentCreated('notifications/{id}', async ev => {
   const d = ev.data.data(); if (d.status !== 'Queued') return;
   try {
-    const t = nodemailer.createTransport({ service: 'gmail', auth: { user: GMAIL_USER.value(), pass: GMAIL_PASS.value() } });
-    await t.sendMail({ from: `"DOJO 2.0" <${GMAIL_USER.value()}>`, to: d.to.join(','), subject: d.subject, html: d.body });
+    const c = await mailCfg();
+    await transportFor(c).sendMail({ from: fromOf(c), to: d.to.join(','), subject: d.subject, html: d.body });
     await ev.data.ref.update({ status: 'Sent', sentAt: FV.serverTimestamp() });
   } catch (e) { await ev.data.ref.update({ status: 'Failed', error: String(e.message).slice(0, 300) }); }
 });
 
+/** sends immediately so the Super Admin sees the real Gmail error (wrong password, 2-step verification off, …) */
 exports.sendTestNotification = onCall(async req => {
-  const me = await caller(req, ['superAdmin']); const S = await settings();
-  await db.collection('notifications').add({ type: 'test', plantId: 'ALL', to: [me.email], subject: 'DOJO 2.0 test notification', body: wrap('Test', '<p>Gmail integration is working.</p>'), status: 'Queued', createdAt: FV.serverTimestamp() });
-  return { ok: true };
+  const me = await caller(req, ['superAdmin']);
+  const rec = { type: 'test', plantId: 'ALL', to: [me.email], subject: 'DOJO 2.0 test notification', body: wrap('Test', '<p>Gmail integration is working.</p>'), createdAt: FV.serverTimestamp() };
+  try {
+    const c = await mailCfg();
+    await transportFor(c).sendMail({ from: fromOf(c), to: me.email, subject: rec.subject, html: rec.body });
+    await db.collection('notifications').add({ ...rec, status: 'Sent', sentAt: FV.serverTimestamp() });
+    return { ok: true, to: me.email };
+  } catch (e) {
+    const msg = /Invalid login|Username and Password not accepted|535/.test(e.message) ? 'Gmail rejected the login. Check the address and the 16-character app password (2-step verification must be on).' : String(e.message).slice(0, 200);
+    await db.collection('notifications').add({ ...rec, status: 'Failed', error: msg });
+    throw new HttpsError('failed-precondition', msg);
+  }
 });
 
 // ---------------------------------------------------------------- user management (Admin SDK)
