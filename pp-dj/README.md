@@ -1,0 +1,136 @@
+# DOJO 2.0 – Multi-Plant Employee Training & Manpower Development System
+
+Web application for new-joiner and existing-employee training, skill/competency management, assessment & certification,
+training-effectiveness monitoring, defect-based learning and manpower planning across many plants, with centralised
+corporate monitoring and independent plant administration.
+
+**Stack:** HTML5 / CSS3 / vanilla ES modules · Bootstrap 5 · Chart.js · Firebase Authentication · Cloud Firestore ·
+Firebase Storage · Firebase Hosting · Cloud Functions (Node 20) + Gmail · SheetJS (Excel) · jsPDF (PDF).
+There is **no build step** – `public/` is deployed as-is.
+
+---
+
+## 1. What is where
+
+```
+public/
+  index.html  login.html  dashboard.html     entry pages (dashboard.html = app shell)
+  css/style.css                              dark-blue / light-blue / white / grey theme
+  js/
+    firebase-config.js                       ← put your Firebase web config here
+    fb.js  state.js  data.js  ui.js          SDK init · state & permission matrix · data layer · UI kit
+    crud.js  calc.js  exporter.js  certpdf.js
+    lib/assign.js                            assign wizard, progress / result / completion actions
+    modules/*.js                             one file per menu item (19 modules)
+functions/
+  index.js                                   Cloud Functions (trusted backend)
+  logic.js                                   pure business rules (unit-tested)
+  scripts/bootstrap-super-admin.js           one-time first-admin script
+firestore.rules  storage.rules  firestore.indexes.json  firebase.json  .firebaserc
+.github/workflows/deploy.yml                 GitHub → Firebase deployment
+tests/  functions/test/                      unit tests + Firestore rules tests
+```
+
+## 2. One-time setup
+
+1. **Firebase project** – create it at <https://console.firebase.google.com>, upgrade to the **Blaze** plan (required by Cloud Functions / scheduled jobs; usage for a few plants stays within a few dollars per month).
+2. Enable **Authentication → Email/Password**, **Firestore** (location `asia-south1` recommended), **Storage**, **Hosting**.
+3. Project settings → *Your apps* → add a **Web app**, copy the config into `public/js/firebase-config.js`. Put the project id into `.firebaserc`.
+4. Install tools and function dependencies:
+   ```bash
+   npm install -g firebase-tools && firebase login
+   cd functions && npm install && cd ..
+   ```
+5. **Gmail notifications** – use a dedicated Gmail / Google Workspace account with 2-step verification, create an *App password*, then:
+   ```bash
+   firebase functions:secrets:set GMAIL_USER            # e.g. dojo.notifications@yourcompany.com
+   firebase functions:secrets:set GMAIL_APP_PASSWORD    # the 16-character app password
+   ```
+   (Gmail limits sending to ~500 mails/day for consumer accounts, ~2,000 for Workspace. The scheduled job sends **digests**, not one mail per item, to stay well within that.)
+6. **Deploy**
+   ```bash
+   firebase deploy          # hosting + rules + indexes + functions
+   ```
+7. **Create the first Super Admin** (service-account key from Project settings → Service accounts):
+   ```bash
+   cd functions
+   export GOOGLE_APPLICATION_CREDENTIALS=/path/to/serviceAccountKey.json
+   node scripts/bootstrap-super-admin.js admin@company.com "Your Name" 'StrongPassw0rd!' "Plant 1" P1
+   ```
+   Never commit the key (`.gitignore` already excludes `serviceAccountKey*.json`).
+8. Sign in at `/login.html` → **Master Settings → Defaults → Load defaults** (adds the standard categories, the four new-joiner stages with their topics as modules, employee/skill categories). Then add departments, sections, designations and further plants. Nothing is hard-coded.
+
+### Recommended first-day sequence
+Plants → Departments → Sections → Designations → *(Defaults)* → create **Plant Admin** users (User Management) → Plant Admin uploads employees (Employee Management → Template → Bulk upload) → new-joiner training is generated automatically → define skills → create trainers / employee logins (role *Employee* + employee code).
+
+## 3. GitHub → Firebase deployment
+
+1. Push this folder to a GitHub repository.
+2. Repo → Settings → Secrets: `FIREBASE_PROJECT_ID` and `FIREBASE_SERVICE_ACCOUNT` (JSON of a service account with *Firebase Admin* + *Cloud Functions Admin* + *Service Account User*).
+3. Every push to `main` runs `.github/workflows/deploy.yml`. Deployments change **code, rules and indexes only** – they never write to or overwrite Firestore documents. The only data seeding in the system is the *idempotent* "Load defaults" button, which adds missing defaults and never overwrites existing records.
+
+## 4. Roles & security model
+
+| Role | Scope |
+|---|---|
+| Super Admin | All plants (header plant selector: *All Plants* = consolidated), masters, users, notification settings, transfers, audit |
+| Plant Admin | Own plant only: employees, plans, assignments, assessments, skills, manpower inputs, reports, plant users |
+| Department Head | Own plant: proposes training, approves competencies / certificates, effectiveness remarks |
+| Trainer | Own plant: attendance, assessments, competency entries (pending approval), effectiveness |
+| Employee | Own record only: assigned training, online MCQ, history, certificates, skill matrix, library |
+
+Security is enforced **server-side**, never by hiding menus:
+
+* `firestore.rules` – every plant-specific document carries `plantId`; non-super users can only read/write documents whose `plantId` equals their own (queries must filter by it, so cross-plant or unfiltered queries are rejected). Employees can only read documents with their own `employeeId`. Deactivated users and users of deactivated plants are blocked immediately.
+* **Client cannot** write: users, assessment results, certificates (creation), notifications, or set an assignment to *Completed*. Those go through Cloud Functions with the Admin SDK: `manageUser`, `submitAssessment` (answer keys live in `assessmentKeys`, readable by staff only), `recordAssessment`, `completeAssignments`, `transferEmployee`, `generateNewJoinerTraining`.
+* `activityLogs` (audit trail) is append-only. Client writes are logged by the data layer; function operations are logged by the functions.
+* `storage.rules` – files under `plants/{plantId}/…`, same plant isolation, 200 MB limit.
+
+## 5. Business rules as implemented
+
+* **New joiners** – on employee creation (single or Excel upload) a Cloud Function creates one assignment per applicable module (`stage` S1–S4, due = joining date + module's *due-after-days*), idempotently (`{employeeId}__{moduleId}`). Window, pass marks, durations and applicability are all editable in Master Settings.
+* **Completion** is derived only from assignments with status *Completed*. Modules with *Assessment required* can only complete through a passing result; the server enforces it.
+* **Failed assessment** → *Reassessment Required*; after *max attempts* → *Failed* (escalation e-mail). Attempts are counted transactionally.
+* **Refresher training** – daily job creates a refresher assignment `frequencyDays` after the last completion (14 days lead time) if none is open.
+* **Transfer** – Super Admin only; the employee record and all of their historical records are re-stamped to the new plant (`transferredFrom` is kept, plus `transferHistory` on the employee). Nothing is deleted.
+* **Certificates** – created *Pending Approval* when a module with *Issue certificate* completes; Plant Admin / Department Head approves → number issued → PDF download.
+* **Operator** = employee whose category contains the keyword in *Master Settings → System Rules* (default "operator").
+* **Manpower** data (requirement, buffer, volume, absenteeism, attrition) is entered under *Manpower Planning* (with helpers that pull availability and attrition from the employee master) – it is not guessed from training records.
+
+**Skill levels:** the competency scale is fixed at four levels – 1 Bronze, 2 Silver, 3 Gold, 4 Diamond (names and colours editable in Master → Competency scale); “Not assessed” means no approved record yet. Manpower operator levels L1–L4 map to Bronze–Diamond. Bulk upload accepts the level name or 1–4 in the *Skill Level* column.
+
+## 6. Dashboards (modelled on the DOJO 2.0 Guidance Manual pages 15, 30, 31 and 32)
+
+Four live dashboards built from Firestore `onSnapshot` listeners – charts update when records change; there are no sample values. Filters: plant (Super Admin header selector, or the plant buttons on the Manpower tab), **financial year** (April–March; change the start month under Master → System rules) and month. KPI cards and most charts drill down to the underlying records; each tab exports to Excel and PDF.
+KPI definitions: *Trained* = distinct employees with a completed assignment in the period; *Completion %* = completed ÷ (assignments due in period, excluding cancelled); *Pending / Overdue* = open assignments due in the period (overdue = due date before today).
+
+**DOJO Effectiveness Scorecard (manual p.15):** operators joined vs trained (FY totals) · training plan vs actual · absenteeism and attrition (previous-FY averages + 12 months + current-FY average) · customer-defect and internal-rejection trends with the man-related line (rejection shown as % of production volume when volume is recorded) · **defect mapping with man** top 5 (name, area, monthly average, total till date; toggle customer defect / internal rejection) · learning identified vs implemented with Total · defect-learning examples for last month with the defect photograph. *Man-related* comes from the “Man-related defect” tick-box in the Defect Learning register; mapping uses the employee codes entered there.
+
+**Manpower Planning (manual p.30–32)** has three views:
+* *Monitoring dashboard* – total stations, operators/buffer required vs available, availability gauges (overall, buffer, and each skill level Bronze–Diamond), permanent : temporary ratio, volume growth per FY, availability and buffer trends (FY comparison and monthly), attrition and absenteeism overlaid for three FYs, auto-generated insights, actions planned for shortage. Super Admin can flip between *All stations* and any single plant.
+* *Workforce analytics* – attendance rate (overall / permanent / contractual), employee ratio, area-wise employee ratio, skill matrix required vs actual, buffer manpower and buffer skill matrix.
+* *Forecasting & hiring alert* – 6-month projection of attrition, absenteeism and buffer requirement, customer volume (planned volume entered for upcoming months, else trend) and a month-by-month **new-manpower hiring alert**.
+
+*Forecast method (deliberately simple and explainable):* least-squares trend over the last 12 months of recorded data; months without records are skipped and at least 3 recorded months are needed. *Hiring alert* = operators-per-unit (latest month that has both requirement and volume) × projected volume + extra operators for customer new models + buffer ratio, compared with the workforce left after projected attrition; recruitment start = first shortfall month minus the lead time set in System rules.
+
+**Employee Skill Card:** *Skill Matrix → Employee Skill Card* (staff), the card icon in the employee master, and *My Training → My skill card* (employee). One page per employee: identity, competency index, required vs actual level for every mapped skill (Harvey balls), last assessed / assessor / next re-assessment due, training completed and pending, issued certificates, sign-off boxes. Print or download PDF. Only *approved* competency records count.
+
+## 7. Testing
+
+```bash
+npm install            # dev dependencies (root)
+npm test               # calc.js + server logic unit tests + import/export cross-check
+npm run test:smoke     # runs the real dashboard + skill-card modules in jsdom with synthetic data (41 checks)
+npm run test:rules     # 40 Firestore security-rule tests against the emulator (needs Java 11+)
+```
+Acceptance checklist (manual, on your project): two plants + two Plant Admins (cross-plant access fails) · bulk upload with a duplicate code · new-joiner generation · assign → attendance → complete · online MCQ pass/fail/reassess · skill matrix gap → generate training · plant filter and month/year filters on every dashboard · Excel/PDF exports · deactivate a user (instant lockout) · test e-mail from *Notifications → Send test* · deploy a second time and confirm data is intact.
+
+## 8. Known limits (read before going live)
+
+* **Scale:** dashboards and reports load the plant's documents into the browser. This is fine for tens of thousands of records; for very large histories add pre-aggregated summary documents maintained by functions.
+* **Department-level restriction** for Department Heads is applied in the UI; Firestore rules scope them to their plant (and allow department-scoped competency/review actions at plant level).
+* **Employee login** requires an employee record first, then *User Management → Add user → role Employee + employee code*.
+* The Gmail app-password approach is simple but personal-account based; for high volume use a Workspace account or switch `deliverNotification` to a transactional e-mail provider.
+* **Not included from the reference pages:** the employee-level punch-time / late-coming analytics on page 32 need biometric or attendance-machine data, which this system does not collect. Attendance rates come from the absenteeism records you enter.
+* **Forecasts** are trend projections, not a statistical model – treat them as an early-warning, not a plan of record.
+* Required composite indexes are in `firestore.indexes.json`; if the console reports another missing index it provides a one-click link.
