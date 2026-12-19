@@ -39,7 +39,10 @@ function settings(pane) {
 
 async function gmail(pane) {
   pane.innerHTML = '<div class="panel text-muted">Loading…</div>';
-  let c; try { c = await callFn('getGmailConfig'); } catch (e) { pane.innerHTML = `<div class="alert alert-danger">${esc(e.message)}</div>`; return; }
+  let c; try { c = await callFn('getGmailConfig'); } catch (e) {
+    const hint = /^(internal|not-found|unavailable)$/i.test(e.message) ? '<div class="small mt-2">The Gmail functions could not be reached. They are probably not deployed yet – run <code>firebase deploy --only functions,firestore:rules</code> (region asia-south1), then reload this page. Check <code>firebase functions:log</code> if it persists.</div>' : '';
+    pane.innerHTML = `<div class="alert alert-danger"><b>${esc(e.message)}</b>${hint}</div>`; return;
+  }
   pane.innerHTML = `<div class="panel"><h6>Gmail sender configuration</h6>
     <p class="text-muted small">All notification e-mails are sent from this Gmail / Google Workspace account. Turn on <b>2-Step Verification</b> for the account, then create an
       <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">App password</a> – Google shows it as 16 letters (e.g. <code>abcd efgh ijkl mnop</code>). Your normal Gmail password will not work.</p>
