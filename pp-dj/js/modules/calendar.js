@@ -3,7 +3,7 @@ import { ref, opts, isEmployee, state, activePlant, nm } from '../state.js';
 import { list, listBy, getOne } from '../data.js';
 import { $, esc, openModal, badge, fmtDate } from '../ui.js';
 import { MONTHS, pct, today } from '../calc.js';
-import { printElement } from '../exporter.js';
+import { printElement, toExcel, toPDF } from '../exporter.js';
 
 export async function render(root) {
   let plans = await list('trainingPlans'), mine = [], dept = '';
@@ -18,7 +18,7 @@ export async function render(root) {
     <div class="btn-group btn-group-sm"><button class="btn btn-outline-secondary" id="prev">‹</button><button class="btn btn-outline-secondary disabled" id="lab" style="min-width:140px"></button><button class="btn btn-outline-secondary" id="next">›</button></div>
     ${isEmployee() ? '' : `<select id="cd" class="form-select form-select-sm w-auto"><option value="">All departments</option>${opts('departments', { plantId: activePlant() }).map(o => `<option value="${o.v}">${esc(o.l)}</option>`).join('')}</select>`}
     <select id="cc" class="form-select form-select-sm w-auto"><option value="">All categories</option>${opts('trainingCategories').map(o => `<option value="${o.v}">${esc(o.l)}</option>`).join('')}</select>
-    <button class="btn btn-sm btn-outline-secondary ms-auto" id="pr"><i class="bi bi-printer"></i> Print</button></div><div id="cal"></div>`;
+    <button class="btn btn-sm btn-outline-success ms-auto" id="cxl"><i class="bi bi-file-earmark-excel"></i> Excel</button><button class="btn btn-sm btn-outline-danger" id="cpf"><i class="bi bi-file-earmark-pdf"></i> PDF</button><button class="btn btn-sm btn-outline-secondary" id="pr"><i class="bi bi-printer"></i> Print</button></div><div id="cal"></div>`;
   const flt = () => plans.filter(p => (!S.dept || p.departmentId === S.dept) && (!S.cat || p.categoryId === S.cat));
   const evClass = p => p.status === 'Completed' ? 'done' : p.status === 'Cancelled' ? 'cancel' : '';
   function month() {
@@ -53,6 +53,14 @@ export async function render(root) {
   $('#prev', root).onclick = () => { if (S.view === 'year') S.y--; else { S.m--; if (S.m < 0) { S.m = 11; S.y--; } } draw(); };
   $('#next', root).onclick = () => { if (S.view === 'year') S.y++; else { S.m++; if (S.m > 11) { S.m = 0; S.y++; } } draw(); };
   $('#cd', root) && ($('#cd', root).onchange = e => { S.dept = e.target.value; draw(); }); $('#cc', root).onchange = e => { S.cat = e.target.value; draw(); };
+  const exp = () => {                                    // plans of the month / year on screen (respects the department & category filters)
+    const k = S.view === 'month' ? `${S.y}-${String(S.m + 1).padStart(2, '0')}` : String(S.y);
+    const rows = flt().filter(p => (p.actualDate || p.plannedDate || '').startsWith(k)).sort((a, b) => (a.plannedDate || '').localeCompare(b.plannedDate || ''));
+    const cols = [{ label: 'Planned date', exp: p => p.plannedDate }, { label: 'Actual date', exp: p => p.actualDate || '' }, { label: 'Training ID', exp: p => p.trainingId || '' }, { label: 'Training', exp: p => p.title }, { label: 'Category', exp: p => nm('trainingCategories', p.categoryId) }, { label: 'Department', exp: p => nm('departments', p.departmentId) || 'All' }, { label: 'Status', exp: p => p.status }];
+    return { cols, rows, title: `Training Calendar ${S.view === 'month' ? MONTHS[S.m] + ' ' : ''}${S.y}` };
+  };
+  $('#cxl', root).onclick = () => { const e = exp(); toExcel(`training_calendar_${S.y}${S.view === 'month' ? '_' + String(S.m + 1).padStart(2, '0') : ''}`, e.cols, e.rows, 'Calendar'); };
+  $('#cpf', root).onclick = () => { const e = exp(); toPDF(`training_calendar_${S.y}`, e.title, e.cols, e.rows); };
   $('#pr', root).onclick = () => printElement($('#cal', root), `Training Calendar ${S.view === 'month' ? MONTHS[S.m] + ' ' : ''}${S.y}`);
   draw();
 }

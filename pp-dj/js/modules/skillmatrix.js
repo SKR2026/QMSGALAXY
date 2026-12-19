@@ -5,6 +5,8 @@ import { list, save, batchWrite } from '../data.js';
 import { serverTimestamp } from '../fb.js';
 import { $, esc, openForm, toast, badge, fmtDate, confirmBox } from '../ui.js';
 import { loadCard, mountCard } from '../lib/skillcard.js';
+import { ci, numOr, plantOf, byName } from '../bulk.js';
+import { workbook, toPDF } from '../exporter.js';
 import { skillCells, currentLevels, today, addDays, OPEN } from '../calc.js';
 
 const approver = () => ['superAdmin', 'plantAdmin', 'deptHead'].includes(role());
@@ -12,7 +14,7 @@ let D = { emps: [], skills: [], recs: [] };
 const loadAll = async () => { const [emps, skills, recs] = await Promise.all([list('employees'), list('skillMatrices', [], { shared: true }), list('competencyRecords')]); D = { emps: emps.filter(e => e.status === 'Active'), skills, recs }; };
 
 export async function render(root) {
-  if (isEmployee()) { location.hash = '#/mytraining'; return; }
+  if (isEmployee()) { window.dispatchEvent(new CustomEvent('dojo:navigate', { detail: 'mytraining' })); return; }
   await loadAll();
   const tabs = [['matrix', 'Skill Matrix'], ['skills', 'Skill Definitions'], ['gaps', 'Skill Gap Analysis'], ['multi', 'Multi-skill Operators'], ['card', 'Employee Skill Card'], ['hist', 'Competency History & Approval']];
   root.innerHTML = `<ul class="nav nav-tabs mb-3" id="st">${tabs.map(([k, l], i) => `<li class="nav-item"><a class="nav-link ${i ? '' : 'active'}" data-t="${k}" href="#">${l}</a></li>`).join('')}</ul><div id="sp"></div>`;
@@ -26,14 +28,14 @@ export async function render(root) {
 function matrix(pane) {
   const sc = competencyScale(), S = { dept: '', sec: '' };
   const depts = opts('departments', { plantId: activePlant() });
-  pane.innerHTML = `<div class="d-flex flex-wrap gap-2 mb-3 align-items-center"><select id="md" class="form-select form-select-sm w-auto">${depts.map(o => `<option value="${o.v}">${esc(o.l)}</option>`).join('')}</select><select id="ms" class="form-select form-select-sm w-auto"></select>
+  pane.innerHTML = `<div class="d-flex flex-wrap gap-2 mb-3 align-items-center"><select id="md" class="form-select form-select-sm w-auto">${depts.map(o => `<option value="${o.v}">${esc(o.l)}</option>`).join('')}</select><select id="ms" class="form-select form-select-sm w-auto"></select><button class="btn btn-sm btn-outline-success" id="mxl"><i class="bi bi-file-earmark-excel"></i> Excel</button><button class="btn btn-sm btn-outline-danger" id="mpf"><i class="bi bi-file-earmark-pdf"></i> PDF</button>
     <div class="ms-auto small d-flex flex-wrap gap-2 align-items-center"><span class="badge" style="background:#eb5757">Gap ≥ 2</span><span class="badge" style="background:#f2994a">Gap 1</span><span class="badge" style="background:#27ae60">Meets</span><span class="badge" style="background:#2f80ed">Exceeds</span><span>▲ improved ▼ declined · dashed = reassessment due · faded = pending approval</span></div></div><div id="mg" class="table-responsive"></div>`;
   const draw = () => {
     S.dept = $('#md', pane).value; S.sec = $('#ms', pane).value;
     const emps = D.emps.filter(e => e.departmentId === S.dept && (!S.sec || e.sectionId === S.sec));
     const skills = D.skills.filter(s => s.active !== false && (!s.departmentId || s.departmentId === S.dept) && (!S.sec || !s.sectionId || s.sectionId === S.sec));
     if (!emps.length || !skills.length) { $('#mg', pane).innerHTML = '<div class="alert alert-info">No employees or skills defined for this selection. Define skills in the “Skill Definitions” tab.</div>'; return; }
-    const cells = new Map(skillCells(emps, skills, D.recs).map(c => [c.employee.id + '|' + c.skill.id, c]));
+    const cells = new Map(skillCells(emps, skills, D.recs).map(c => [c.employee.id + '|' + c.skill.id, c])); S.last = { emps, skills, cells };
     const hist = new Map(); D.recs.forEach(r => { const k = r.employeeId + '|' + r.skillId; (hist.get(k) || hist.set(k, []).get(k)).push(r); });
     const colour = c => c.gap >= 2 ? '#eb5757' : c.gap === 1 ? '#f2994a' : c.actual > c.required ? '#2f80ed' : '#27ae60';
     $('#mg', pane).innerHTML = `<table class="matrix table table-sm table-bordered align-middle"><thead><tr><th>Code</th><th>Employee</th>${skills.map(s => `<th title="${esc(s.name)} (req ${levelLabel(s.requiredLevel ?? 3)})">${esc(s.name)}</th>`).join('')}<th>Avg</th></tr></thead><tbody>${emps.map(e => {
@@ -50,6 +52,15 @@ function matrix(pane) {
   };
   const fillSec = () => { $('#ms', pane).innerHTML = '<option value="">All sections</option>' + opts('sections', { plantId: activePlant(), filter: s => s.departmentId === $('#md', pane).value }).map(o => `<option value="${o.v}">${esc(o.l)}</option>`).join(''); };
   $('#md', pane).onchange = () => { fillSec(); draw(); }; $('#ms', pane).onchange = draw; fillSec(); draw();
+  const grid = () => {                                   // current grid as a table: levels by name, plus the required level row
+    if (!S.last) return null; const { emps, skills: sk, cells } = S.last;
+    const head = ['Code', 'Employee', ...sk.map(x => x.name), 'Average level'];
+    const body = emps.map(e => { let tot = 0, n = 0; const lv = sk.map(x => { const c = cells.get(e.id + '|' + x.id); if (!c) return ''; tot += c.actual; n++; return levelName(c.actual); }); return [e.code, e.name, ...lv, n ? (tot / n).toFixed(1) : '']; });
+    body.push(['', 'Required level', ...sk.map(x => levelLabel(x.requiredLevel ?? 3)), '']);
+    return { head, body, title: `Skill Matrix – ${nm('departments', S.dept)}${S.sec ? ' / ' + nm('sections', S.sec) : ''}` };
+  };
+  $('#mxl', pane).onclick = () => { const g = grid(); g ? workbook('skill_matrix', { Matrix: [g.head, ...g.body] }) : toast('Nothing to export for this selection', 'error'); };
+  $('#mpf', pane).onclick = () => { const g = grid(); if (!g) return toast('Nothing to export for this selection', 'error'); toPDF('skill_matrix', g.title, g.head.map((h, i) => ({ label: h, key: 'c' + i })), g.body.map(r => Object.fromEntries(r.map((v, i) => ['c' + i, v]))), 'Levels: ' + competencyScale().map(l => `${l.level}=${l.name}`).join(', ')); };
   $('#mg', pane).onclick = e => {
     const c = e.target.closest('.skill-cell'); if (!c || !canWrite('skillmatrix')) return;
     const emp = D.emps.find(x => x.id === c.dataset.e), skill = D.skills.find(x => x.id === c.dataset.s), cur = currentLevels(D.recs).get(emp.id + '|' + skill.id);
@@ -66,10 +77,30 @@ function matrix(pane) {
 }
 
 // ---------- skill definitions ----------
+export const skillsBulk = () => ({
+  name: 'skills', head: ['Plant', 'Skill', 'Skill Category', 'Department', 'Section', 'Required Level', 'Reassess Every (months)', 'Training Module'],
+  sample: [['ALL', 'Spot welding', 'Process', 'Assembly', 'Line 1', 'Gold', 12, '']], optionalCols: ['Plant', 'Skill Category', 'Department', 'Section', 'Required Level', 'Reassess Every (months)', 'Training Module'],
+  parse: (rows, existing) => {
+    const T = (r, k) => String(r[k] ?? '').trim(), sc = competencyScale(), seen = new Set(existing.map(e => `${e.plantId}|${(e.name || '').toLowerCase()}|${e.departmentId || ''}|${e.sectionId || ''}`));
+    return rows.map(r => {
+      const errs = [], pl = plantOf(r, { allowAll: true }), name = T(r, 'Skill'); if (pl.err) errs.push(pl.err); if (!name) errs.push('Skill missing');
+      const cat = T(r, 'Skill Category') ? masterOpts('skillCategory').find(c => ci(c.v, T(r, 'Skill Category'))) : null; if (T(r, 'Skill Category') && !cat) errs.push('Skill category not found');
+      const dep = T(r, 'Department') ? byName('departments', T(r, 'Department'), pl.id) : null; if (T(r, 'Department') && !dep) errs.push('Department not found');
+      const sec = T(r, 'Section') ? ref.sections.find(x => ci(x.name, T(r, 'Section')) && (!dep || x.departmentId === dep.id) && (x.plantId === 'ALL' || x.plantId === pl.id)) : null; if (T(r, 'Section') && !sec) errs.push('Section not found (give its Department too)');
+      const lv = T(r, 'Required Level'), lvl = lv === '' ? 3 : (sc.find(x => ci(x.name, lv))?.level ?? Number(lv)); if (!(lvl >= 1 && lvl <= 4)) errs.push('Required level must be Bronze, Silver, Gold, Diamond or 1–4');
+      const mo = numOr(r['Reassess Every (months)'], 12); if (!(mo >= 1)) errs.push('Reassess months must be ≥ 1');
+      const mod = T(r, 'Training Module') ? byName('trainingModules', T(r, 'Training Module'), pl.id) : null; if (T(r, 'Training Module') && !mod) errs.push('Training module not found');
+      const data = { plantId: pl.id, name, skillCategory: cat?.v || '', departmentId: dep?.id || '', sectionId: sec?.id || '', requiredLevel: Number(lvl), reassessMonths: mo, moduleId: mod?.id || '', active: true };
+      const k = `${pl.id}|${name.toLowerCase()}|${data.departmentId}|${data.sectionId}`; if (!errs.length) { if (seen.has(k)) errs.push('Already exists / duplicate in file'); else seen.add(k); }
+      return { label: name, errs, op: errs.length ? null : { col: 'skillMatrices', data } };
+    });
+  }
+});
+
 function skills(pane) {
   const w = isSuper() || role() === 'plantAdmin';
   crudPage(pane, {
-    collection: 'skillMatrices', title: 'Skills & required competency', single: 'skill', write: w, shared: true, exportName: 'skills',
+    collection: 'skillMatrices', title: 'Skills & required competency', single: 'skill', write: w, shared: true, exportName: 'skills', bulk: skillsBulk(), afterBulk: loadAll,
     defaults: { requiredLevel: 3, reassessMonths: 12, active: true, plantId: isSuper() ? 'ALL' : undefined },
     fields: [plantField(true), { key: 'name', label: 'Skill / operation', required: true }, { key: 'skillCategory', label: 'Skill category', type: 'select', options: () => masterOpts('skillCategory') },
       { key: 'departmentId', label: 'Department (blank = all)', type: 'select', dependsOn: 'plantId', options: v => opts('departments', { plantId: v.plantId || activePlant() }) },

@@ -2,6 +2,7 @@
 import { crudPage, plantField, plantCol } from '../crud.js';
 import { state, ref, opts, nm, plantOpts, plantName, competencyScale } from '../state.js';
 import { loadRef, general, save, getOne, log } from '../data.js';
+import { ci, yn, numOr, plantOf, byName } from '../bulk.js';
 import { logoFromFile, setCachedLogo, applyLogo } from '../brand.js';
 import { db, doc, setDoc, getDoc, serverTimestamp } from '../fb.js';
 import { $, esc, toast, badge, openModal, confirmBox } from '../ui.js';
@@ -16,7 +17,7 @@ const act = { key: 'active', label: 'Active', type: 'checkbox', default: true, c
 const masterTab = (type, title, extra = []) => ({
   id: type, label: title,
   cfg: () => ({
-    collection: 'masters', title, single: title, cons: [], exportName: type, write: true,
+    collection: 'masters', title, single: title, cons: [], exportName: type, write: true, bulk: BULK.master(type, extra.some(e => e.key === 'days')), afterBulk: reloadRef,
     load: async () => ref.masters.filter(m => m.type === type),
     fields: [{ key: 'name', label: 'Name', required: true }, ...extra, act],
     columns: [{ key: 'name', label: 'Name' }, ...extra.map(e => ({ key: e.key, label: e.label })), activeCol],
@@ -25,25 +26,60 @@ const masterTab = (type, title, extra = []) => ({
 });
 async function reloadRef() { await loadRef(); }
 
+
+// ---------- bulk-upload definitions (Excel template → validated rows → batch write) ----------
+/** row(r) → { label, data, errs } ; key(data) identifies duplicates (against existing rows and inside the file) */
+const mkBulk = (col, head, sample, row, key, optionalCols = []) => ({
+  name: col, head, sample, optionalCols,
+  parse: (rows, existing) => {
+    const seen = new Set(existing.map(key));
+    return rows.map(r => {
+      const { label, data, errs = [] } = row(r); const e = [...errs];
+      if (data && !e.length) { const k = key(data); if (seen.has(k)) e.push('Already exists / duplicate in file'); else seen.add(k); }
+      return { label: label || '(blank)', errs: e, op: e.length ? null : { col, data } };
+    });
+  }
+});
+const T = (r, k) => String(r[k] ?? '').trim();
+export const BULK = {
+  plants: () => { const b = mkBulk('plants', ['Plant Name', 'Plant Code', 'Location'], [['Pune Plant', 'P1', 'Pune']], r => { const name = T(r, 'Plant Name'), code = T(r, 'Plant Code').toUpperCase(), errs = []; if (!name) errs.push('Plant name missing'); if (!code) errs.push('Plant code missing'); return { label: name, errs, data: { name, code, location: T(r, 'Location'), active: true } }; }, d => d.code.toLowerCase(), ['Location']); return b; },
+  departments: () => mkBulk('departments', ['Plant', 'Department', 'Code'], [['ALL', 'Assembly', 'ASM']], r => { const pl = plantOf(r, { allowAll: true }), name = T(r, 'Department'), errs = []; if (pl.err) errs.push(pl.err); if (!name) errs.push('Department missing'); return { label: name, errs, data: { plantId: pl.id, name, code: T(r, 'Code'), active: true } }; }, d => `${d.plantId}|${d.name.toLowerCase()}`, ['Code']),
+  sections: () => mkBulk('sections', ['Plant', 'Department', 'Section'], [['ALL', 'Assembly', 'Line 1']], r => { const pl = plantOf(r, { allowAll: true }), name = T(r, 'Section'), errs = []; if (pl.err) errs.push(pl.err); if (!name) errs.push('Section missing'); const dep = byName('departments', T(r, 'Department'), pl.id); if (!dep) errs.push('Department not found'); return { label: name, errs, data: { plantId: pl.id, departmentId: dep?.id || '', name, active: true } }; }, d => `${d.plantId}|${d.departmentId}|${d.name.toLowerCase()}`),
+  designations: () => mkBulk('designations', ['Plant', 'Designation'], [['ALL', 'Operator']], r => { const pl = plantOf(r, { allowAll: true }), name = T(r, 'Designation'), errs = []; if (pl.err) errs.push(pl.err); if (!name) errs.push('Designation missing'); return { label: name, errs, data: { plantId: pl.id, name, active: true } }; }, d => `${d.plantId}|${d.name.toLowerCase()}`),
+  master: (type, extra) => mkBulk('masters', extra ? ['Name', 'Interval (days)'] : ['Name'], [extra ? ['Monthly', 30] : ['Sample']], r => { const name = T(r, 'Name'), errs = [], data = { type, plantId: 'ALL', name, active: true }; if (!name) errs.push('Name missing'); if (extra) { const d = numOr(r['Interval (days)'], NaN); if (!(d > 0)) errs.push('Interval (days) must be a positive number'); data.days = d; } return { label: name, errs, data }; }, d => d.name.toLowerCase()),
+  trainingCategories: () => mkBulk('trainingCategories', ['Plant', 'Category', 'Applicability', 'Description'], [['ALL', 'Safety Training', 'Both', '']], r => { const pl = plantOf(r, { allowAll: true }), name = T(r, 'Category'), errs = [], kind = ['New Joiner', 'Existing Employee', 'Both'].find(k => ci(k, T(r, 'Applicability') || 'Existing Employee')); if (pl.err) errs.push(pl.err); if (!name) errs.push('Category missing'); if (!kind) errs.push('Applicability must be New Joiner, Existing Employee or Both'); return { label: name, errs, data: { plantId: pl.id, name, kind, description: T(r, 'Description'), active: true } }; }, d => `${d.plantId}|${d.name.toLowerCase()}`, ['Description']),
+  trainingModules: () => mkBulk('trainingModules', ['Plant', 'Module Name', 'Training Category', 'Department', 'Auto-assign to new joiners', 'Stage', 'Due within (days of joining)', 'Duration (hrs)', 'Pass %', 'Max attempts', 'Assessment required', 'Refresher every (days)', 'Issue certificate', 'Description'],
+    [['ALL', 'Fire safety', 'Safety Training', '', 'Yes', 'S1', 5, 1, 70, 3, 'No', 365, 'No', '']],
+    r => {
+      const pl = plantOf(r, { allowAll: true }), name = T(r, 'Module Name'), errs = []; if (pl.err) errs.push(pl.err); if (!name) errs.push('Module name missing');
+      const cat = byName('trainingCategories', T(r, 'Training Category'), pl.id); if (!cat) errs.push('Training category not found');
+      const dep = T(r, 'Department') ? byName('departments', T(r, 'Department'), pl.id) : null; if (T(r, 'Department') && !dep) errs.push('Department not found');
+      const nj = yn(r['Auto-assign to new joiners'], false), stage = T(r, 'Stage').toUpperCase(); if (nj && !['S1', 'S2', 'S3', 'S4'].includes(stage)) errs.push('Stage must be S1–S4 for new-joiner modules');
+      const n = (k, d) => numOr(r[k], d), due = n('Due within (days of joining)', 30), dur = n('Duration (hrs)', 1), pass = n('Pass %', 70), att = n('Max attempts', 3), fr = n('Refresher every (days)', 0);
+      if ([due, dur, pass, att, fr].some(Number.isNaN) || pass < 0 || pass > 100 || att < 1) errs.push('Check the numeric columns (Pass % 0–100, attempts ≥ 1)');
+      return { label: name, errs, data: { plantId: pl.id, name, categoryId: cat?.id || '', departmentId: dep?.id || '', newJoinerApplies: nj, stage: ['S1', 'S2', 'S3', 'S4'].includes(stage) ? stage : '', dueAfterDays: due, durationHrs: dur, passPct: pass, maxAttempts: att, assessmentRequired: yn(r['Assessment required'], false), frequencyDays: fr, certificate: yn(r['Issue certificate'], false), description: T(r, 'Description'), active: true } };
+    }, d => `${d.plantId}|${d.name.toLowerCase()}`, ['Description'])
+};
+
 const TABS = [
   { id: 'plants', label: 'Plants', cfg: () => ({
-    collection: 'plants', title: 'Plants', single: 'plant', write: true, canDelete: false, load: async () => ref.plants,
+    collection: 'plants', title: 'Plants', single: 'plant', write: true, canDelete: false, bulk: BULK.plants(), afterBulk: reloadRef, load: async () => ref.plants,
     fields: [{ key: 'name', label: 'Plant Name', required: true }, { key: 'code', label: 'Plant Code', required: true, col: 3 }, { key: 'location', label: 'Location' }, act],
     columns: [{ key: 'code', label: 'Code' }, { key: 'name', label: 'Plant' }, { key: 'location', label: 'Location' }, activeCol],
     afterSave: async () => { await reloadRef(); }, defaults: { active: true }
   }) },
   { id: 'departments', label: 'Departments', cfg: () => ({
-    collection: 'departments', title: 'Departments', single: 'department', write: true, shared: true,
+    collection: 'departments', bulk: BULK.departments(), afterBulk: reloadRef, title: 'Departments', single: 'department', write: true, shared: true,
     fields: [plantSel(), { key: 'name', label: 'Department', required: true }, { key: 'code', label: 'Code', col: 3 }, act],
     columns: [pcol, { key: 'name', label: 'Department' }, { key: 'code', label: 'Code' }, activeCol], afterSave: reloadRef, defaults: { active: true }
   }) },
   { id: 'sections', label: 'Sections', cfg: () => ({
-    collection: 'sections', title: 'Sections', single: 'section', write: true, shared: true,
+    collection: 'sections', bulk: BULK.sections(), afterBulk: reloadRef, title: 'Sections', single: 'section', write: true, shared: true,
     fields: [plantSel(), { key: 'departmentId', label: 'Department', type: 'select', required: true, dependsOn: 'plantId', options: deptOpts }, { key: 'name', label: 'Section', required: true }, act],
     columns: [pcol, { key: 'departmentId', label: 'Department', lookup: 'departments' }, { key: 'name', label: 'Section' }, activeCol], afterSave: reloadRef, defaults: { active: true }
   }) },
   { id: 'designations', label: 'Designations', cfg: () => ({
-    collection: 'designations', title: 'Designations', single: 'designation', write: true, shared: true,
+    collection: 'designations', bulk: BULK.designations(), afterBulk: reloadRef, title: 'Designations', single: 'designation', write: true, shared: true,
     fields: [plantSel(), { key: 'name', label: 'Designation', required: true }, act],
     columns: [pcol, { key: 'name', label: 'Designation' }, activeCol], afterSave: reloadRef, defaults: { active: true, plantId: 'ALL' }
   }) },
@@ -51,14 +87,14 @@ const TABS = [
   masterTab('skillCategory', 'Skill Categories'),
   masterTab('trainingFrequency', 'Training Frequencies', [{ key: 'days', label: 'Interval (days)', type: 'number', required: true, col: 3 }]),
   { id: 'trainingCategories', label: 'Training Categories', cfg: () => ({
-    collection: 'trainingCategories', title: 'Training Categories', single: 'training category', write: true, shared: true,
+    collection: 'trainingCategories', bulk: BULK.trainingCategories(), afterBulk: reloadRef, title: 'Training Categories', single: 'training category', write: true, shared: true,
     fields: [plantSel(), { key: 'name', label: 'Category', required: true },
       { key: 'kind', label: 'Applicability', type: 'select', required: true, options: ['New Joiner', 'Existing Employee', 'Both'] },
       { key: 'description', label: 'Description', type: 'textarea', col: 12 }, act],
     columns: [pcol, { key: 'name', label: 'Category' }, { key: 'kind', label: 'Applicability' }, activeCol], afterSave: reloadRef, defaults: { active: true, plantId: 'ALL', kind: 'Existing Employee' }
   }) },
   { id: 'trainingModules', label: 'Training Modules', cfg: () => ({
-    collection: 'trainingModules', title: 'Training Modules', single: 'training module', write: true, shared: true, formSize: 'xl', pageSize: 20,
+    collection: 'trainingModules', bulk: BULK.trainingModules(), afterBulk: reloadRef, title: 'Training Modules', single: 'training module', write: true, shared: true, formSize: 'xl', pageSize: 20,
     fields: [plantSel(), { key: 'name', label: 'Module Name', required: true },
       { key: 'categoryId', label: 'Training Category', type: 'select', required: true, options: () => opts('trainingCategories') },
       { key: 'departmentId', label: 'Department (blank = all)', type: 'select', dependsOn: 'plantId', options: deptOpts },

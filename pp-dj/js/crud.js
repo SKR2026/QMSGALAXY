@@ -2,7 +2,8 @@
 import { list, save, remove } from './data.js';
 import { state, isSuper, plantOpts, nm, plantName } from './state.js';
 import { $, esc, openForm, tableView, toast, confirmBox, btn } from './ui.js';
-import { toExcel } from './exporter.js';
+import { toExcel, toPDF } from './exporter.js';
+import { bulkUpload, downloadTemplate } from './bulk.js';
 
 export const plantField = (withAll = false) => isSuper() ? { key: 'plantId', label: 'Plant', type: 'select', required: true, options: () => plantOpts(withAll) } : null;
 export const plantCol = () => isSuper() ? { label: 'Plant', render: r => esc(plantName(r.plantId)), exp: r => plantName(r.plantId) } : null;
@@ -19,7 +20,8 @@ export function crudPage(root, cfg) {
     <input class="form-control form-control-sm w-auto" data-q placeholder="Search…">
     ${(cfg.filters || []).map((f, i) => `<select class="form-select form-select-sm w-auto" data-f="${i}"><option value="">${esc(f.label)}: All</option>${(typeof f.options === 'function' ? f.options() : f.options).map(o => { o = typeof o === 'object' ? o : { v: o, l: o }; return `<option value="${esc(o.v)}">${esc(o.l)}</option>`; }).join('')}</select>`).join('')}
     ${(cfg.toolbar || []).map(t => `<button class="btn btn-sm btn-outline-primary" data-tb="${t.id}"><i class="bi bi-${t.icon || 'lightning'}"></i> ${esc(t.label)}</button>`).join('')}
-    <button class="btn btn-sm btn-outline-success" data-xl><i class="bi bi-file-earmark-excel"></i> Excel</button>
+    ${cfg.bulk && cfg.write ? `<button class="btn btn-sm btn-outline-secondary" data-btpl title="Download Excel template"><i class="bi bi-download"></i> Template</button><button class="btn btn-sm btn-outline-primary" data-bulk><i class="bi bi-upload"></i> Bulk upload</button>` : ''}
+    <button class="btn btn-sm btn-outline-success" data-xl><i class="bi bi-file-earmark-excel"></i> Excel</button><button class="btn btn-sm btn-outline-danger" data-pf><i class="bi bi-file-earmark-pdf"></i> PDF</button>
     ${cfg.write ? `<button class="btn btn-sm btn-primary" data-add><i class="bi bi-plus-lg"></i> Add</button>` : ''}</div><div data-tbl></div>`;
   const tbl = $('[data-tbl]', root); let view;
   const fieldsFor = existing => (typeof cfg.fields === 'function' ? cfg.fields(existing) : cfg.fields);
@@ -59,6 +61,9 @@ export function crudPage(root, cfg) {
   }
   root.onclick = e => {
     if (e.target.closest('[data-add]')) edit(null);
+    else if (e.target.closest('[data-bulk]')) bulkUpload({ title: cfg.title || cfg.single, ...cfg.bulk, parse: rows => cfg.bulk.parse(rows, S.rows), onDone: async () => { await cfg.afterBulk?.(); reload(); } });
+    else if (e.target.closest('[data-btpl]')) downloadTemplate(cfg.bulk.name || cfg.exportName || 'data', cfg.bulk.head, cfg.bulk.sample);
+    else if (e.target.closest('[data-pf]')) toPDF(cfg.exportName || cfg.collection || 'export', cfg.title || cfg.single || 'Export', cols, filtered());
     else if (e.target.closest('[data-xl]')) toExcel(cfg.exportName || cfg.collection || 'export', cols, filtered());
     else { const t = e.target.closest('[data-tb]'); if (t) cfg.onToolbar?.(t.dataset.tb, reload, S.rows); }
   };

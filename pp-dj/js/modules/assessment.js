@@ -5,6 +5,9 @@ import { list, getOne, save, general } from '../data.js';
 import { db, doc, setDoc, serverTimestamp } from '../fb.js';
 import { $, esc, openModal, toast, badge, fmtDate } from '../ui.js';
 import { OPEN } from '../calc.js';
+import { LANGS, langName } from '../i18n.js';
+import { bulkUpload, downloadTemplate, numOr } from '../bulk.js';
+import { workbook, toPDF } from '../exporter.js';
 import { assignmentCols, handleAssignmentAction, assignmentActions, effStatus } from '../lib/assign.js';
 
 const METHODS = ['MCQ (online)', 'Written Examination', 'Practical Examination', 'Verbal Assessment', 'Trainer Evaluation', 'Department Head Evaluation'];
@@ -45,28 +48,80 @@ function bank(pane) {
   });
 }
 
+/** Excel rows → [{label, errs, op}] for the question bank (op = question object ready for the editor) */
+export const parseQuestionRows = (rows, codes) => rows.map(r => {
+  const T = k => String(r[k] ?? '').trim(), errs = [], text = T('Question'), o = [1, 2, 3, 4].map(j => T(`Option ${j}`));
+  if (!text) errs.push('Question missing'); if (o.filter(Boolean).length < 2) errs.push('At least two options needed');
+  const c = Number(T('Correct Option (1-4)')); if (!Number.isInteger(c) || c < 1 || c > 4 || !o[c - 1]) errs.push('Correct Option must be 1–4 and point to a filled option');
+  const mk = numOr(r.Marks, 1); if (!(mk >= 1)) errs.push('Marks must be 1 or more');
+  const tr = {}; for (const cd of codes) { const t = T(`Question [${cd}]`), ot = [1, 2, 3, 4].map(j => T(`Option ${j} [${cd}]`)); if (t || ot.some(Boolean)) tr[cd] = { text: t, options: ot }; }
+  return { label: text.slice(0, 80), errs, op: errs.length ? null : { text, options: o, correct: c - 1, marks: mk, ...(Object.keys(tr).length ? { tr } : {}) } };
+});
+
 async function questionEditor(a, reload) {
   const key = (await getOne('assessmentKeys', a.id))?.answers || {};
   const qs = (a.questions || []).map(q => ({ ...q, correct: key[q.id] ?? 0 }));
-  const m = openModal(`Question bank – ${a.title}`, '<div id="qs"></div><button class="btn btn-sm btn-outline-primary mt-2" id="addq">+ Add question</button>',
+  let lang = 'en';                                   // 'en' = master question; other codes = translations shown to employees who pick that exam language
+  const m = openModal(`Question bank – ${a.title}`, `<div class="d-flex flex-wrap align-items-center gap-2 mb-3 p-2 bg-light rounded"><i class="bi bi-translate text-info"></i><label class="small fw-semibold mb-0">Editing language</label>
+      <select id="qlang" class="form-select form-select-sm w-auto">${LANGS.map(([c, n]) => `<option value="${c}">${n}${c === 'en' ? ' (master – marks &amp; correct answer)' : ''}</option>`).join('')}</select>
+      <span class="small text-muted" id="qlnote"></span>
+      <span class="ms-auto d-flex flex-wrap gap-1"><button class="btn btn-sm btn-outline-secondary" id="qtpl"><i class="bi bi-download"></i> Template</button><button class="btn btn-sm btn-outline-primary" id="qbulk"><i class="bi bi-upload"></i> Bulk upload</button><button class="btn btn-sm btn-outline-success" id="qxl"><i class="bi bi-file-earmark-excel"></i> Excel</button><button class="btn btn-sm btn-outline-danger" id="qpf"><i class="bi bi-file-earmark-pdf"></i> PDF</button></span></div><div id="qs"></div><button class="btn btn-sm btn-outline-primary mt-2" id="addq">+ Add question</button>`,
     { size: 'xl', footer: '<button class="btn btn-light" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary" id="saveq">Save questions</button>' });
+  const tr = q => q.tr?.[lang] || {};
   const draw = () => {
-    $('#qs', m.el).innerHTML = qs.map((q, i) => `<div class="border rounded p-2 mb-2" data-i="${i}"><div class="d-flex gap-2 mb-2"><b>Q${i + 1}</b><input class="form-control form-control-sm" data-k="text" placeholder="Question text" value="${esc(q.text)}"><input class="form-control form-control-sm" style="width:80px" type="number" min="1" data-k="marks" value="${q.marks || 1}" title="Marks"><button class="btn btn-sm btn-outline-danger" data-del="${i}">✕</button></div>
-      <div class="row g-2">${[0, 1, 2, 3].map(j => `<div class="col-md-6"><div class="input-group input-group-sm"><div class="input-group-text"><input type="radio" name="c${i}" data-c="${j}" ${q.correct === j ? 'checked' : ''} title="Correct answer"></div><input class="form-control" data-o="${j}" placeholder="Option ${j + 1}" value="${esc(q.options?.[j] || '')}"></div></div>`).join('')}</div></div>`).join('') || '<p class="text-muted">No questions yet.</p>';
+    const en = lang === 'en';
+    $('#addq', m.el).disabled = !en;
+    $('#qlnote', m.el).textContent = en ? 'Type the questions in English. Pick another language to add translations – the order of options and the correct answer stay the same.'
+      : `Translating to ${langName(lang)} – ${qs.filter(q => tr(q).text).length}/${qs.length} questions done. Untranslated questions are shown in English.`;
+    $('#qs', m.el).innerHTML = qs.map((q, i) => `<div class="border rounded p-2 mb-2" data-i="${i}">${en ? '' : `<div class="small text-muted mb-1">${esc(q.text)}</div>`}<div class="d-flex gap-2 mb-2"><b>Q${i + 1}</b><input class="form-control form-control-sm" data-k="text" lang="${lang}" placeholder="${en ? 'Question text' : 'Question in ' + esc(langName(lang))}" value="${esc(en ? q.text : tr(q).text || '')}"><input class="form-control form-control-sm" style="width:80px" type="number" min="1" data-k="marks" value="${q.marks || 1}" title="Marks" ${en ? '' : 'disabled'}><button class="btn btn-sm btn-outline-danger" data-del="${i}" ${en ? '' : 'disabled'}>✕</button></div>
+      <div class="row g-2">${[0, 1, 2, 3].filter(j => en || q.options?.[j]).map(j => `<div class="col-md-6"><div class="input-group input-group-sm"><div class="input-group-text"><input type="radio" name="c${i}" data-c="${j}" ${q.correct === j ? 'checked' : ''} ${en ? '' : 'disabled'} title="Correct answer"></div><input class="form-control" data-o="${j}" lang="${lang}" placeholder="${en ? 'Option ' + (j + 1) : esc(q.options[j])}" value="${esc(en ? q.options?.[j] || '' : tr(q).options?.[j] || '')}"></div></div>`).join('')}</div></div>`).join('') || '<p class="text-muted">No questions yet.</p>';
   };
   const sync = () => $('#qs', m.el).querySelectorAll('[data-i]').forEach(row => {
-    const q = qs[row.dataset.i]; q.text = $('[data-k=text]', row).value; q.marks = Number($('[data-k=marks]', row).value) || 1;
-    q.options = [...row.querySelectorAll('[data-o]')].map(o => o.value); const c = row.querySelector('[data-c]:checked'); q.correct = c ? Number(c.dataset.c) : 0;
+    const q = qs[row.dataset.i];
+    if (lang === 'en') {
+      q.text = $('[data-k=text]', row).value; q.marks = Number($('[data-k=marks]', row).value) || 1;
+      q.options = [...row.querySelectorAll('[data-o]')].map(o => o.value); const c = row.querySelector('[data-c]:checked'); q.correct = c ? Number(c.dataset.c) : 0;
+    } else {
+      const o = []; row.querySelectorAll('[data-o]').forEach(x => { o[Number(x.dataset.o)] = x.value; });
+      (q.tr ||= {})[lang] = { text: $('[data-k=text]', row).value, options: o };
+    }
   });
   draw();
-  $('#qs', m.el).onclick = e => { const d = e.target.closest('[data-del]'); if (d) { sync(); qs.splice(Number(d.dataset.del), 1); draw(); } };
+  $('#qlang', m.el).onchange = e => { sync(); lang = e.target.value; draw(); };
+  $('#qs', m.el).onclick = e => { const d = e.target.closest('[data-del]'); if (d && lang === 'en') { sync(); qs.splice(Number(d.dataset.del), 1); draw(); } };
   $('#addq', m.el).onclick = () => { sync(); qs.push({ text: '', options: ['', '', '', ''], marks: 1, correct: 0 }); draw(); };
+  // ----- Excel bulk upload / export (columns: Question, Option 1–4, Correct Option, Marks + "Question [hi]" / "Option 1 [hi]" … per language) -----
+  const codes = LANGS.map(l => l[0]).filter(c => c !== 'en'), opt4 = q => [0, 1, 2, 3].map(j => q.options?.[j] || '');
+  const trCols = cs => cs.flatMap(c => [`Question [${c}]`, ...[1, 2, 3, 4].map(j => `Option ${j} [${c}]`)]);
+  const BASE = ['Question', 'Option 1', 'Option 2', 'Option 3', 'Option 4', 'Correct Option (1-4)', 'Marks'];
+  const qSample = [['Which colour means STOP on a safety sign?', 'Green', 'Red', 'Blue', 'Yellow', 2, 1]];
+  $('#qtpl', m.el).onclick = () => downloadTemplate('question_bank', [...BASE, ...trCols(codes)], qSample);
+  $('#qxl', m.el).onclick = () => {
+    sync(); const used = codes.filter(c => qs.some(q => q.tr?.[c]?.text));
+    workbook(`questions_${a.title.replace(/[^\w-]+/g, '_')}`, { Questions: [[...BASE, ...trCols(used)], ...qs.filter(q => q.text.trim()).map(q => [q.text, ...opt4(q), (q.correct ?? 0) + 1, q.marks || 1, ...used.flatMap(c => [q.tr?.[c]?.text || '', ...[0, 1, 2, 3].map(j => q.tr?.[c]?.options?.[j] || '')])])] });
+  };
+  $('#qpf', m.el).onclick = () => {                       // question paper with answers, English only (built-in PDF fonts have no Indic glyphs)
+    sync(); const rows = qs.filter(q => q.text.trim()).map((q, i) => { const o = opt4(q); return { n: i + 1, q: q.text, a: o[0], b: o[1], c: o[2], d: o[3], k: 'ABCD'[q.correct ?? 0], mk: q.marks || 1 }; });
+    toPDF(`questions_${a.title.replace(/[^\w-]+/g, '_')}`, `Question bank – ${a.title}`, [{ label: 'No', key: 'n' }, { label: 'Question', key: 'q' }, { label: 'A', key: 'a' }, { label: 'B', key: 'b' }, { label: 'C', key: 'c' }, { label: 'D', key: 'd' }, { label: 'Answer', key: 'k' }, { label: 'Marks', key: 'mk' }], rows, `Pass mark ${a.passPct}% · English version with answer key – confidential`);
+  };
+  $('#qbulk', m.el).onclick = () => bulkUpload({
+    title: 'Question bank', name: 'question_bank', head: [...BASE, ...trCols(codes)], sample: qSample, optionalCols: trCols(codes), choices: [{ v: 'append', l: 'Add to existing questions' }, { v: 'replace', l: 'Replace all existing questions' }],
+    help: 'One row per question with 2–4 options. <b>Correct Option</b> is 1–4. Translation columns (e.g. <code>Question [hi]</code>, <code>Option 2 [gu]</code>) are optional – keep the same option order as English. Delete the sample row. Loaded questions appear in the editor for review; nothing is saved until you press <b>Save questions</b>.',
+    parse: rows => parseQuestionRows(rows, codes),
+    commit: async (ops, choice) => { sync(); if (choice === 'replace') qs.length = 0; ops.forEach(q => qs.push(q)); lang = 'en'; $('#qlang', m.el).value = 'en'; draw(); },
+    doneMsg: n => `${n} question(s) loaded into the editor – review them and press “Save questions”`
+  });
   $('#saveq', m.el).onclick = async () => {
     sync();
     const clean = qs.filter(q => q.text.trim());
     if (clean.some(q => q.options.filter(o => o.trim()).length < 2)) return toast('Each question needs at least two options', 'error');
-    const questions = clean.map((q, i) => ({ id: 'q' + (i + 1), text: q.text.trim(), options: q.options.map(o => o.trim()).filter(Boolean), marks: q.marks }));
-    const answers = Object.fromEntries(clean.map((q, i) => [questions[i].id, Math.min(q.correct, questions[i].options.length - 1)]));
+    const keep = q => q.options.map((o, j) => (o.trim() ? j : -1)).filter(j => j >= 0);
+    const questions = clean.map((q, i) => {
+      const idx = keep(q), trs = {};
+      for (const [c, v] of Object.entries(q.tr || {})) if ((v.text || '').trim() || (v.options || []).some(x => (x || '').trim())) trs[c] = { text: (v.text || '').trim(), options: idx.map(j => (v.options?.[j] || '').trim()) };
+      return { id: 'q' + (i + 1), text: q.text.trim(), options: idx.map(j => q.options[j].trim()), marks: q.marks, ...(Object.keys(trs).length ? { tr: trs } : {}) };
+    });
+    const answers = Object.fromEntries(clean.map((q, i) => [questions[i].id, Math.max(0, keep(q).indexOf(q.correct))]));
     try {
       await save('assessments', a.id, { questions, questionCount: questions.length }, { label: a.title });
       await setDoc(doc(db, 'assessmentKeys', a.id), { plantId: a.plantId, answers, updatedAt: serverTimestamp() });

@@ -14,7 +14,7 @@ There is **no build step** – `public/` is deployed as-is.
 
 ```
 public/
-  index.html  login.html  dashboard.html     entry pages (dashboard.html = app shell)
+  index.html                                 the whole app: sign-in view + app shell in ONE page (login.html / dashboard.html only forward old bookmarks to ./)
   css/style.css                              dark-blue / light-blue / white / grey theme
   js/
     firebase-config.js                       ← put your Firebase web config here
@@ -32,6 +32,12 @@ tests/  functions/test/                      unit tests + Firestore rules tests
 ```
 
 **Branding & account features:** *Master Settings → Branding* uploads the company logo (shown on the login window and above the sidebar; stored in the public-read `systemSettings/branding` doc). The sidebar collapses to an icon rail; the power button in the header signs out; every user can change their own password (key button in the header).
+
+**Fixed address:** the app runs entirely from `index.html`; sign-in, menu and tab clicks never change the address bar (no `login.html`, no `#/page`). The current page is kept in memory and in the browser tab's session, so a refresh stays on the same page; browser Back leaves the app. Host the folder at any path (e.g. `/pp-dj/`) – the server only needs to serve `index.html` for that folder.
+
+**Bulk upload & export:** every list page has *Excel* and *PDF* export buttons (they export what the filters/search currently show). *Bulk upload* (with a downloadable Excel template, a preview of valid/rejected rows and per-row reasons) is available for: Employees, Users (creates logins; passwords can be auto-generated and downloaded once), Plants, Departments, Sections, Designations, Employee/Skill categories, Training frequencies, Training categories, Training modules, Skills, and the **Question bank** (inside *Edit questions*, including translation columns such as `Question [hi]`; loaded questions are reviewed in the editor before saving). The skill-matrix grid and the training calendar also export to Excel and PDF. PDF exports are English-only (built-in PDF fonts lack Indic glyphs); Excel keeps all languages.
+
+**Languages:** English, हिन्दी, ગુજરાતી, मराठी, தமிழ், తెలుగు, ಕನ್ನಡ. The language picker is in the header and on the login page (choice is remembered per browser). Menus, buttons, the employee portal and the exam screens are translated from `js/i18n/<code>.js` (English text → translation; anything missing falls back to English, and data such as module names stays as entered). **Exams:** in *Competency Assessment → Assessments & Question Bank → Edit questions* pick an *Editing language* and type the question and options in that language (marks and the correct answer stay on the English master, so grading is unchanged). Employees then see an *Exam language* selector at the start of the exam. To add a language: add `js/i18n/<code>.js` and one entry in `LANGS` in `js/i18n.js`. Certificate PDFs stay in English (the built-in PDF fonts have no Indic glyphs).
 
 ## 2. One-time setup
 
@@ -56,7 +62,7 @@ tests/  functions/test/                      unit tests + Firestore rules tests
    node scripts/bootstrap-super-admin.js admin@company.com "Your Name" 'StrongPassw0rd!' "Plant 1" P1
    ```
    Never commit the key (`.gitignore` already excludes `serviceAccountKey*.json`).
-8. Sign in at `/login.html` → **Master Settings → Defaults → Load defaults** (adds the standard categories, the four new-joiner stages with their topics as modules, employee/skill categories). Then add departments, sections, designations and further plants. Nothing is hard-coded.
+8. Open the site root (e.g. `https://your-domain/pp-dj/`) and sign in → **Master Settings → Defaults → Load defaults** (adds the standard categories, the four new-joiner stages with their topics as modules, employee/skill categories). Then add departments, sections, designations and further plants. Nothing is hard-coded.
 
 ### Recommended first-day sequence
 Plants → Departments → Sections → Designations → *(Defaults)* → create **Plant Admin** users (User Management) → Plant Admin uploads employees (Employee Management → Template → Bulk upload) → new-joiner training is generated automatically → define skills → create trainers / employee logins (role *Employee* + employee code).
@@ -118,6 +124,9 @@ KPI definitions: *Trained* = distinct employees with a completed assignment in t
 ```bash
 npm install            # dev dependencies (root)
 npm test               # calc.js + server logic unit tests + import/export cross-check
+npm run test:nav      # address never changes, login ↔ app switching
+npm run test:bulk     # bulk-upload parsers + shared list-page buttons
+npm run test:i18n     # language packs complete + DOM translator
 npm run test:smoke     # runs the real dashboard + skill-card modules in jsdom with synthetic data (41 checks)
 npm run test:rules     # 40 Firestore security-rule tests against the emulator (needs Java 11+)
 ```
