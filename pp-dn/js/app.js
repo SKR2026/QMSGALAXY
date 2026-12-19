@@ -1836,18 +1836,17 @@ function openAssignModal(docId) {
   const infoRow = document.getElementById("assignDocInfoRow");
   const docNoEl = document.getElementById("assignDocNo");
   const revNoEl = document.getElementById("assignRevNo");
-  if (infoRow) {
-    if (cached && cached.isExistingDocument) {
-      infoRow.classList.remove("d-none");
-      if (docNoEl) docNoEl.value = cached.existingDocNo || cached.documentNo || "—";
-      if (revNoEl) revNoEl.value = cached.existingRevNo || cached.revisionNo || "";
-      // Pre-fill assigned Rev No from existing rev
-      if (dmsRevNoEl) dmsRevNoEl.value = cached.existingRevNo || cached.revisionNo || "";
-    } else {
-      infoRow.classList.add("d-none");
-      if (docNoEl) docNoEl.value = "";
-      if (revNoEl) revNoEl.value = "";
-    }
+  // Doc No. / Rev No. are always visible and editable (MR may assign or correct them)
+  if (infoRow) infoRow.classList.remove("d-none");
+  [docNoEl, revNoEl].forEach(el => { if (el) { el.readOnly = false; el.removeAttribute("readonly"); el.classList.remove("bg-light"); } });
+  if (cached && cached.isExistingDocument) {
+    if (docNoEl) docNoEl.value = cached.existingDocNo || cached.documentNo || "";
+    if (revNoEl) revNoEl.value = cached.existingRevNo || cached.revisionNo || "";
+    // Pre-fill assigned Rev No from existing rev
+    if (dmsRevNoEl) dmsRevNoEl.value = cached.existingRevNo || cached.revisionNo || "";
+  } else {
+    if (docNoEl) docNoEl.value = (cached && cached.documentNo) || "";
+    if (revNoEl) revNoEl.value = (cached && cached.documentRevision && cached.documentRevision !== "Rev 00") ? cached.documentRevision : "";
   }
   hideError("assignNumError");
   new bootstrap.Modal(document.getElementById("assignNumModal")).show();
@@ -1887,6 +1886,8 @@ document.getElementById("confirmAssignBtn").addEventListener("click", async () =
   btn.disabled = true;
 
   const assignedRevNo = (document.getElementById("dmsRevNo")?.value || "").trim();
+  const editedDocNo   = (document.getElementById("assignDocNo")?.value || "").trim().toUpperCase();
+  const editedRevNo   = (document.getElementById("assignRevNo")?.value || "").trim();
   const payload = {
     documentId:        assignModalDocId,
     officialDocNumber: num,
@@ -1896,6 +1897,8 @@ document.getElementById("confirmAssignBtn").addEventListener("click", async () =
     notificationTime:  document.getElementById("dmsNotifTime")?.value || "", // auto
     remarks:           document.getElementById("dmsRemarks").value,
     dmsAssignedAt:     new Date().toISOString(),   // ISO string for accurate time-taken calc
+    docNo:             editedDocNo || null,
+    revNo:             editedRevNo || null,
   };
 
   // Close modal right away so user isn't blocked
@@ -1905,6 +1908,26 @@ document.getElementById("confirmAssignBtn").addEventListener("click", async () =
   const assignFn = httpsCallable(functions, "assignDocumentNumber", { timeout: 30000 });
   try {
     await assignFn(payload);
+
+    // Persist the (re)assigned Doc No. / Rev No. directly — the Cloud Function may ignore them
+    try {
+      const cachedDoc = (_mrAllDocs || []).find(d => d.id === payload.documentId)
+                     || (_mrAllTabDocs || []).find(d => d.id === payload.documentId);
+      const upd = {};
+      if (editedDocNo) {
+        upd.documentNo = editedDocNo;
+        if (cachedDoc?.isExistingDocument) upd.existingDocNo = editedDocNo;
+      }
+      if (editedRevNo) {
+        if (cachedDoc?.isExistingDocument) upd.existingRevNo = editedRevNo;
+        else upd.documentRevision = editedRevNo;
+      }
+      if (Object.keys(upd).length) {
+        upd.updatedAt = serverTimestamp();
+        await updateDoc(doc(db, "documents", payload.documentId), upd);
+      }
+    } catch (ue) { console.warn("Doc No./Rev No. update failed:", ue); }
+
     showToast(`DMS Number "${num}" assigned & document completed.`, "success");
     loadDashboard();
     if (isCorporateMR() || isSuperadmin()) loadMRQueue();
