@@ -1,6 +1,7 @@
 // Sign-in view (lives inside index.html so the address bar never changes)
 import { auth, signInWithEmailAndPassword, sendPasswordResetEmail } from './fb.js';
 import { t, setLang, langOptions } from './i18n.js';
+import { APP_VERSION } from './version.js';
 import { cachedLogo, fetchLogo, applyLogo } from './brand.js';
 const $ = s => document.querySelector(s);
 const msg = (text, kind = 'danger') => { const m = $('#msg'); m.className = `alert alert-${kind}`; m.textContent = text; };
@@ -11,6 +12,7 @@ export function showLogin(reason) {
   applyLogo(cachedLogo()); fetchLogo().then(applyLogo);
   if (reason === 'inactive') msg(t('Your account is inactive or not registered. Contact your administrator.'), 'warning');
   if (wired) return; wired = true;
+  $('#ver').textContent = APP_VERSION;
   const ls = $('#lang-login'); ls.innerHTML = langOptions(); ls.onchange = () => setLang(ls.value);
   $('#f').onsubmit = async e => {
     e.preventDefault(); const b = $('#go'); b.disabled = true; $('#msg').className = 'alert d-none';

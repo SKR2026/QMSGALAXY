@@ -7,6 +7,7 @@ import { log } from './data.js';
 import { cachedLogo, fetchLogo, applyLogo } from './brand.js';
 import { initI18n, setLang, langOptions, t } from './i18n.js';
 import { showLogin } from './login.js';
+import { APP_VERSION } from './version.js';
 
 // one colour per menu item (readable on the dark-navy sidebar)
 const ICON_COLORS = {
@@ -22,6 +23,7 @@ function shell() {
   $('#sidebar-menu').innerHTML = MENU.filter(m => canView(m.id)).map(m =>
     `<a class="nav-link" href="#" data-id="${m.id}" title="${esc(m.label)}"><i class="bi bi-${m.icon}" style="color:${ICON_COLORS[m.id] || '#8ec5ff'}"></i><span>${esc(m.label)}</span></a>`).join('');
   $('#user-box').innerHTML = `<div class="d-flex align-items-center gap-2 justify-content-center justify-content-lg-start" title="${esc(p.name)} – ${esc(ROLES[p.role])}"><span class="avatar flex-shrink-0">${esc((p.name || '?').trim().charAt(0).toUpperCase())}</span><div class="uname text-truncate"><div class="fw-semibold text-truncate">${esc(p.name)}</div><div class="small text-white-50">${esc(ROLES[p.role])}</div></div></div>`;
+  $('#user-box').insertAdjacentHTML('beforeend', `<div class="uname small text-white-50 mt-2" data-no-i18n style="font-size:.65rem">${esc(APP_VERSION)}</div>`);
   applyLogo(cachedLogo()); fetchLogo().then(applyLogo);
   $('#plant-box').innerHTML = isSuper()
     ? `<i class="bi bi-building me-1"></i><select id="plant-sel" class="form-select form-select-sm d-inline-block w-auto"><option value="ALL">All Plants (Consolidated)</option>${plantOpts().map(o => `<option value="${esc(o.v)}">${esc(o.l)}</option>`).join('')}</select>`
