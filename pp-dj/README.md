@@ -128,7 +128,6 @@ npm install            # dev dependencies (root)
 npm test               # calc.js + server logic unit tests + import/export cross-check
 npm run test:nav      # address never changes, login ↔ app switching
 npm run test:bulk     # bulk-upload parsers + shared list-page buttons
-npm run test:i18n     # language packs complete + DOM translator
 npm run test:smoke     # runs the real dashboard + skill-card modules in jsdom with synthetic data (41 checks)
 npm run test:rules     # 40 Firestore security-rule tests against the emulator (needs Java 11+)
 ```
@@ -143,3 +142,9 @@ Acceptance checklist (manual, on your project): two plants + two Plant Admins (c
 * **Not included from the reference pages:** the employee-level punch-time / late-coming analytics on page 32 need biometric or attendance-machine data, which this system does not collect. Attendance rates come from the absenteeism records you enter.
 * **Forecasts** are trend projections, not a statistical model – treat them as an early-warning, not a plan of record.
 * Required composite indexes are in `firestore.indexes.json`; if the console reports another missing index it provides a one-click link.
+
+
+## Question-bank translation (exams only)
+The app UI stays in English. For local employees, questions can carry translations (Hindi, Gujarati, Marathi, Tamil, Telugu, Kannada): use the *Editing language* box in the question editor, or add columns like `Question [hi]`, `Option 2 [gu]` to the bulk-upload Excel. Employees pick the exam language inside the exam window; the exam labels there are translated too (please have a native speaker review them).
+
+Bulk upload: Competency Assessment → Assessments & Question Bank → **Question bank upload** (choose assessment, Template, upload, add/replace; saved immediately).

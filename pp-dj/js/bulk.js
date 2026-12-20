@@ -30,7 +30,7 @@ export async function readRows(file) {
  */
 export function bulkUpload(cfg) {
   const m = openModal(`Bulk upload – ${cfg.title}`, `<p class="text-muted small">${cfg.help || 'Fill in the template (first row = column names) and upload it.'} Rows with errors are rejected and listed below; valid rows are still uploaded.</p>
-    <div class="d-flex flex-wrap gap-2 align-items-center mb-3"><button class="btn btn-sm btn-outline-secondary" id="btpl"><i class="bi bi-download"></i> Download template</button><input type="file" id="bf" accept=".xlsx,.xls,.csv" class="form-control form-control-sm w-auto">
+    <div class="d-flex flex-wrap gap-2 align-items-center mb-3">${cfg.select ? `<label class="small fw-semibold mb-0">${esc(cfg.select.label)}</label><select id="bsel" class="form-select form-select-sm w-auto">${cfg.select.options.map(o => `<option value="${esc(o.v)}">${esc(o.l)}</option>`).join('')}</select>` : ''}<button class="btn btn-sm btn-outline-secondary" id="btpl"><i class="bi bi-download"></i> Download template</button><input type="file" id="bf" accept=".xlsx,.xls,.csv" class="form-control form-control-sm w-auto">
     ${(cfg.choices || []).map((c, i) => `<div class="form-check form-check-inline mb-0"><input class="form-check-input" type="radio" name="bch" id="bch${i}" value="${esc(c.v)}" ${i ? '' : 'checked'}><label class="form-check-label small" for="bch${i}">${esc(c.l)}</label></div>`).join('')}</div><div id="bprev"></div>`,
     { size: 'xl', footer: '<button class="btn btn-light" data-bs-dismiss="modal">Close</button><button class="btn btn-primary" id="bgo" disabled>Upload valid rows</button>' });
   let valid = [];
@@ -48,9 +48,9 @@ export function bulkUpload(cfg) {
     } catch (ex) { valid = []; $('#bprev', m.el).innerHTML = `<div class="alert alert-danger">${esc(ex.message)}</div>`; $('#bgo', m.el).disabled = true; }
   };
   $('#bgo', m.el).onclick = async () => {
-    const b = $('#bgo', m.el); b.disabled = true; const choice = m.el.querySelector('[name=bch]:checked')?.value;
+    const b = $('#bgo', m.el); b.disabled = true; const choice = m.el.querySelector('[name=bch]:checked')?.value, sel = $('#bsel', m.el)?.value;
     try {
-      const out = cfg.commit ? await cfg.commit(valid.map(v => v.op), choice, m) : (await batchWrite(valid.map(v => v.op)), null);
+      const out = cfg.commit ? await cfg.commit(valid.map(v => v.op), choice, m, sel) : (await batchWrite(valid.map(v => v.op)), null);
       toast(cfg.doneMsg ? cfg.doneMsg(valid.length) : `${valid.length} record(s) uploaded`); if (out !== 'keep-open') m.close(); cfg.onDone?.();
     } catch (ex) { toast(ex.message, 'error'); b.disabled = false; }
   };

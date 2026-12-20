@@ -5,7 +5,6 @@ import { getOne, loadRef } from './data.js';
 import { $, esc, spinner, toast, openModal, confirmBox } from './ui.js';
 import { log } from './data.js';
 import { cachedLogo, fetchLogo, applyLogo } from './brand.js';
-import { initI18n, setLang, langOptions, t } from './i18n.js';
 import { showLogin } from './login.js';
 import { APP_VERSION } from './version.js';
 
@@ -23,7 +22,7 @@ function shell() {
   $('#sidebar-menu').innerHTML = MENU.filter(m => canView(m.id)).map(m =>
     `<a class="nav-link" href="#" data-id="${m.id}" title="${esc(m.label)}"><i class="bi bi-${m.icon}" style="color:${ICON_COLORS[m.id] || '#8ec5ff'}"></i><span>${esc(m.label)}</span></a>`).join('');
   $('#user-box').innerHTML = `<div class="d-flex align-items-center gap-2 justify-content-center justify-content-lg-start" title="${esc(p.name)} – ${esc(ROLES[p.role])}"><span class="avatar flex-shrink-0">${esc((p.name || '?').trim().charAt(0).toUpperCase())}</span><div class="uname text-truncate"><div class="fw-semibold text-truncate">${esc(p.name)}</div><div class="small text-white-50">${esc(ROLES[p.role])}</div></div></div>`;
-  $('#user-box').insertAdjacentHTML('beforeend', `<div class="uname small text-white-50 mt-2" data-no-i18n style="font-size:.65rem">${esc(APP_VERSION)}</div>`);
+  $('#user-box').insertAdjacentHTML('beforeend', `<div class="uname small text-white-50 mt-2" style="font-size:.65rem">${esc(APP_VERSION)}</div>`);
   applyLogo(cachedLogo()); fetchLogo().then(applyLogo);
   $('#plant-box').innerHTML = isSuper()
     ? `<i class="bi bi-building me-1"></i><select id="plant-sel" class="form-select form-select-sm d-inline-block w-auto"><option value="ALL">All Plants (Consolidated)</option>${plantOpts().map(o => `<option value="${esc(o.v)}">${esc(o.l)}</option>`).join('')}</select>`
@@ -31,7 +30,6 @@ function shell() {
   if (isSuper()) $('#plant-sel').onchange = e => { state.plantFilter = e.target.value; route(); };
   $('#logout').onclick = async () => { if (await confirmBox('Sign out of DOJO 2.0?', { okLabel: 'Sign out' })) signOut(auth).then(() => location.reload()); };   // reload = clean state; the address stays as it is
   $('#chpw').onclick = changePassword;
-  const ls = $('#lang'); ls.innerHTML = langOptions(); ls.onchange = async () => { await setLang(ls.value); route(); };   // re-render the page so dynamic text switches too
   $('#toggle').onclick = () => { document.body.classList.toggle('sidebar-collapsed'); if (innerWidth >= 900) { try { localStorage.setItem('dojo_sb', document.body.classList.contains('sidebar-collapsed') ? '1' : '0'); } catch { } } };
   let sbSaved = null; try { sbSaved = localStorage.getItem('dojo_sb'); } catch { }
   if (innerWidth < 900 || sbSaved === '1') document.body.classList.add('sidebar-collapsed');   // mobile: menu closed; desktop: remembered icon-rail state
@@ -49,16 +47,16 @@ function changePassword() {
   const err = t => { const m = $('#cpm', el); m.textContent = t; m.classList.remove('d-none'); };
   $('#cpf', el).onsubmit = async e => {
     e.preventDefault(); const cur = $('#cp0', el).value, n1 = $('#cp1', el).value, n2 = $('#cp2', el).value;
-    if (n1.length < 8 || !/[A-Za-z]/.test(n1) || !/\d/.test(n1)) return err(t('New password must be at least 8 characters and contain letters and numbers.'));
-    if (n1 !== n2) return err(t('The two new passwords do not match.'));
+    if (n1.length < 8 || !/[A-Za-z]/.test(n1) || !/\d/.test(n1)) return err('New password must be at least 8 characters and contain letters and numbers.');
+    if (n1 !== n2) return err('The two new passwords do not match.');
     if (n1 === cur) return err('The new password must be different from the current one.');
     const b = $('#cps', el); b.disabled = true;
     try {
       const u = auth.currentUser; await reauthenticateWithCredential(u, EmailAuthProvider.credential(u.email, cur)); await updatePassword(u, n1);
-      log('Change password', 'users', u.uid, 'User changed own password'); close(); toast(t('Password updated'));
+      log('Change password', 'users', u.uid, 'User changed own password'); close(); toast('Password updated');
     } catch (ex) {
       b.disabled = false;
-      err(/wrong-password|invalid-credential/.test(ex.code) ? t('Current password is incorrect.') : ex.code === 'auth/weak-password' ? 'That password is too weak.' : ex.code === 'auth/too-many-requests' ? 'Too many attempts – try again later.' : ex.code === 'auth/requires-recent-login' ? 'Please sign out and sign in again, then retry.' : (ex.message || 'Could not update the password.'));
+      err(/wrong-password|invalid-credential/.test(ex.code) ? 'Current password is incorrect.' : ex.code === 'auth/weak-password' ? 'That password is too weak.' : ex.code === 'auth/too-many-requests' ? 'Too many attempts – try again later.' : ex.code === 'auth/requires-recent-login' ? 'Please sign out and sign in again, then retry.' : (ex.message || 'Could not update the password.'));
     }
   };
 }
@@ -83,9 +81,7 @@ async function route() {
   catch (e) { console.error(e); view.innerHTML = `<div class="alert alert-danger"><b>Could not load this page.</b><br>${esc(e.message)}</div>`; }
 }
 
-const i18nReady = initI18n();
 onAuthStateChanged(auth, async user => {
-  await i18nReady;
   if (!user) { showLogin(); return; }
   try {
     state.user = user; state.profile = await getOne('users', user.uid);

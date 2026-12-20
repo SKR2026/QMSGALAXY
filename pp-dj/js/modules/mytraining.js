@@ -6,7 +6,7 @@ import { isOverdue, isOpen, today, addDays, skillCells, OPEN } from '../calc.js'
 import { effStatus } from '../lib/assign.js';
 import { makeCertificate } from '../certpdf.js';
 import { buildCard, mountCard } from '../lib/skillcard.js';
-import { t, getLang, LANGS, langName } from '../i18n.js';
+import { tx, examLang, setExamLang, LANGS, langName } from '../i18n.js';
 
 export async function render(root) {
   const eid = state.profile.employeeId;
@@ -16,9 +16,9 @@ export async function render(root) {
     listBy('competencyRecords', 'employeeId', eid), list('skillMatrices', [], { shared: true }), list('assessments', [], { shared: true }), list('learningMaterials', [], { shared: true })]);
   const open = asg.filter(isOpen), over = open.filter(a => isOverdue(a)), soon = open.filter(a => !isOverdue(a) && a.dueDate <= addDays(today(), 7));
   root.innerHTML = `<div class="panel mb-3"><div class="d-flex align-items-center gap-3">${emp?.photo?.url ? `<img src="${esc(emp.photo.url)}" class="rounded-circle" width="56" height="56">` : '<i class="bi bi-person-circle display-5 text-primary"></i>'}
-    <div><h5 class="mb-0">${esc(emp?.name)} <small class="text-muted">${esc(emp?.code)}</small></h5><div class="text-muted small">${esc(nm('departments', emp?.departmentId))} · ${esc(emp?.category || '')} · ${t('Joined')} ${fmtDate(emp?.doj)}</div></div></div></div>
-    ${over.length ? `<div class="alert alert-danger"><i class="bi bi-exclamation-triangle"></i> ${t('{n} training(s) overdue – please complete them as soon as possible.', { n: over.length })}</div>` : ''}
-    ${soon.length ? `<div class="alert alert-warning"><i class="bi bi-bell"></i> ${t('Reminder: {n} training(s) due within 7 days.', { n: soon.length })}</div>` : ''}
+    <div><h5 class="mb-0">${esc(emp?.name)} <small class="text-muted">${esc(emp?.code)}</small></h5><div class="text-muted small">${esc(nm('departments', emp?.departmentId))} · ${esc(emp?.category || '')} · Joined ${fmtDate(emp?.doj)}</div></div></div></div>
+    ${over.length ? `<div class="alert alert-danger"><i class="bi bi-exclamation-triangle"></i> ${over.length} training(s) overdue – please complete them as soon as possible.</div>` : ''}
+    ${soon.length ? `<div class="alert alert-warning"><i class="bi bi-bell"></i> Reminder: ${soon.length} training(s) due within 7 days.</div>` : ''}
     <ul class="nav nav-tabs mb-3" id="mt">${[['open', 'Assigned training'], ['hist', 'Training history'], ['cert', 'Certificates'], ['card', 'My skill card'], ['skill', 'My skill matrix'], ['lib', 'Learning material']].map(([k, l], i) => `<li class="nav-item"><a class="nav-link ${i ? '' : 'active'}" data-t="${k}" href="#">${l}</a></li>`).join('')}</ul><div id="mp"></div>`;
   const pane = $('#mp', root);
   const T = {
@@ -43,20 +43,21 @@ export async function render(root) {
   const assess = a => { const m = mod(a.moduleId); return (m?.assessmentRequired || a.assessmentRequired) && a.status !== 'Failed' ? assessments.find(x => x.moduleId === a.moduleId && x.active !== false && x.method === 'MCQ (online)' && x.questions?.length) : null; };
   const show = k => { root.querySelectorAll('#mt .nav-link').forEach(a => a.classList.toggle('active', a.dataset.t === k)); T[k](); };
   $('#mt', root).onclick = e => { const a = e.target.closest('[data-t]'); if (a) { e.preventDefault(); show(a.dataset.t); } };
-  const ack = async a => { await save('trainingAssignments', a.id, { ackAt: new Date().toISOString() }, { label: a.moduleName }); toast(t('Acknowledged')); render(root); };
+  const ack = async a => { await save('trainingAssignments', a.id, { ackAt: new Date().toISOString() }, { label: a.moduleName }); toast('Acknowledged'); render(root); };
   show('open');
 
   function takeQuiz(a, as) {
     // exam language: English + every language in which at least one question has been translated by the trainer
     const avail = ['en', ...LANGS.map(l => l[0]).filter(c => c !== 'en' && as.questions.some(q => q.tr?.[c]?.text))];
-    let ql = avail.includes(getLang()) ? getLang() : 'en'; const picked = {};
+    let ql = avail.includes(examLang()) ? examLang() : 'en';
+    const t = (k, v) => tx(ql, k, v);                    // exam-window labels follow the exam language const picked = {};
     const view = q => { const x = ql !== 'en' ? q.tr?.[ql] : null; return { text: x?.text || q.text, opts: q.options.map((o, j) => x?.options?.[j] || o) }; };
     const body = () => as.questions.map((q, i) => { const v = view(q); return `<div class="mb-3"><b>${i + 1}. ${esc(v.text)}</b> <small class="text-muted">${t('({n} mark)', { n: q.marks })}</small>${v.opts.map((o, j) => `<div class="form-check"><input class="form-check-input" type="radio" name="${q.id}" value="${j}" id="${q.id}_${j}" ${picked[q.id] === j ? 'checked' : ''}><label class="form-check-label" for="${q.id}_${j}">${esc(o)}</label></div>`).join('')}</div>`; }).join('');
     const m = openModal(as.title, `${avail.length > 1 ? `<div class="d-flex align-items-center gap-2 mb-3"><i class="bi bi-translate text-info"></i><label class="small fw-semibold mb-0">${t('Exam language')}</label><select id="qlang" class="form-select form-select-sm w-auto">${avail.map(c => `<option value="${c}" ${c === ql ? 'selected' : ''}>${langName(c)}</option>`).join('')}</select></div>` : ''}
-      <p class="text-muted small">${esc(as.instructions || '')} ${t('Pass mark: {p}%. Attempt {a}.', { p: as.passPct, a: (a.attempts || 0) + 1 })}</p><div id="qbody" data-no-i18n lang="${ql}">${body()}</div>`,
+      <p class="text-muted small">${esc(as.instructions || '')} ${t('Pass mark: {p}%. Attempt {a}.', { p: as.passPct, a: (a.attempts || 0) + 1 })}</p><div id="qbody" lang="${ql}">${body()}</div>`,
       { size: 'lg', footer: `<button class="btn btn-light" data-bs-dismiss="modal">${t('Cancel')}</button><button class="btn btn-primary" id="sub">${t('Submit answers')}</button>` });
     const grab = () => as.questions.forEach(q => { const c = m.el.querySelector(`[name="${q.id}"]:checked`); if (c) picked[q.id] = Number(c.value); });
-    const ql$ = $('#qlang', m.el); if (ql$) ql$.onchange = () => { grab(); ql = ql$.value; const qb = $('#qbody', m.el); qb.lang = ql; qb.innerHTML = body(); };
+    const ql$ = $('#qlang', m.el); if (ql$) ql$.onchange = () => { grab(); ql = ql$.value; setExamLang(ql); const qb = $('#qbody', m.el); qb.lang = ql; qb.innerHTML = body(); };
     $('#sub', m.el).onclick = async () => {
       grab(); const answers = { ...picked };
       if (Object.keys(answers).length < as.questions.length && !confirm(t('Some questions are unanswered. Submit anyway?'))) return;

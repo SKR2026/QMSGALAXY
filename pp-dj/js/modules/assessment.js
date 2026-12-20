@@ -44,7 +44,46 @@ function bank(pane) {
     columns: [plantCol(), { key: 'title', label: 'Assessment' }, { key: 'moduleId', label: 'Training', lookup: 'trainingModules' }, { key: 'method', label: 'Method' }, { key: 'passPct', label: 'Pass %' },
       { label: 'Questions', render: r => r.questions?.length || 0, exp: r => r.questions?.length || 0 }, { label: 'Status', render: r => badge(r.active === false ? 'Inactive' : 'Active'), exp: r => r.active === false ? 'Inactive' : 'Active' }],
     rowActions: canWrite('assessment') ? [{ act: 'q', icon: 'list-ol', title: 'Edit questions', show: r => r.method === 'MCQ (online)' }] : [],
+    toolbar: canWrite('assessment') ? [{ id: 'bank', label: 'Question bank upload', icon: 'upload' }] : [], onToolbar: (id, reload) => bankUpload(reload),
     onAction: (act, r, reload) => questionEditor(r, reload)
+  });
+}
+
+/** editor-shaped questions [{text, options(raw, may hold blanks), correct, marks, tr}] → what is stored: { questions, answers } */
+export function normalizeQuestions(list) {
+  const keep = q => q.options.map((o, j) => ((o || '').trim() ? j : -1)).filter(j => j >= 0);
+  const questions = list.map((q, i) => {
+    const idx = keep(q), trs = {};
+    for (const [c, v] of Object.entries(q.tr || {})) if ((v.text || '').trim() || (v.options || []).some(x => (x || '').trim())) trs[c] = { text: (v.text || '').trim(), options: idx.map(j => (v.options?.[j] || '').trim()) };
+    return { id: 'q' + (i + 1), text: q.text.trim(), options: idx.map(j => q.options[j].trim()), marks: q.marks || 1, ...(Object.keys(trs).length ? { tr: trs } : {}) };
+  });
+  const answers = Object.fromEntries(list.map((q, i) => [questions[i].id, Math.max(0, q.options.map((o, j) => ((o || '').trim() ? j : -1)).filter(j => j >= 0).indexOf(q.correct))]));
+  return { questions, answers };
+}
+
+const QB_CODES = LANGS.map(l => l[0]).filter(c => c !== 'en');
+const QB_BASE = ['Question', 'Option 1', 'Option 2', 'Option 3', 'Option 4', 'Correct Option (1-4)', 'Marks'];
+const qbTr = cs => cs.flatMap(c => [`Question [${c}]`, ...[1, 2, 3, 4].map(j => `Option ${j} [${c}]`)]);
+const QB_SAMPLE = [['Which colour means STOP on a safety sign?', 'Green', 'Red', 'Blue', 'Yellow', 2, 1]];
+const QB_HELP = 'One row per question with 2–4 options. <b>Correct Option</b> is 1–4. Translation columns (e.g. <code>Question [hi]</code>, <code>Option 2 [gu]</code>) are optional for local-language exams – keep the same option order as English. Delete the sample row first.';
+
+/** "Question bank upload" button on the assessments list: pick an MCQ assessment, upload the Excel, it is saved straight away */
+async function bankUpload(reload) {
+  const mcq = (await list('assessments', [], { shared: true })).filter(a => a.method === 'MCQ (online)' && a.active !== false);
+  if (!mcq.length) return toast('First create an assessment with method “MCQ (online)” (+ Add), then upload its questions.', 'error');
+  bulkUpload({
+    title: 'Question bank', name: 'question_bank', head: [...QB_BASE, ...qbTr(QB_CODES)], sample: QB_SAMPLE, optionalCols: qbTr(QB_CODES), help: QB_HELP + ' Questions are saved immediately.',
+    select: { label: 'Assessment', options: mcq.map(a => ({ v: a.id, l: `${a.title} (${a.questions?.length || 0} questions)` })) },
+    choices: [{ v: 'append', l: 'Add to existing questions' }, { v: 'replace', l: 'Replace all existing questions' }],
+    parse: rows => parseQuestionRows(rows, QB_CODES),
+    commit: async (ops, choice, _m, id) => {
+      const a = mcq.find(x => x.id === id), key = (await getOne('assessmentKeys', id))?.answers || {};
+      const existing = choice === 'replace' ? [] : (a.questions || []).map(q => ({ ...q, correct: key[q.id] ?? 0 }));
+      const { questions, answers } = normalizeQuestions([...existing, ...ops]);
+      await save('assessments', id, { questions, questionCount: questions.length }, { label: a.title });
+      await setDoc(doc(db, 'assessmentKeys', id), { plantId: a.plantId, answers, updatedAt: serverTimestamp() });
+    },
+    doneMsg: n => `${n} question(s) saved`, onDone: reload
   });
 }
 
@@ -91,10 +130,7 @@ async function questionEditor(a, reload) {
   $('#qs', m.el).onclick = e => { const d = e.target.closest('[data-del]'); if (d && lang === 'en') { sync(); qs.splice(Number(d.dataset.del), 1); draw(); } };
   $('#addq', m.el).onclick = () => { sync(); qs.push({ text: '', options: ['', '', '', ''], marks: 1, correct: 0 }); draw(); };
   // ----- Excel bulk upload / export (columns: Question, Option 1–4, Correct Option, Marks + "Question [hi]" / "Option 1 [hi]" … per language) -----
-  const codes = LANGS.map(l => l[0]).filter(c => c !== 'en'), opt4 = q => [0, 1, 2, 3].map(j => q.options?.[j] || '');
-  const trCols = cs => cs.flatMap(c => [`Question [${c}]`, ...[1, 2, 3, 4].map(j => `Option ${j} [${c}]`)]);
-  const BASE = ['Question', 'Option 1', 'Option 2', 'Option 3', 'Option 4', 'Correct Option (1-4)', 'Marks'];
-  const qSample = [['Which colour means STOP on a safety sign?', 'Green', 'Red', 'Blue', 'Yellow', 2, 1]];
+  const codes = QB_CODES, opt4 = q => [0, 1, 2, 3].map(j => q.options?.[j] || ''), trCols = qbTr, BASE = QB_BASE, qSample = QB_SAMPLE;
   $('#qtpl', m.el).onclick = () => downloadTemplate('question_bank', [...BASE, ...trCols(codes)], qSample);
   $('#qxl', m.el).onclick = () => {
     sync(); const used = codes.filter(c => qs.some(q => q.tr?.[c]?.text));
@@ -106,7 +142,7 @@ async function questionEditor(a, reload) {
   };
   $('#qbulk', m.el).onclick = () => bulkUpload({
     title: 'Question bank', name: 'question_bank', head: [...BASE, ...trCols(codes)], sample: qSample, optionalCols: trCols(codes), choices: [{ v: 'append', l: 'Add to existing questions' }, { v: 'replace', l: 'Replace all existing questions' }],
-    help: 'One row per question with 2–4 options. <b>Correct Option</b> is 1–4. Translation columns (e.g. <code>Question [hi]</code>, <code>Option 2 [gu]</code>) are optional – keep the same option order as English. Delete the sample row. Loaded questions appear in the editor for review; nothing is saved until you press <b>Save questions</b>.',
+    help: QB_HELP + ' Loaded questions appear in the editor for review; nothing is saved until you press <b>Save questions</b>.',
     parse: rows => parseQuestionRows(rows, codes),
     commit: async (ops, choice) => { sync(); if (choice === 'replace') qs.length = 0; ops.forEach(q => qs.push(q)); lang = 'en'; $('#qlang', m.el).value = 'en'; draw(); },
     doneMsg: n => `${n} question(s) loaded into the editor – review them and press “Save questions”`
@@ -115,13 +151,7 @@ async function questionEditor(a, reload) {
     sync();
     const clean = qs.filter(q => q.text.trim());
     if (clean.some(q => q.options.filter(o => o.trim()).length < 2)) return toast('Each question needs at least two options', 'error');
-    const keep = q => q.options.map((o, j) => (o.trim() ? j : -1)).filter(j => j >= 0);
-    const questions = clean.map((q, i) => {
-      const idx = keep(q), trs = {};
-      for (const [c, v] of Object.entries(q.tr || {})) if ((v.text || '').trim() || (v.options || []).some(x => (x || '').trim())) trs[c] = { text: (v.text || '').trim(), options: idx.map(j => (v.options?.[j] || '').trim()) };
-      return { id: 'q' + (i + 1), text: q.text.trim(), options: idx.map(j => q.options[j].trim()), marks: q.marks, ...(Object.keys(trs).length ? { tr: trs } : {}) };
-    });
-    const answers = Object.fromEntries(clean.map((q, i) => [questions[i].id, Math.max(0, keep(q).indexOf(q.correct))]));
+    const { questions, answers } = normalizeQuestions(clean);
     try {
       await save('assessments', a.id, { questions, questionCount: questions.length }, { label: a.title });
       await setDoc(doc(db, 'assessmentKeys', a.id), { plantId: a.plantId, answers, updatedAt: serverTimestamp() });

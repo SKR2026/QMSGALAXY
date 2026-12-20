@@ -90,7 +90,7 @@ const fromOf = c => `"${(c.fromName || 'DOJO 2.0').replace(/["\r\n]/g, '')}" <${
 exports.getGmailConfig = onCall(async req => {
   await caller(req, ['superAdmin']);
   const s = await db.doc('mailConfig/gmail').get(), c = s.exists ? s.data() : {};
-  return { user: c.user || '', fromName: c.fromName || 'DOJO 2.0', hasPassword: !!c.pass, updatedAt: c.updatedAt ? c.updatedAt.toMillis() : null };
+  return { user: c.user || '', fromName: c.fromName || 'DOJO 2.0', hasPassword: !!c.pass, updatedAt: c.updatedAt?.toMillis?.() ?? null };
 });
 
 exports.saveGmailConfig = onCall(async req => {
