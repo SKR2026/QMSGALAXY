@@ -1,6 +1,7 @@
 // Sign-in view (lives inside index.html so the address bar never changes)
 import { auth, signInWithEmailAndPassword, sendPasswordResetEmail } from './fb.js';
 import { APP_VERSION } from './version.js';
+import { pendingExam } from './examqr.js';
 import { cachedLogo, fetchLogo, applyLogo } from './brand.js';
 const $ = s => document.querySelector(s);
 const msg = (text, kind = 'danger') => { const m = $('#msg'); m.className = `alert alert-${kind}`; m.textContent = text; };
@@ -9,6 +10,7 @@ let wired = false;
 export function showLogin(reason) {
   $('#boot')?.classList.add('d-none'); $('#app').classList.add('d-none'); $('#login-view').classList.remove('d-none');
   applyLogo(cachedLogo()); fetchLogo().then(applyLogo);
+  if (pendingExam() && reason !== 'inactive') msg('Please sign in to start your exam.', 'info');
   if (reason === 'inactive') msg('Your account is inactive or not registered. Contact your administrator.', 'warning');
   if (wired) return; wired = true;
   $('#ver').textContent = APP_VERSION;

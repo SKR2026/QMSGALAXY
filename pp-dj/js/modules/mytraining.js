@@ -6,6 +6,7 @@ import { isOverdue, isOpen, today, addDays, skillCells, OPEN } from '../calc.js'
 import { effStatus } from '../lib/assign.js';
 import { makeCertificate } from '../certpdf.js';
 import { buildCard, mountCard } from '../lib/skillcard.js';
+import { pendingExam, clearPendingExam } from '../examqr.js';
 import { tx, examLang, setExamLang, LANGS, langName } from '../i18n.js';
 
 export async function render(root) {
@@ -45,6 +46,13 @@ export async function render(root) {
   $('#mt', root).onclick = e => { const a = e.target.closest('[data-t]'); if (a) { e.preventDefault(); show(a.dataset.t); } };
   const ack = async a => { await save('trainingAssignments', a.id, { ackAt: new Date().toISOString() }, { label: a.moduleName }); toast('Acknowledged'); render(root); };
   show('open');
+  const wanted = pendingExam();                       // opened by scanning an exam QR code
+  if (wanted) {
+    clearPendingExam();
+    const hit = open.map(a => [a, assess(a)]).find(([, x]) => x?.id === wanted);
+    if (hit) takeQuiz(hit[0], hit[1]);
+    else root.insertAdjacentHTML('afterbegin', '<div class="alert alert-warning alert-dismissible">The exam you scanned is not pending for you (it may not be assigned to you, already passed, or closed). Please contact your trainer.<button class="btn-close" data-bs-dismiss="alert"></button></div>');
+  }
 
   function takeQuiz(a, as) {
     // exam language: English + every language in which at least one question has been translated by the trainer

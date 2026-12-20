@@ -241,7 +241,7 @@ function manpower(body, c) {
   body.innerHTML = `<div class="d-flex flex-wrap align-items-center mb-2">${sw}${pillNav([['mon', 'Monitoring dashboard'], ['wf', 'Workforce analytics'], ['fc', 'Forecasting & hiring alert']], mpTab, 'data-mp')}<span class="small text-muted ms-auto">Snapshot month: <b>${cur ? monLbl(cur) : 'no data'}</b> · inputs are maintained under Manpower Planning</span></div><div id="mpb"></div>`;
   body.firstElementChild.onclick = e => {
     const t = e.target.closest('[data-mp]'); if (t) { e.preventDefault(); mpTab = t.dataset.mp; draw(); return; }
-    const p = e.target.closest('[data-p]'); if (p) { const s = document.getElementById('plant-sel'); if (s) { s.value = p.dataset.p; s.dispatchEvent(new Event('change')); } }
+    const p = e.target.closest('[data-p]'); if (p) { window.dispatchEvent(new CustomEvent('dojo:plant', { detail: p.dataset.p })); }
   };
   const box = $('#mpb', body);
   if (!D.mp.length && !D.abs.length && !D.attr.length) { box.innerHTML = '<div class="alert alert-info">No manpower data yet. Enter requirement/availability, absenteeism, attrition and production volume under <b>Manpower Planning</b>.</div>'; return; }

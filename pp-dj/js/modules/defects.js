@@ -1,6 +1,6 @@
 // Defect-Based Learning: capture learning from customer defects / internal rejections and link it to training
 import { crudPage, plantField, plantCol } from '../crud.js';
-import { ref, opts, canWrite, activePlant, myPlant, isSuper, state, nm } from '../state.js';
+import { ref, opts, canWrite, activePlant, myPlant, isSuper, state, nm, periodYear } from '../state.js';
 import { list, getOne, batchWrite, save } from '../data.js';
 import { $, esc, openForm, toast, badge, fmtDate } from '../ui.js';
 import { today, addDays, MONTHS, monthKeys, mkey, groupBy, defectImplemented } from '../calc.js';
@@ -27,12 +27,12 @@ const fields = () => [
 export async function render(root) {
   root.innerHTML = `<div class="row g-3 mb-3">
     <div class="col-lg-4"><div class="panel"><h6>Top 5 recurring defects</h6><div class="chart-box"><canvas id="d1"></canvas></div></div></div>
-    <div class="col-lg-4"><div class="panel"><h6>Customer defect vs internal rejection trend (${state.year})</h6><div class="chart-box"><canvas id="d2"></canvas></div></div></div>
+    <div class="col-lg-4"><div class="panel"><h6>Customer defect vs internal rejection trend (${periodYear()})</h6><div class="chart-box"><canvas id="d2"></canvas></div></div></div>
     <div class="col-lg-4"><div class="panel"><h6>Learning identified vs implemented</h6><div class="chart-box"><canvas id="d3"></canvas></div></div></div>
     <div class="col-12"><div class="panel"><h6>Defect-learning examples – last month</h6><div id="ex" class="row g-2"></div></div></div></div><div id="dt"></div>`;
   let byDefect = new Map();
   const draw = rows => {
-    const yr = rows.filter(r => (r.date || '').startsWith(state.year)), ks = monthKeys(state.year);
+    const yr = rows.filter(r => (r.date || '').startsWith(periodYear())), ks = monthKeys(periodYear());
     const rec = [...groupBy(rows, r => (r.description || '').toLowerCase().trim().slice(0, 50)).entries()].sort((a, b) => b[1].length - a[1].length).slice(0, 5);
     mk('d1', { type: 'bar', data: { labels: rec.map(([k]) => k.slice(0, 22) || '—'), datasets: [{ label: 'Occurrences', data: rec.map(([, v]) => v.length), backgroundColor: '#0b3c6f' }] }, options: { indexAxis: 'y', plugins: { legend: { display: false } } } });
     const tr = t => ks.map(k => yr.filter(r => r.defectType === t && mkey(r.date) === k).reduce((s, r) => s + (Number(r.qty) || 1), 0));
@@ -42,7 +42,7 @@ export async function render(root) {
     const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); const lm = d.toISOString().slice(0, 7), ex = rows.filter(r => mkey(r.date) === lm && r.learning).slice(0, 6);
     $('#ex', root).innerHTML = ex.length ? ex.map(r => `<div class="col-md-4"><div class="border rounded p-2 h-100"><div class="small text-muted">${fmtDate(r.date)} · ${esc(nm('departments', r.departmentId))} · ${esc(r.process || '')}</div><div><b>${esc((r.description || '').slice(0, 90))}</b></div><div class="small">📘 ${esc((r.learning || '').slice(0, 140))}</div></div></div>`).join('') : '<div class="text-muted">No defect learning recorded last month.</div>';
   };
-  crudPage($('#dt', root), {
+  crudPage($('#dt', root), { dateKey: 'date',
     collection: 'defectLearning', title: 'Defect learning register', single: 'defect', write: canWrite('defects'), formSize: 'xl', exportName: 'defect_learning', fields, defaults: { date: today(), trainingStatus: 'Not Required', effectiveness: 'Pending', qty: 1 },
     load: async () => {
       const [rows, asg] = await Promise.all([list('defectLearning'), list('trainingAssignments')]); byDefect = groupBy(asg.filter(a => a.defectId), a => a.defectId);

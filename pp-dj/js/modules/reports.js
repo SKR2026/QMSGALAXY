@@ -1,5 +1,5 @@
 // Reports: 18 standard reports, common filters, Excel / PDF / print export
-import { ref, state, isSuper, opts, nm, plantName, plantOpts, activePlant, levelName, levelLabel } from '../state.js';
+import { ref, state, isSuper, opts, nm, plantName, plantOpts, activePlant, levelName, levelLabel, periodYear } from '../state.js';
 import { list } from '../data.js';
 import { $, esc, tableView, spinner, toast } from '../ui.js';
 import { today, pct, sum, inPeriod, isOpen, isOverdue, isPending, groupBy, skillCells, defectImplemented, MONTHS, monthKeys, EFF_AREAS, improvement } from '../calc.js';
@@ -28,7 +28,7 @@ const REPORTS = [
   } },
   { name: '3. Existing Employee Training Report', needs: ['asg'], date: 'dueDate', build: D => ({ cols: asgCols(), rows: asgBase(D).filter(a => a.type !== 'newJoiner') }) },
   { name: '4. Monthly Training Plan vs Actual', needs: ['plans'], date: 'plannedDate', build: D => ({ cols: [...plantC(), C('ID', r => r.trainingId), C('Title', r => r.title), C('Category', cat), C('Dept', dept), C('Planned date', r => r.plannedDate), C('Actual date', r => r.actualDate || ''), C('Delay (days)', r => r.actualDate ? Math.round((new Date(r.actualDate) - new Date(r.plannedDate)) / 864e5) : (r.plannedDate < today() && r.status !== 'Cancelled' ? Math.round((new Date(today()) - new Date(r.plannedDate)) / 864e5) : '')), C('Planned hrs', r => r.plannedDuration ?? ''), C('Actual hrs', r => r.actualDuration ?? ''), C('Target', r => r.targetCount ?? ''), C('Trained', r => r.numTrained ?? ''), C('Status', r => r.status)], rows: D.plans.filter(p => p.status !== 'Proposed') }) },
-  { name: '5. Annual Training Plan vs Actual', needs: ['plans'], date: null, build: (D, F) => { const y = F.year || state.year, pl = D.plans.filter(p => (p.plannedDate || '').startsWith(y) && !['Cancelled', 'Proposed'].includes(p.status));
+  { name: '5. Annual Training Plan vs Actual', needs: ['plans'], date: null, build: (D, F) => { const y = F.year || periodYear(), pl = D.plans.filter(p => (p.plannedDate || '').startsWith(y) && !['Cancelled', 'Proposed'].includes(p.status));
     return { cols: [C('Month', r => r.m), C('Planned', r => r.pl), C('Completed', r => r.cm), C('Achievement %', r => r.ac), C('Planned hrs', r => r.ph), C('Actual hrs', r => r.ah), C('Target employees', r => r.tg), C('Trained', r => r.tr)],
       rows: monthKeys(y).map((k, i) => { const l = pl.filter(p => p.plannedDate.startsWith(k)); return { m: `${MONTHS[i]} ${y}`, pl: l.length, cm: l.filter(p => p.status === 'Completed').length, ac: pct(l.filter(p => p.status === 'Completed').length, l.length), ph: sum(l, 'plannedDuration'), ah: sum(l, 'actualDuration'), tg: sum(l, 'targetCount'), tr: sum(l, 'numTrained') }; }) }; } },
   { name: '6. Department-wise Training Status', needs: ['asg'], date: 'dueDate', build: D => agg(asgBase(D), a => (isSuper() ? a.plantId + '|' : '') + a.departmentId, k => (isSuper() ? plantName(k.split('|')[0]) + ' – ' + nm('departments', k.split('|')[1]) : nm('departments', k)), 'Department') },
@@ -68,7 +68,7 @@ export async function render(root) {
     $('#rout', root).innerHTML = spinner('Building report…');
     try {
       const D = {}; await Promise.all(rep.needs.map(async k => { D[k] = k === 'skills' ? await list('skillMatrices', [], { shared: true }) : await list(NEED[k], [], { shared: ['assessments'].includes(NEED[k]) }); }));
-      if (!F.year && F.month !== 'ALL') F.year = String(state.year);
+      if (!F.year && F.month !== 'ALL') F.year = String(periodYear());
       const empOk = r => { if (!F.emp) return true; const id = r.employeeId ?? r.employee?.id; return id === undefined ? true : id === F.emp; };
       const ok = r => (!F.plant || !r.plantId || r.plantId === F.plant || r.plantId === 'ALL') && (!F.dept || !r.departmentId || r.departmentId === F.dept) && (!F.sec || !r.sectionId || r.sectionId === F.sec) && empOk(r) && (!F.cat || !r.categoryId || r.categoryId === F.cat);
       for (const k of Object.keys(D)) if (k !== 'skills') D[k] = D[k].filter(r => ok(k === 'employees' ? { ...r, employeeId: r.id } : r));

@@ -6,6 +6,7 @@ import { db, doc, setDoc, serverTimestamp } from '../fb.js';
 import { $, esc, openModal, toast, badge, fmtDate } from '../ui.js';
 import { OPEN } from '../calc.js';
 import { LANGS, langName } from '../i18n.js';
+import { showExamQr } from '../examqr.js';
 import { bulkUpload, downloadTemplate, numOr } from '../bulk.js';
 import { workbook, toPDF } from '../exporter.js';
 import { assignmentCols, handleAssignmentAction, assignmentActions, effStatus } from '../lib/assign.js';
@@ -24,7 +25,7 @@ export async function render(root) {
 }
 
 function pending(pane) {
-  crudPage(pane, {
+  crudPage(pane, { dateKey: 'dueDate',
     title: 'Employees awaiting assessment / reassessment', collection: 'trainingAssignments', write: false, exportName: 'pending_assessments',
     load: async () => (await list('trainingAssignments')).filter(a => OPEN.includes(a.status) && (ref.byId.trainingModules[a.moduleId]?.assessmentRequired ?? a.assessmentRequired)).sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || '')),
     columns: [plantCol(), ...assignmentCols()], rowActions: canWrite('assessment') ? assignmentActions.filter(a => ['assess', 'prog'].includes(a.act)) : [],
@@ -43,9 +44,9 @@ function bank(pane) {
       { key: 'active', label: 'Active', type: 'checkbox' }, { key: 'instructions', label: 'Instructions / criteria', type: 'textarea', col: 12 }],
     columns: [plantCol(), { key: 'title', label: 'Assessment' }, { key: 'moduleId', label: 'Training', lookup: 'trainingModules' }, { key: 'method', label: 'Method' }, { key: 'passPct', label: 'Pass %' },
       { label: 'Questions', render: r => r.questions?.length || 0, exp: r => r.questions?.length || 0 }, { label: 'Status', render: r => badge(r.active === false ? 'Inactive' : 'Active'), exp: r => r.active === false ? 'Inactive' : 'Active' }],
-    rowActions: canWrite('assessment') ? [{ act: 'q', icon: 'list-ol', title: 'Edit questions', show: r => r.method === 'MCQ (online)' }] : [],
+    rowActions: [...(canWrite('assessment') ? [{ act: 'q', icon: 'list-ol', title: 'Edit questions', show: r => r.method === 'MCQ (online)' }] : []), { act: 'qr', icon: 'qr-code', title: 'Exam QR code (scan to take exam)', show: r => r.method === 'MCQ (online)' && r.questions?.length }],
     toolbar: canWrite('assessment') ? [{ id: 'bank', label: 'Question bank upload', icon: 'upload' }] : [], onToolbar: (id, reload) => bankUpload(reload),
-    onAction: (act, r, reload) => questionEditor(r, reload)
+    onAction: (act, r, reload) => act === 'qr' ? showExamQr(r) : questionEditor(r, reload)
   });
 }
 
@@ -161,7 +162,7 @@ async function questionEditor(a, reload) {
 }
 
 function results(pane) {
-  crudPage(pane, {
+  crudPage(pane, { dateKey: 'date',
     collection: 'assessmentResults', title: 'Assessment results', write: false, pageSize: 30, exportName: 'assessment_results',
     load: async () => (await list('assessmentResults')).sort((a, b) => (b.date || '').localeCompare(a.date || '')),
     columns: [plantCol(), { label: 'Date', render: r => fmtDate(r.date), exp: r => r.date }, { key: 'employeeCode', label: 'Code' }, { key: 'employeeName', label: 'Employee' }, { key: 'moduleName', label: 'Training' }, { key: 'method', label: 'Method' },

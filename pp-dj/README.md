@@ -148,3 +148,9 @@ Acceptance checklist (manual, on your project): two plants + two Plant Admins (c
 The app UI stays in English. For local employees, questions can carry translations (Hindi, Gujarati, Marathi, Tamil, Telugu, Kannada): use the *Editing language* box in the question editor, or add columns like `Question [hi]`, `Option 2 [gu]` to the bulk-upload Excel. Employees pick the exam language inside the exam window; the exam labels there are translated too (please have a native speaker review them).
 
 Bulk upload: Competency Assessment → Assessments & Question Bank → **Question bank upload** (choose assessment, Template, upload, add/replace; saved immediately).
+
+## Plant / Year / Month pills
+A pill bar under the top bar replaces the plant drop-down. Super Admin sees *All Plants* plus one pill per plant; other roles see their own plant. On dated pages (Planning, Existing Employee Training, Competency Assessment, Effectiveness, Defect Learning) the Year and Month pills filter the rows. Dashboard, Reports and Calendar keep their own period controls.
+
+## Exam QR code
+Competency Assessment → Assessments & Question Bank → QR icon on an MCQ assessment: shows the QR, copy link, print poster, download PNG. A worker scans it, signs in, and the exam opens directly (only if it is pending for them). The link is `https://<your-site>/pp-dj/?exam=<assessmentId>`; the address bar is cleaned right after it is read. `npm run test:period` covers this.

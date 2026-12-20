@@ -1,5 +1,8 @@
 // App shell: auth guard, sidebar, header and in-memory page router (the address bar never changes)
 import { auth, onAuthStateChanged, signOut, EmailAuthProvider, reauthenticateWithCredential, updatePassword } from './fb.js';
+import { renderFilterBar } from './filterbar.js';
+import { captureExamLink, pendingExam, clearPendingExam } from './examqr.js';
+captureExamLink();
 import { state, MENU, canView, isSuper, isEmployee, plantOpts, ROLES, plantName, myPlant } from './state.js';
 import { getOne, loadRef } from './data.js';
 import { $, esc, spinner, toast, openModal, confirmBox } from './ui.js';
@@ -24,10 +27,6 @@ function shell() {
   $('#user-box').innerHTML = `<div class="d-flex align-items-center gap-2 justify-content-center justify-content-lg-start" title="${esc(p.name)} – ${esc(ROLES[p.role])}"><span class="avatar flex-shrink-0">${esc((p.name || '?').trim().charAt(0).toUpperCase())}</span><div class="uname text-truncate"><div class="fw-semibold text-truncate">${esc(p.name)}</div><div class="small text-white-50">${esc(ROLES[p.role])}</div></div></div>`;
   $('#user-box').insertAdjacentHTML('beforeend', `<div class="uname small text-white-50 mt-2" style="font-size:.65rem">${esc(APP_VERSION)}</div>`);
   applyLogo(cachedLogo()); fetchLogo().then(applyLogo);
-  $('#plant-box').innerHTML = isSuper()
-    ? `<i class="bi bi-building me-1"></i><select id="plant-sel" class="form-select form-select-sm d-inline-block w-auto"><option value="ALL">All Plants (Consolidated)</option>${plantOpts().map(o => `<option value="${esc(o.v)}">${esc(o.l)}</option>`).join('')}</select>`
-    : `<i class="bi bi-building me-1"></i><strong>${esc(plantName(myPlant()))}</strong>`;
-  if (isSuper()) $('#plant-sel').onchange = e => { state.plantFilter = e.target.value; route(); };
   $('#logout').onclick = async () => { if (await confirmBox('Sign out of DOJO 2.0?', { okLabel: 'Sign out' })) signOut(auth).then(() => location.reload()); };   // reload = clean state; the address stays as it is
   $('#chpw').onclick = changePassword;
   $('#toggle').onclick = () => { document.body.classList.toggle('sidebar-collapsed'); if (innerWidth >= 900) { try { localStorage.setItem('dojo_sb', document.body.classList.contains('sidebar-collapsed') ? '1' : '0'); } catch { } } };
@@ -65,6 +64,7 @@ function changePassword() {
 let page = null;
 const saved = () => { try { return sessionStorage.getItem('dojo_page') || ''; } catch { return ''; } };
 function go(id) { page = id; try { sessionStorage.setItem('dojo_page', id); } catch { } route(); }
+addEventListener('dojo:plant', e => { state.plantFilter = e.detail; route(); });
 addEventListener('dojo:navigate', e => go(e.detail));
 document.addEventListener('click', e => { if (e.target.closest?.('a[href="#"]')) e.preventDefault(); });   // empty links must never touch the address
 
@@ -76,6 +76,7 @@ async function route() {
   page = id;
   document.querySelectorAll('#sidebar-menu .nav-link').forEach(a => a.classList.toggle('active', a.dataset.id === id));
   $('#page-title').textContent = MENU.find(m => m.id === id)?.label || '';
+  renderFilterBar($('#filter-bar'), id, () => route());
   const view = $('#view'); view.innerHTML = spinner();
   try { current = await import(`./modules/${id}.js`); await current.render(view); }
   catch (e) { console.error(e); view.innerHTML = `<div class="alert alert-danger"><b>Could not load this page.</b><br>${esc(e.message)}</div>`; }
@@ -88,7 +89,9 @@ onAuthStateChanged(auth, async user => {
     if (!state.profile || state.profile.active !== true) { await signOut(auth); showLogin('inactive'); return; }
     await loadRef();
     if (!isSuper() && ref_plantInactive()) { await signOut(auth); showLogin('inactive'); return; }
-    shell(); route();
+    shell();
+    if (pendingExam()) { if (isEmployee()) page = 'mytraining'; else { clearPendingExam(); toast('Exam links are for employees. Sign in with an employee login to take the exam.', 'error'); } }
+    route();
     $('#login-view').classList.add('d-none'); $('#app').classList.remove('d-none'); $('#boot').remove();
   } catch (e) {
     console.error(e); $('#boot').classList.remove('d-none'); $('#boot').innerHTML = `<div class="alert alert-danger m-4">Failed to start: ${esc(e.message)}<br><a href="./">Reload</a></div>`;

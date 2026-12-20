@@ -8,7 +8,7 @@ import { plantCol as pc } from '../crud.js';
 
 export async function render(root) {
   const write = canWrite('existing');
-  crudPage(root, {
+  crudPage(root, { dateKey: 'dueDate',
     title: 'Existing Employee Training', collection: 'trainingAssignments', write: false, exportName: 'existing_employee_training', pageSize: 30,
     load: async () => (await list('trainingAssignments')).filter(a => a.type !== 'newJoiner' && a.type !== 'learning').sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || '')),
     columns: [plantCol(), ...assignmentCols().filter(c => c.label !== 'Stage'), { key: 'categoryId', label: 'Category', lookup: 'trainingCategories' }, { key: 'trainerName', label: 'Trainer' }],

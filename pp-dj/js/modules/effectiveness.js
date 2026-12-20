@@ -38,7 +38,7 @@ export async function render(root) {
     const lbl = EFF_AREAS.map(a => a.label), data = EFF_AREAS.map(a => { const v = rows.map(r => improvement(r, a)).filter(x => x !== null); return v.length ? Math.round(10 * v.reduce((s, x) => s + x, 0) / v.length) / 10 : 0; });
     chart?.destroy(); chart = new Chart($('#ec', root), { type: 'bar', data: { labels: lbl, datasets: [{ label: 'Avg improvement %', data, backgroundColor: data.map(v => v >= 0 ? '#2f80ed' : '#eb5757') }] }, options: { maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { title: { display: true, text: '% improvement' } } } } });
   };
-  crudPage($('#et', root), {
+  crudPage($('#et', root), { dateKey: 'reviewDate',
     collection: 'effectivenessReviews', title: 'Effectiveness reviews', single: 'effectiveness review', write: canWrite('effectiveness'), formSize: 'xl', exportName: 'training_effectiveness', fields,
     defaults: { reviewDate: today() },
     load: async () => { const r = (await list('effectivenessReviews')).sort((a, b) => (b.reviewDate || '').localeCompare(a.reviewDate || '')); draw(r); return r; },

@@ -39,7 +39,7 @@ export async function render(root) {
     const card = (l, v, c = '') => `<div class="col-6 col-md-3"><div class="kpi ${c}"><div class="v">${v}</div><div class="l">${l}</div></div></div>`;
     $('#psum', root).innerHTML = card('Planned', live.length) + card('Completed (actual)', done.length, 'good') + card('Achievement %', pct(done.length, live.length) + '%') + card('Delayed / not done', late.length, late.length ? 'bad' : 'good');
   };
-  crudPage($('#ptbl', root), {
+  crudPage($('#ptbl', root), { dateKey: 'plannedDate',
     collection: 'trainingPlans', title: 'Training Plans', single: 'training plan', write, formSize: 'xl', exportName: 'training_plans', pageSize: 20, fields,
     defaults: { status: 'Planned', plannedDate: today(), targetCount: 0, numTrained: 0 },
     load: async () => { const r = (await list('trainingPlans')).sort((a, b) => (a.plannedDate || '').localeCompare(b.plannedDate || '')); summary(r); return r; },

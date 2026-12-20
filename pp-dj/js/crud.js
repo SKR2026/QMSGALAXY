@@ -1,6 +1,6 @@
 // Generic, config-driven list + add/edit/delete page used by most modules
 import { list, save, remove } from './data.js';
-import { state, isSuper, plantOpts, nm, plantName } from './state.js';
+import { state, isSuper, plantOpts, nm, plantName, inSelPeriod } from './state.js';
 import { $, esc, openForm, tableView, toast, confirmBox, btn } from './ui.js';
 import { toExcel, toPDF } from './exporter.js';
 import { bulkUpload, downloadTemplate } from './bulk.js';
@@ -26,6 +26,7 @@ export function crudPage(root, cfg) {
   const tbl = $('[data-tbl]', root); let view;
   const fieldsFor = existing => (typeof cfg.fields === 'function' ? cfg.fields(existing) : cfg.fields);
   const filtered = () => S.rows.filter(r =>
+    (!cfg.dateKey || inSelPeriod(r[cfg.dateKey])) &&
     (cfg.filters || []).every((f, i) => !S.f[i] || String(f.get ? f.get(r) : r[f.key]) === S.f[i]) &&
     (!S.q || cols.some(c => String(c.exp ? c.exp(r) : c.render ? c.render(r) : r[c.key]).replace(/<[^>]+>/g, '').toLowerCase().includes(S.q))));
   const draw = () => {

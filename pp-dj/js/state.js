@@ -14,6 +14,13 @@ export const ref = {                        // reference data (small collections
 export const ROLES = {
   superAdmin: 'Super Admin', plantAdmin: 'Plant Admin', deptHead: 'Department Head', trainer: 'Trainer', employee: 'Employee'
 };
+/** selected Year/Month pills ('ALL' = no restriction) applied to a yyyy-mm-dd date; undated rows only pass when nothing is selected */
+export function inSelPeriod(d) {
+  if (state.year === 'ALL' && state.month === 'ALL') return true;
+  const s = String(d || ''); if (!/^\d{4}-\d{2}/.test(s)) return false;
+  return (state.year === 'ALL' || s.slice(0, 4) === String(state.year)) && (state.month === 'ALL' || s.slice(5, 7) === String(state.month).padStart(2, '0'));
+}
+export const periodYear = () => (state.year === 'ALL' ? new Date().getFullYear() : state.year);
 export const role = () => state.profile?.role;
 export const isSuper = () => role() === 'superAdmin';
 export const isEmployee = () => role() === 'employee';
