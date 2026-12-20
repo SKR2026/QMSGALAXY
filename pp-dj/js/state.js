@@ -45,10 +45,10 @@ export const MENU = [
   { id: 'defects', label: 'Defect-Based Learning', icon: 'bug', view: [S, P, H, T], write: [S, P, H, T] },
   { id: 'manpower', label: 'Manpower Planning', icon: 'diagram-3', view: [S, P, H], write: [S, P] },
   { id: 'reports', label: 'Reports', icon: 'file-earmark-bar-graph', view: [S, P, H, T], write: [] },
-  { id: 'notifications', label: 'Notifications', icon: 'bell', view: [S, P], write: [S] },
+  { id: 'notifications', label: 'Notifications', icon: 'bell', view: [S], write: [S] },
   { id: 'master', label: 'Master Settings', icon: 'sliders', view: [S], write: [S] },
   { id: 'users', label: 'User Management', icon: 'shield-lock', view: [S, P], write: [S, P] },
-  { id: 'audit', label: 'Audit Trail', icon: 'journal-text', view: [S, P], write: [] }
+  { id: 'audit', label: 'Audit Trail', icon: 'journal-text', view: [S], write: [] }
 ];
 export const canView = id => !!MENU.find(m => m.id === id)?.view.includes(role());
 export const canWrite = id => !!MENU.find(m => m.id === id)?.write.includes(role());
