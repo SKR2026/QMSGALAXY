@@ -90,5 +90,11 @@ const rej = (p, re) => assert.rejects(p, e => re.test(e.message));
     assert.deepStrictEqual(await F.manageUser({ auth: { uid: 'sa' }, data: { action: 'delete', uid: 'u9' } }), { ok: true });
     assert.ok(!store.has('users/u9')); assert.deepStrictEqual(deletedAuth, ['u9']); assert.ok(store.get('employees/P1__E001'));
   });
+  await T('certificate QR: verify shows genuine / pending, never unknown ids', async () => {
+    set('certificates/C1', { plantId: 'P1', employeeName: 'Ravi Kumar', employeeCode: 'E001', moduleName: 'Safety', score: 100, completedDate: '2026-12-20', status: 'Issued', certNo: 'P1/2026/ABC' });
+    set('certificates/C2', { plantId: 'P1', employeeName: 'Sita', employeeCode: 'E002', moduleName: 'Safety', status: 'Pending Approval', certNo: '' });
+    const a = await F.certVerify({ data: { id: 'C1' } }); assert.strictEqual(a.valid, true); assert.strictEqual(a.plant, 'Plant One'); assert.strictEqual(a.certNo, 'P1/2026/ABC');
+    assert.strictEqual((await F.certVerify({ data: { id: 'C2' } })).valid, false); await rej(F.certVerify({ data: { id: 'nope' } }), /not found/); await rej(F.certVerify({ data: { id: '' } }), /not found/);
+  });
   console.log(`${n} public exam / top management / user delete tests passed`);
 })().catch(e => { console.error(e); process.exit(1); });

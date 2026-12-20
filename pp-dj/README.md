@@ -162,3 +162,6 @@ Competency Assessment → Assessments & Question Bank → QR icon on an MCQ asse
 - **Switches**: Master Settings → Branding → *Public access* turns the no-sign-in exam and the Top Management tab on/off.
 - **Delete user**: User Management → trash icon (Super Admin only; the employee record and history are kept).
 - After updating `functions/` and `firestore.rules`, deploy them (`firebase deploy --only functions,firestore --project skr-dj`).
+
+## Certificate design
+`js/certpdf.js` draws the PDF: blue header band with your company logo (Master Settings → Branding), details grid, score / pass-mark / result band, seal, signature lines and a **verification QR**. Scanning the QR opens the app's public "Certificate verification" page (`?verify=<certificate id>` → `certVerify` function) which shows whether the certificate is genuine or still pending approval.

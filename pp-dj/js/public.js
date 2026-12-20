@@ -120,3 +120,16 @@ export async function topMgmtView(root) {
   };
   await load();
 }
+
+// =========================================================== CERTIFICATE VERIFY (QR on the certificate)
+export async function verifyView(root, id, onClose) {
+  root.innerHTML = '<div class="text-center py-5"><div class="spinner-border text-primary"></div></div>';
+  try {
+    const c = await callFn('certVerify', { id }), row = (l, v) => v ? `<tr><th class="text-muted fw-normal" style="width:40%">${l}</th><td class="fw-semibold">${esc(v)}</td></tr>` : '';
+    root.innerHTML = `<div class="mx-auto" style="max-width:520px"><div class="text-center mb-3"><i class="bi bi-${c.valid ? 'patch-check-fill text-success' : 'hourglass-split text-warning'} display-3"></i>
+      <h4 class="mt-2">${c.valid ? 'Genuine certificate' : 'Certificate pending approval'}</h4><div class="text-muted">${c.valid ? 'This certificate was issued through DOJO 2.0.' : 'The assessment is recorded, but the certificate has not been approved yet.'}</div></div>
+      <div class="panel"><table class="table table-sm mb-0">${row('Name', c.employeeName)}${row('Employee code', c.employeeCode)}${row('Plant', c.plant)}${row('Training', c.moduleName)}${row('Score', c.score != null ? c.score + '%' : '')}${row('Completed on', c.completedDate)}${row('Certificate no.', c.certNo)}</table></div>
+      <div class="text-center mt-3"><button class="btn btn-outline-secondary" id="vc">Close</button></div></div>`;
+  } catch (e) { root.innerHTML = `<div class="mx-auto" style="max-width:480px">${err(e.message)}<div class="text-center"><button class="btn btn-outline-secondary" id="vc">Close</button></div></div>`; }
+  root.querySelector('#vc').onclick = onClose;
+}

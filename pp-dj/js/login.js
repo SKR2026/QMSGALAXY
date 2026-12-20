@@ -1,8 +1,8 @@
 // Sign-in view (lives inside index.html so the address bar never changes)
 import { auth, signInWithEmailAndPassword, sendPasswordResetEmail } from './fb.js';
 import { APP_VERSION } from './version.js';
-import { pendingExam, clearPendingExam } from './examqr.js';
-import { examFlow, topMgmtView } from './public.js';
+import { pendingExam, clearPendingExam, clearPendingVerify } from './examqr.js';
+import { examFlow, topMgmtView, verifyView } from './public.js';
 import { cachedLogo, fetchLogo, applyLogo } from './brand.js';
 const $ = s => document.querySelector(s);
 const msg = (text, kind = 'danger') => { const m = $('#msg'); m.className = `alert alert-${kind}`; m.textContent = text; };
@@ -12,9 +12,10 @@ let wired = false;
 export function openPublic(kind, { examId } = {}) {
   $('#boot')?.classList.add('d-none'); $('#app').classList.add('d-none'); $('#login-view').classList.add('d-none'); $('#public-view').classList.remove('d-none');
   applyLogo(cachedLogo()); fetchLogo().then(applyLogo);
-  const body = $('#pub-body'), back = $('#pub-back'); back.classList.toggle('d-none', kind === 'exam');
+  const body = $('#pub-body'), back = $('#pub-back'); back.classList.toggle('d-none', kind !== 'topmgmt');
   back.onclick = () => { $('#public-view').classList.add('d-none'); showLogin(); };
   if (kind === 'exam') { $('#pub-title').textContent = 'Online exam'; examFlow(body, { examId, onFinish: () => { clearPendingExam(); location.reload(); } }); }
+  else if (kind === 'verify') { $('#pub-title').textContent = 'Certificate verification'; verifyView(body, examId, () => { clearPendingVerify(); location.reload(); }); }
   else { $('#pub-title').textContent = 'Top Management dashboard'; topMgmtView(body); }
 }
 

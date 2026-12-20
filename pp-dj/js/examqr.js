@@ -2,7 +2,7 @@
 import qrcode from './vendor/qrcode.js';
 import { openModal, esc, toast } from './ui.js';
 
-const KEY = 'dojo_exam';
+const KEY = 'dojo_exam', VKEY = 'dojo_verify';
 /** clean base address (no query, no file name) – the same fixed address the app always uses */
 export const baseUrl = () => location.origin + location.pathname.replace(/[^/]*$/, '');
 export const examUrl = id => `${baseUrl()}?exam=${encodeURIComponent(id)}`;
@@ -16,13 +16,16 @@ export function qrSvg(text, cell = 6) {
 /** Called once at start-up: remember ?exam=<id> from a scanned QR and remove it from the address bar */
 export function captureExamLink() {
   try {
-    const id = new URLSearchParams(location.search).get('exam');
-    if (!id) return;
-    sessionStorage.setItem(KEY, id);
+    const q = new URLSearchParams(location.search), id = q.get('exam'), vf = q.get('verify');
+    if (!id && !vf) return;
+    if (id) sessionStorage.setItem(KEY, id);
+    if (vf) sessionStorage.setItem(VKEY, vf);
     history.replaceState(null, '', location.pathname);
   } catch { }
 }
 export const pendingExam = () => { try { return sessionStorage.getItem(KEY) || ''; } catch { return ''; } };
+export const pendingVerify = () => { try { return sessionStorage.getItem(VKEY) || ''; } catch { return ''; } };
+export const clearPendingVerify = () => { try { sessionStorage.removeItem(VKEY); } catch { } };
 export const clearPendingExam = () => { try { sessionStorage.removeItem(KEY); } catch { } };
 
 /** PNG poster (title + QR + instructions) drawn on a canvas, for download */

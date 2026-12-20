@@ -52,7 +52,29 @@ async function commit(ops) { for (let i = 0; i < ops.length; i += 400) { const b
 // ---------------------------------------------------------------- notifications
 const noticeCfg = (S, type) => ({ enabled: true, ...DEFAULT_NOTICES[type], ...(S.notif.types?.[type] || {}) });
 const emailOk = e => typeof e === 'string' && /^\S+@\S+\.\S+$/.test(e);
-const wrap = (title, html) => `<div style="font-family:Arial,sans-serif;max-width:620px"><div style="background:#0b3c6f;color:#fff;padding:12px 18px;font-size:16px"><b>DOJO 2.0</b> – ${title}</div><div style="padding:16px;border:1px solid #dde4ee">${html}</div><div style="color:#888;font-size:11px;padding:8px">Automated message from the DOJO 2.0 Training Management System.</div></div>`;
+// ---- e-mail template: rounded card, coloured header per notification type, styled lists, "Open DOJO" button (inline CSS so Gmail/Outlook keep it)
+const APP_URL = 'https://www.qmsgalaxy.com/pp-dj/';
+const LOOK = {
+  trainingAssigned: ['📘', '#1f78c8'], upcomingTraining: ['⏰', '#e08a00'], trainingPending: ['🕒', '#e08a00'], trainingOverdue: ['🔴', '#d64545'], assessmentPending: ['📝', '#7a52d1'], assessmentFailed: ['⚠️', '#d64545'],
+  certificationCompleted: ['🏅', '#1f9d62'], refresherDue: ['🔁', '#e08a00'], effectivenessDue: ['📊', '#7a52d1'], monthlyReportPending: ['🗓️', '#1f78c8'], newEmployee: ['👋', '#1f9d62'], test: ['✅', '#1f9d62']
+};
+const style = html => String(html)
+  .replace(/<p>/g, '<p style="margin:0 0 14px;font-size:14.5px;line-height:1.65;color:#33415c">')
+  .replace(/<ul>/g, '<ul style="margin:0 0 14px;padding:0;list-style:none">')
+  .replace(/<li>/g, '<li style="margin:0 0 8px;padding:11px 14px;background:#f3f7fd;border-left:4px solid #1f78c8;border-radius:10px;font-size:13.5px;line-height:1.5;color:#33415c">')
+  .replace(/<b>/g, '<b style="color:#0b3c6f">');
+const wrap = (title, html, type = '', url = APP_URL) => {
+  const [icon, accent] = LOOK[type] || ['🔔', '#1f78c8'];
+  return `<div style="background:#eef2f8;padding:26px 12px;font-family:'Segoe UI',Roboto,Arial,sans-serif"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr><td align="center">
+<table role="presentation" width="600" cellspacing="0" cellpadding="0" border="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:18px;overflow:hidden;border:1px solid #e1e8f2">
+<tr><td style="background:#0b3c6f;background-image:linear-gradient(135deg,#0b3c6f,#2f80ed);padding:24px 28px;color:#ffffff"><div style="font-size:11px;letter-spacing:2.5px;color:#cfe3f8;font-weight:600">DOJO 2.0 &nbsp;·&nbsp; TRAINING MANAGEMENT</div>
+<div style="font-size:21px;line-height:1.3;font-weight:700;margin-top:8px">${icon}&nbsp; ${title}</div></td></tr>
+<tr><td style="height:5px;line-height:5px;font-size:0;background:${accent}">&nbsp;</td></tr>
+<tr><td style="padding:26px 28px 6px">${style(html)}</td></tr>
+<tr><td style="padding:6px 28px 30px"><a href="${url}" style="display:inline-block;background:${accent};color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 26px;border-radius:999px">Open DOJO 2.0 &rarr;</a></td></tr>
+<tr><td style="background:#f6f8fc;border-top:1px solid #e6ebf3;padding:16px 28px;text-align:center;color:#8a97ab;font-size:11.5px;line-height:1.6">This is an automated message from the DOJO 2.0 Training Management System.<br>Please do not reply to this e-mail.</td></tr>
+</table></td></tr></table></div>`;
+};
 const userCache = new Map();
 async function usersOf(plantId, role, departmentId) {
   const key = `${plantId}|${role}`;
@@ -70,7 +92,7 @@ async function notify(S, type, { plantId, employeeEmail, trainerEmails = [], dep
   }
   if (!to.size) return false;
   (S.notif.ccEmails || '').split(',').map(s => s.trim()).filter(emailOk).forEach(e => to.add(e));
-  const doc = { type, plantId: plantId || 'ALL', to: [...to], subject, body: wrap(subject, body), status: 'Queued', createdAt: FV.serverTimestamp() };
+  const doc = { type, plantId: plantId || 'ALL', to: [...to], subject, body: wrap(subject, body, type, S.general?.appUrl || APP_URL), status: 'Queued', createdAt: FV.serverTimestamp() };
   try { key ? await db.doc(`notifications/${key.replace(/[\/\s]/g, '_')}`).create(doc) : await db.collection('notifications').add(doc); return true; }
   catch (e) { if (e.code === 6 || /ALREADY_EXISTS/.test(e.message)) return false; throw e; }
 }
@@ -119,7 +141,7 @@ exports.deliverNotification = onDocumentCreated('notifications/{id}', async ev =
 /** sends immediately so the Super Admin sees the real Gmail error (wrong password, 2-step verification off, …) */
 exports.sendTestNotification = onCall(async req => {
   const me = await caller(req, ['superAdmin']);
-  const rec = { type: 'test', plantId: 'ALL', to: [me.email], subject: 'DOJO 2.0 test notification', body: wrap('Test', '<p>Gmail integration is working.</p>'), createdAt: FV.serverTimestamp() };
+  const rec = { type: 'test', plantId: 'ALL', to: [me.email], subject: 'DOJO 2.0 test notification', body: wrap('Test e-mail', '<p>Hello ' + (me.name || '') + ',</p><p><b>Gmail integration is working.</b> Notifications from DOJO 2.0 will now be delivered from this address.</p><ul><li>New training assigned</li><li>Reminders and overdue alerts</li><li>Certificates issued</li></ul>', 'test'), createdAt: FV.serverTimestamp() };
   try {
     const c = await mailCfg();
     await transportFor(c).sendMail({ from: fromOf(c), to: me.email, subject: rec.subject, html: rec.body });
@@ -217,9 +239,9 @@ exports.onEmployeeCreated = onDocumentCreated('employees/{id}', async ev => {
 });
 
 // ---------------------------------------------------------------- grading / completion
-async function issueCertificate(a, mod, pct) {
+async function issueCertificate(a, mod, pct, passPct) {
   if (!mod?.certificate) return;
-  try { await db.doc(`certificates/${a.id}`).create({ plantId: a.plantId, employeeId: a.employeeId, employeeCode: a.employeeCode, employeeName: a.employeeName, departmentId: a.departmentId, assignmentId: a.id, moduleId: a.moduleId, moduleName: a.moduleName, score: pct ?? null, completedDate: L.today(), status: 'Pending Approval', certNo: '', createdAt: FV.serverTimestamp() }); } catch (e) { if (e.code !== 6) throw e; }
+  try { await db.doc(`certificates/${a.id}`).create({ plantId: a.plantId, employeeId: a.employeeId, employeeCode: a.employeeCode, employeeName: a.employeeName, departmentId: a.departmentId, assignmentId: a.id, moduleId: a.moduleId, moduleName: a.moduleName, score: pct ?? null, passPct: passPct ?? null, completedDate: L.today(), status: 'Pending Approval', certNo: '', createdAt: FV.serverTimestamp() }); } catch (e) { if (e.code !== 6) throw e; }
 }
 /** shared by online MCQ and staff-recorded assessments – transactional so attempts cannot be double-counted */
 async function applyResult({ assignmentId, method, score, maxScore, assessmentId, passPct, assessor, remarks, requireEmployee }) {
@@ -235,9 +257,9 @@ async function applyResult({ assignmentId, method, score, maxScore, assessmentId
     if (st.status === 'Completed') Object.assign(upd, { completedDate: L.today(), completedAt: FV.serverTimestamp(), completedBy: assessor.uid });
     tx.update(aRef, upd);
     tx.set(db.collection('assessmentResults').doc(), { plantId: a.plantId, assignmentId: a.id, assessmentId: assessmentId || '', employeeId: a.employeeId, employeeCode: a.employeeCode, employeeName: a.employeeName, moduleId: a.moduleId, moduleName: a.moduleName, method, score, maxScore, pct, passPct: pp, result: st.result, attempt: st.attempt, date: L.today(), assessorId: assessor.uid, assessorName: assessor.name, remarks: remarks || '', createdAt: FV.serverTimestamp() });
-    out = { pct, result: st.result, status: st.status, attempt: st.attempt, a, mod };
+    out = { pct, result: st.result, status: st.status, attempt: st.attempt, a, mod, pp };
   });
-  if (out.status === 'Completed') await issueCertificate(out.a, out.mod, out.pct);
+  if (out.status === 'Completed') await issueCertificate(out.a, out.mod, out.pct, out.pp);
   return { pct: out.pct, result: out.result, status: out.status, attempt: out.attempt };
 }
 exports.submitAssessment = onCall(async req => {
@@ -355,9 +377,17 @@ exports.examSubmit = onCall(async req => {
   const mod = (await moduleMap()).get(asg.moduleId);
   if (A.allowCertificate && out.showResult && r.result === 'Pass' && mod?.certificate) {
     const [c, dep, pl] = await Promise.all([db.doc(`certificates/${asg.id}`).get(), nameOf('departments', asg.departmentId), nameOf('plants', asg.plantId)]);
-    out.certificate = { employeeName: asg.employeeName, employeeCode: asg.employeeCode, departmentName: dep, plantName: pl, moduleName: asg.moduleName, score: r.pct, completedDate: L.today(), certNo: c.data()?.certNo || '', provisional: !c.data()?.certNo };
+    out.certificate = { id: asg.id, passPct: A.passPct ?? mod.passPct ?? null, employeeName: asg.employeeName, employeeCode: asg.employeeCode, departmentName: dep, plantName: pl, moduleName: asg.moduleName, score: r.pct, completedDate: L.today(), certNo: c.data()?.certNo || '', provisional: !c.data()?.certNo };
   }
   return out;
+});
+
+/** public check behind the QR code on a certificate: shows only whether it is genuine, who it was issued to and for what */
+exports.certVerify = onCall(async req => {
+  const id = String((req.data || {}).id || '').trim(); if (!id || id.includes('/')) throw bad('Certificate not found');
+  const s = await db.doc(`certificates/${id}`).get(); if (!s.exists) throw bad('Certificate not found – this QR code does not match any certificate');
+  const c = s.data();
+  return { valid: c.status === 'Issued', status: c.status, employeeName: c.employeeName, employeeCode: c.employeeCode, moduleName: c.moduleName, score: c.score ?? null, completedDate: c.completedDate, certNo: c.certNo || '', plant: await nameOf('plants', c.plantId) };
 });
 
 const topCache = new Map();
