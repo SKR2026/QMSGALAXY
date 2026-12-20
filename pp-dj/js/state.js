@@ -31,7 +31,7 @@ export const activePlant = () => (isSuper() ? (state.plantFilter === 'ALL' ? nul
 const S = 'superAdmin', P = 'plantAdmin', H = 'deptHead', T = 'trainer', E = 'employee';
 export const MENU = [
   { id: 'dashboard', label: 'Dashboard', icon: 'speedometer2', view: [S, P, H, T], write: [] },
-  { id: 'mytraining', label: 'My Training', icon: 'person-badge', view: [E], write: [] },
+  { id: 'mytraining', label: 'My Training', icon: 'person-badge', view: [S, P, H, T, E], write: [] },      // everyone is also a learner
   { id: 'employees', label: 'Employee Management', icon: 'people', view: [S, P, H, T], write: [S, P] },
   { id: 'newjoiner', label: 'New Joiner Training', icon: 'person-plus', view: [S, P, H, T], write: [S, P, T] },
   { id: 'existing', label: 'Existing Employee Training', icon: 'person-workspace', view: [S, P, H, T], write: [S, P, T] },

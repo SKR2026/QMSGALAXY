@@ -1,5 +1,5 @@
 // Employee self-service portal: assigned training, online MCQ assessments, history, certificates, skills, materials
-import { state, ref, nm, mod, levelName, competencyScale, opts } from '../state.js';
+import { state, ref, nm, mod, levelName, competencyScale, opts, isSuper } from '../state.js';
 import { list, listBy, getOne, save, callFn } from '../data.js';
 import { $, esc, openModal, toast, badge, fmtDate, tableView, spinner, btn } from '../ui.js';
 import { openMaterial, assignmentFor, takeExam, examOf } from '../lib/readflow.js';
@@ -11,7 +11,7 @@ import { examFlow } from '../public.js';
 
 export async function render(root) {
   const eid = state.profile.employeeId;
-  if (!eid) { root.innerHTML = '<div class="alert alert-warning">Your login is not linked to an employee record yet. Ask your Plant Admin.</div>'; return; }
+  if (!eid) { root.innerHTML = `<div class="alert alert-warning"><b>Your login is not linked to an employee record yet.</b><br>My Training needs your own employee record so assigned training, exams and certificates can be shown. ${isSuper() ? 'Open <b>User Management</b>, edit your own user, choose the plant and type your <b>Employee code</b>.' : 'Ask your Plant Admin (or the Super Admin) to open <b>User Management → Edit</b> on your login and enter your <b>Employee code</b>.'} The employee record must exist first under Employee Management.</div>`; return; }
   root.innerHTML = spinner();
   const [emp, asg, certs, comp, skills, assessments, mats] = await Promise.all([getOne('employees', eid), listBy('trainingAssignments', 'employeeId', eid), listBy('certificates', 'employeeId', eid),
     listBy('competencyRecords', 'employeeId', eid), list('skillMatrices', [], { shared: true }), list('assessments', [], { shared: true }), list('learningMaterials', [], { shared: true })]);
