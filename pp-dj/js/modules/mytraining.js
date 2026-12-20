@@ -2,7 +2,7 @@
 import { state, ref, nm, mod, levelName, competencyScale, opts } from '../state.js';
 import { list, listBy, getOne, save, callFn } from '../data.js';
 import { $, esc, openModal, toast, badge, fmtDate, tableView, spinner, btn } from '../ui.js';
-import { viewMaterial } from '../lib/viewer.js';
+import { openMaterial, assignmentFor, takeExam, examOf } from '../lib/readflow.js';
 import { isOverdue, isOpen, today, addDays, skillCells, OPEN } from '../calc.js';
 import { effStatus } from '../lib/assign.js';
 import { makeCertificate, trainerOf } from '../certpdf.js';
@@ -38,30 +38,16 @@ export async function render(root) {
     },
     lib: () => {
       const rows = mats.filter(m => m.status !== 'Obsolete' && (!m.departmentId || m.departmentId === emp?.departmentId));
-      tableView(pane, { cols: [{ label: 'Title', render: r => esc(r.title) }, { label: 'Category', render: r => esc(r.category) }, { label: 'Scope', render: r => esc(r.scope) }, { label: 'Rev', render: r => esc(r.version || '1') }, ], rows, actions: r => r.file?.url ? btn('view', 'eye', 'Read online', 'outline-primary') : '', onAction: (act, r) => viewMaterial(r) });
+      tableView(pane, { cols: [{ label: 'Title', render: r => esc(r.title) }, { label: 'Category', render: r => esc(r.category) }, { label: 'Scope', render: r => esc(r.scope) }, { label: 'Rev', render: r => esc(r.version || '1') }, ], rows, actions: r => r.file?.url ? btn('view', 'eye', 'Read online', 'outline-primary') : '', onAction: (act, r) => openMaterial(r, assignmentFor(r, asg), ctx()) });
     }
   };
   const assess = a => { const m = mod(a.moduleId); return (m?.assessmentRequired || a.assessmentRequired) && a.status !== 'Failed' ? assessments.find(x => x.moduleId === a.moduleId && x.active !== false && x.method === 'MCQ (online)' && x.questions?.length) : null; };
   const show = k => { root.querySelectorAll('#mt .nav-link').forEach(a => a.classList.toggle('active', a.dataset.t === k)); T[k](); };
   $('#mt', root).onclick = e => { const a = e.target.closest('[data-t]'); if (a) { e.preventDefault(); show(a.dataset.t); } };
-  // read online → mark as read → offer the exam (pass = certificate available automatically)
-  const readMaterial = a => {
-    const mat = mats.find(x => x.id === a.materialId); if (!mat) return toast('This material is no longer available.', 'error');
-    viewMaterial(mat, { onRead: async () => {
-      try { await save('trainingAssignments', a.id, { ackAt: new Date().toISOString() }, { label: a.moduleName }); a.ackAt = new Date().toISOString(); } catch (e) { return toast(e.message, 'error'); }
-      const ex = a.examId ? assess(a) : null;
-      if (!ex) { toast('Marked as read'); return render(root); }
-      const q = openModal('Take the exam now?', `<p class="mb-1">You have finished reading <b>${esc(mat.title)}</b>.</p><p class="mb-0">Do you want to take the exam now? <span class="text-muted small">If you pass, your certificate is available to download immediately.</span></p>`,
-        { size: 'md', footer: '<button class="btn btn-light" data-later>Later</button><button class="btn btn-success" data-yes><i class="bi bi-play-fill"></i> Yes, take the exam</button>' });
-      q.el.querySelector('[data-later]').onclick = () => { q.close(); render(root); };
-      q.el.querySelector('[data-yes]').onclick = () => { q.close(); q.el.addEventListener('hidden.bs.modal', () => takeQuiz(a, ex), { once: true }); };
-    } });
-  };
+  const ctx = () => ({ assessments, code: emp?.code, onDone: () => render(root) });
+  const readMaterial = a => { const mat = mats.find(x => x.id === a.materialId); return mat ? openMaterial(mat, a, ctx()) : toast('This material is no longer available.', 'error'); };
   const ack = async a => { await save('trainingAssignments', a.id, { ackAt: new Date().toISOString() }, { label: a.moduleName }); toast('Acknowledged'); render(root); };
   show('open');
 
-  function takeQuiz(a, as) {
-    const m = openModal(as.title, '<div id="exroot" class="p-1"></div>', { size: 'lg' });
-    examFlow(m.el.querySelector('#exroot'), { examId: as.id, code: emp?.code, onFinish: () => { m.close(); render(root); } });
-  }
+  function takeQuiz(a, as) { takeExam(as, emp?.code, () => render(root)); }
 }

@@ -5,7 +5,7 @@ import { list, listBy, getOne } from '../data.js';
 import { esc, badge, fmtDate, openModal, tableView } from '../ui.js';
 import { today, addDays } from '../calc.js';
 import { assignWizard } from '../lib/assign.js';
-import { viewMaterial } from '../lib/viewer.js';
+import { openMaterial, assignmentFor } from '../lib/readflow.js';
 
 const CATS = ['PDF Document', 'PowerPoint Presentation', 'Training Video', 'Work Instruction', 'SOP', 'Quality Alert', 'Safety Instruction', 'Defect Photograph', 'Process Learning Document'];
 
@@ -30,7 +30,7 @@ export async function render(root) {
     filters: [{ key: 'category', label: 'Category', options: CATS }, { key: 'scope', label: 'Scope', options: ['Corporate', 'Plant', 'Department'] }, { key: 'status', label: 'Status', options: ['Active', 'Obsolete'] }],
     rowActions: [{ act: 'view', icon: 'eye', title: 'Read online', cls: 'outline-primary' }, ...(write ? [{ act: 'assign', icon: 'person-plus', title: 'Assign to employees' }, { act: 'who', icon: 'people', title: 'Assignment status' }, { act: 'rev', icon: 'clock-history', title: 'Revision history' }] : [])],
     onAction: async (act, m, reload) => {
-      if (act === 'view') return viewMaterial(m);
+      if (act === 'view') { const mine = emp ? await listBy('trainingAssignments', 'employeeId', emp.id) : []; return openMaterial(m, assignmentFor(m, mine), { assessments: exams, code: emp?.code, onDone: reload }); }
       if (act === 'rev') {
         const revs = [...(m.revisions || []), { version: m.version, file: m.file, date: 'current', note: m.revisionNote }];
         return openModal(`Revision history – ${m.title}`, `<table class="table table-sm"><thead><tr><th>Rev</th><th>Date</th><th>Note</th><th>File</th></tr></thead><tbody>${revs.reverse().map(r => `<tr><td>${esc(r.version)}</td><td>${esc(r.date)}</td><td>${esc(r.note || '')}</td><td>${r.file?.url ? `<a href="${esc(r.file.url)}" target="_blank">${esc(r.file.name || 'file')}</a>` : ''}</td></tr>`).join('')}</tbody></table>`);
