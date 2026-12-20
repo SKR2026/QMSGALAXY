@@ -14,7 +14,7 @@ const err = m => `<div class="alert alert-danger py-2">${esc(m)}</div>`;
  * opts: { examId, code?, onFinish() } – with `code` given (signed-in employee) the code step is skipped.
  */
 export function examFlow(root, { examId, code = '', onFinish }) {
-  let info = null, ses = null, ql = examLang(), timer = null, offset = 0, picked = {}, busy = false, grab = () => {};
+  let info = null, ses = null, ql = 'en', timer = null, offset = 0, picked = {}, busy = false, grab = () => {};
   const t = (k, v) => tx(ql, k, v);
   const done = () => { clearInterval(timer); onFinish?.(); };
   const codeStep = (msg = '') => {
@@ -44,14 +44,14 @@ export function examFlow(root, { examId, code = '', onFinish }) {
     try { ses = await callFn('examStart', { examId, code }); } catch (e) { return codeStep(e.message); }
     offset = ses.now - Date.now(); picked = {};
     const avail = ['en', ...LANGS.map(l => l[0]).filter(c => c !== 'en' && ses.questions.some(q => q.tr?.[c]?.text))];
-    ql = avail.includes(examLang()) ? examLang() : 'en';
+    ql = avail.includes(examLang(code)) ? examLang(code) : 'en';
     const view = q => { const v = ql !== 'en' ? q.tr?.[ql] : null; return { text: v?.text || q.text, opts: q.options.map((o, j) => v?.options?.[j] || o) }; };
     const body = () => ses.questions.map((q, i) => { const v = view(q); return `<div class="mb-3 pb-2 border-bottom"><b>${i + 1}. ${esc(v.text)}</b> <small class="text-muted">${t('({n} mark)', { n: q.marks })}</small>${v.opts.map((o, j) => `<div class="form-check py-1"><input class="form-check-input" type="radio" name="${q.id}" value="${j}" id="${q.id}_${j}" ${picked[q.id] === j ? 'checked' : ''}><label class="form-check-label" for="${q.id}_${j}">${esc(o)}</label></div>`).join('')}</div>`; }).join('');
     const x = info.exam, draw = () => {
       root.innerHTML = `<div class="exam-head"><div><b>${esc(x.title)}</b><div class="small text-muted">${esc(info.employee.name)} · ${esc(info.employee.code)}</div></div>
-        <div class="ms-auto d-flex align-items-center gap-3">${avail.length > 1 ? `<select id="xl" class="form-select form-select-sm w-auto" title="${t('Exam language')}">${avail.map(c => `<option value="${c}" ${c === ql ? 'selected' : ''}>${langName(c)}</option>`).join('')}</select>` : ''}${ses.expiresAt ? '<div class="exam-timer" id="xt">--:--</div>' : ''}</div></div>
+        <div class="ms-auto d-flex align-items-center gap-3">${avail.length > 1 ? `<i class="bi bi-translate text-info" title="Language / भाषा"></i><select id="xl" class="form-select form-select-sm w-auto" title="${t('Exam language')}" aria-label="Exam language">${avail.map(c => `<option value="${c}" ${c === ql ? 'selected' : ''}>${langName(c)}</option>`).join('')}</select>` : ''}${ses.expiresAt ? '<div class="exam-timer" id="xt">--:--</div>' : ''}</div></div>
         <div id="xb" lang="${ql}" class="mt-3">${body()}</div><div class="text-end mb-4"><button class="btn btn-primary btn-lg" id="xsub">${t('Submit answers')}</button></div>`;
-      root.querySelector('#xl')?.addEventListener('change', e => { grab(); ql = e.target.value; setExamLang(ql); draw(); });
+      root.querySelector('#xl')?.addEventListener('change', e => { grab(); ql = e.target.value; setExamLang(ql, code); draw(); });
       root.querySelector('#xsub').onclick = () => submit(false);
     };
     grab = () => ses.questions.forEach(q => { const c = root.querySelector(`[name="${q.id}"]:checked`); if (c) picked[q.id] = Number(c.value); });

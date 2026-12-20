@@ -93,6 +93,7 @@ const EXAM_UI = {
 /** label in the exam language (English fallback), with {placeholders} filled */
 export const tx = (lang, s, vars) => { const r = (lang !== 'en' && EXAM_UI[lang]?.[s]) || s; return vars ? r.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? '') : r; };
 
-/** the employee's last chosen exam language is remembered on this device */
-export const examLang = () => { try { return localStorage.getItem('dojo_exam_lang') || 'en'; } catch { return 'en'; } };
-export const setExamLang = l => { try { localStorage.setItem('dojo_exam_lang', l); } catch { } };
+/** each employee's own exam language is remembered on this device PER EMPLOYEE CODE – a shared plant tablet never carries one operator's choice over to the next */
+const langKey = code => 'dojo_exam_lang_' + String(code || '').trim().toUpperCase();
+export const examLang = code => { try { return (code && localStorage.getItem(langKey(code))) || 'en'; } catch { return 'en'; } };
+export const setExamLang = (l, code) => { try { if (code) localStorage.setItem(langKey(code), l); } catch { } };
