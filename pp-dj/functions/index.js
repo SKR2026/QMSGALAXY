@@ -186,7 +186,7 @@ exports.manageUser = onCall(async req => {
     const plantId = isSuper ? (d.plantId ?? u.plantId) : u.plantId, upd = { updatedAt: FV.serverTimestamp(), updatedBy: me.uid };
     if (d.name) { upd.name = d.name.trim(); await admin.auth().updateUser(d.uid, { displayName: upd.name }); }
     if (d.role) upd.role = d.role; if (isSuper && d.plantId !== undefined) upd.plantId = plantId; if (d.departmentId !== undefined) upd.departmentId = d.departmentId || '';
-    if (d.employeeCode !== undefined) upd.employeeId = await link(plantId, d.employeeCode);
+    if (String(d.employeeCode || '').trim()) upd.employeeId = await link(plantId, d.employeeCode);     // blank = keep the existing link (never silently unlink a login)
     await ref.update(upd); await audit(me, 'USER', 'users', d.uid, `updated ${u.email}`, plantId); return { ok: true };
   }
   if (d.action === 'setActive') {

@@ -7,6 +7,8 @@ import { workbook } from '../exporter.js';
 import { $, esc, openForm, toast, badge, confirmBox, openModal } from '../ui.js';
 
 const allowedRoles = () => isSuper() ? Object.keys(ROLES) : ['deptHead', 'trainer', 'employee'];
+/** the login stores the employee record id ("plant__CODE"); the form shows just the code */
+const codeOf = u => String(u.employeeId || '').split('__').slice(1).join('__');
 const roleOpts = () => allowedRoles().map(r => ({ v: r, l: ROLES[r] }));
 
 const fields = existing => [
@@ -51,7 +53,7 @@ export async function render(root) {
   crudPage(root, {
     collection: 'users', title: 'Users', single: 'user', write: false, exportName: 'users',
     columns: [{ key: 'name', label: 'Name' }, { key: 'email', label: 'Email' }, { label: 'Role', render: r => esc(ROLES[r.role] || r.role), exp: r => ROLES[r.role] },
-      { label: 'Plant', render: r => esc(r.plantId ? plantName(r.plantId) : '—'), exp: r => plantName(r.plantId) }, { key: 'departmentId', label: 'Dept', lookup: 'departments' },
+      { label: 'Plant', render: r => esc(r.plantId ? plantName(r.plantId) : '—'), exp: r => plantName(r.plantId) }, { key: 'departmentId', label: 'Dept', lookup: 'departments' }, { label: 'Employee code', render: r => esc(codeOf(r)), exp: r => codeOf(r) },
       { label: 'Status', render: r => badge(r.active ? 'Active' : 'Inactive'), exp: r => r.active ? 'Active' : 'Inactive' }],
     filters: [{ key: 'role', label: 'Role', options: Object.entries(ROLES).map(([v, l]) => ({ v, l })) }],
     toolbar: [{ id: 'add', label: 'Add user', icon: 'person-plus' }, { id: 'bulk', label: 'Bulk upload', icon: 'upload' }],
@@ -59,7 +61,7 @@ export async function render(root) {
     rowActions: [{ act: 'uedit', icon: 'pencil', title: 'Edit' }, { act: 'toggle', icon: 'power', title: 'Activate / deactivate', cls: 'outline-warning' }, { act: 'reset', icon: 'key', title: 'Password reset link' }, { act: 'udel', icon: 'trash', title: 'Delete user (Super Admin)', cls: 'outline-danger', show: u => isSuper() && u.id !== state.user?.uid }],
     onAction: async (act, u, reload) => {
       try {
-        if (act === 'uedit') return openForm({ title: 'Edit user', fields: fields(u), values: u, onSubmit: async v => { await callFn('manageUser', { action: 'update', uid: u.id, ...v }); toast('Updated'); reload(); } });
+        if (act === 'uedit') return openForm({ title: 'Edit user', fields: fields(u), values: { ...u, employeeCode: codeOf(u) }, onSubmit: async v => { await callFn('manageUser', { action: 'update', uid: u.id, ...v }); toast('Updated'); reload(); } });
         if (act === 'toggle') {
           if (!(await confirmBox(`${u.active ? 'Deactivate' : 'Activate'} ${u.name}? ${u.active ? 'They will be signed out and blocked immediately.' : ''}`, { okLabel: u.active ? 'Deactivate' : 'Activate', cls: 'warning' }))) return;
           await callFn('manageUser', { action: 'setActive', uid: u.id, active: !u.active }); toast('Done'); reload();
