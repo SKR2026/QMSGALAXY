@@ -1,8 +1,8 @@
 // Notification settings (Super Admin) + delivery log
 import { crudPage, plantCol } from '../crud.js';
 import { state, isSuper, ROLES, canWrite } from '../state.js';
-import { list, callFn } from '../data.js';
-import { db, doc, setDoc, serverTimestamp, orderBy, limit } from '../fb.js';
+import { list, callFn, latest } from '../data.js';
+import { db, doc, setDoc, serverTimestamp } from '../fb.js';
 import { $, esc, toast, badge, fmtTs } from '../ui.js';
 
 export const TYPES = {
