@@ -237,11 +237,10 @@ let mpTab = 'mon';
 function manpower(body, c) {
   const rowsY = D.mp.filter(r => inFY(r.month, c.y)), months = [...new Set(rowsY.map(r => r.month))].sort();
   const cur = c.m !== 'ALL' ? c.ks.find(k => Number(k.slice(5)) === Number(c.m)) : months[months.length - 1], R = D.mp.filter(r => r.month === cur);
-  const sw = isSuper() ? `<div class="btn-group btn-group-sm no-print me-2" id="psw"><button class="btn btn-outline-dark ${!activePlant() ? 'active' : ''}" data-p="ALL">All stations</button>${ref.plants.filter(p => p.active !== false).map(p => `<button class="btn btn-outline-dark ${activePlant() === p.id ? 'active' : ''}" data-p="${p.id}">${esc(p.name)}</button>`).join('')}</div>` : '';
-  body.innerHTML = `<div class="d-flex flex-wrap align-items-center mb-2">${sw}${pillNav([['mon', 'Monitoring dashboard'], ['wf', 'Workforce analytics'], ['fc', 'Forecasting & hiring alert']], mpTab, 'data-mp')}<span class="small text-muted ms-auto">Snapshot month: <b>${cur ? monLbl(cur) : 'no data'}</b> · inputs are maintained under Manpower Planning</span></div><div id="mpb"></div>`;
+  // plant selection is done once, in the plant bar at the top of the page (no second switch here)
+  body.innerHTML = `<div class="d-flex flex-wrap align-items-center mb-2">${pillNav([['mon', 'Monitoring dashboard'], ['wf', 'Workforce analytics'], ['fc', 'Forecasting & hiring alert']], mpTab, 'data-mp')}<span class="small text-muted ms-auto">Snapshot month: <b>${cur ? monLbl(cur) : 'no data'}</b> · inputs are maintained under Manpower Planning</span></div><div id="mpb"></div>`;
   body.firstElementChild.onclick = e => {
     const t = e.target.closest('[data-mp]'); if (t) { e.preventDefault(); mpTab = t.dataset.mp; draw(); return; }
-    const p = e.target.closest('[data-p]'); if (p) { window.dispatchEvent(new CustomEvent('dojo:plant', { detail: p.dataset.p })); }
   };
   const box = $('#mpb', body);
   if (!D.mp.length && !D.abs.length && !D.attr.length) { box.innerHTML = '<div class="alert alert-info">No manpower data yet. Enter requirement/availability, absenteeism, attrition and production volume under <b>Manpower Planning</b>.</div>'; return; }
