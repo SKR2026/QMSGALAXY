@@ -65,6 +65,7 @@ export function recordResult(a, done) {
 const modOptions = (plantId, selId) => {
   const ok = x => x.active !== false && (!plantId || !x.plantId || x.plantId === 'ALL' || x.plantId === plantId), o = x => `<option value="${x.id}" ${x.id === selId ? 'selected' : ''}>${esc(x.name)}</option>`;
   const all = ref.trainingModules.filter(ok).sort((a, b) => (a.name || '').localeCompare(b.name || '')), reg = all.filter(x => !x.newJoinerApplies), nj = all.filter(x => x.newJoinerApplies);
+  if (!all.length) return '<option value="" disabled>No training modules for this plant – add one in Master Settings → Training Modules</option>';
   return reg.map(o).join('') + (nj.length ? `<optgroup label="New-joiner modules (normally auto-assigned)">${nj.map(o).join('')}</optgroup>` : '');
 };
 
