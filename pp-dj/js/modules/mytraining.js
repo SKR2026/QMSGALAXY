@@ -4,7 +4,7 @@ import { list, listBy, getOne, save, callFn } from '../data.js';
 import { $, esc, openModal, toast, badge, fmtDate, tableView, spinner } from '../ui.js';
 import { isOverdue, isOpen, today, addDays, skillCells, OPEN } from '../calc.js';
 import { effStatus } from '../lib/assign.js';
-import { makeCertificate } from '../certpdf.js';
+import { makeCertificate, trainerOf } from '../certpdf.js';
 import { buildCard, mountCard } from '../lib/skillcard.js';
 import { examFlow } from '../public.js';
 
@@ -29,7 +29,7 @@ export async function render(root) {
       onAction: (act, a) => act === 'take' ? takeQuiz(a, assess(a)) : ack(a), empty: 'No pending training 🎉'
     }),
     hist: () => tableView(pane, { cols: [{ label: 'Training', render: r => esc(r.moduleName) }, { label: 'Type', render: r => esc(r.type) }, { label: 'Completed', render: r => fmtDate(r.completedDate) }, { label: 'Score', render: r => r.lastScore != null ? r.lastScore + '%' : '' }, { label: 'Status', render: r => badge(effStatus(r)) }], rows: asg.filter(a => !isOpen(a)).sort((a, b) => (b.completedDate || '').localeCompare(a.completedDate || '')) }),
-    cert: () => tableView(pane, { cols: [{ label: 'Certificate No', render: r => esc(r.certNo || '—') }, { label: 'Training', render: r => esc(r.moduleName) }, { label: 'Completed', render: r => fmtDate(r.completedDate) }, { label: 'Status', render: r => badge(r.status) }], rows: certs, actions: r => r.status === 'Issued' ? `<button class="btn btn-sm btn-outline-danger py-0" data-act="pdf"><i class="bi bi-file-earmark-pdf"></i> PDF</button>` : '', onAction: (a, c) => makeCertificate({ ...c, departmentName: nm('departments', c.departmentId) }), empty: 'No certificates yet.' }),
+    cert: () => tableView(pane, { cols: [{ label: 'Certificate No', render: r => esc(r.certNo || '—') }, { label: 'Training', render: r => esc(r.moduleName) }, { label: 'Completed', render: r => fmtDate(r.completedDate) }, { label: 'Status', render: r => badge(r.status) }], rows: certs, actions: r => r.status === 'Issued' ? `<button class="btn btn-sm btn-outline-danger py-0" data-act="pdf"><i class="bi bi-file-earmark-pdf"></i> PDF</button>` : '', onAction: (a, c) => (async () => makeCertificate({ ...c, trainerName: await trainerOf(c), departmentName: nm('departments', c.departmentId) }))(), empty: 'No certificates yet.' }),
     card: () => mountCard(pane, emp, buildCard(emp, { skills, comp, asg, certs })),
     skill: () => {
       const cells = skillCells([emp], skills, comp), sc = competencyScale();

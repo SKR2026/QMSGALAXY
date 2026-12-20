@@ -4,10 +4,10 @@ import { ref, nm, canWrite, isEmployee, state, plantName } from '../state.js';
 import { list, listBy, save } from '../data.js';
 import { serverTimestamp } from '../fb.js';
 import { esc, toast, badge, fmtDate, confirmBox } from '../ui.js';
-import { makeCertificate } from '../certpdf.js';
+import { makeCertificate, trainerOf } from '../certpdf.js';
 
 const certNo = c => `${(ref.byId.plants[c.plantId]?.code || 'PL')}/${new Date().getFullYear()}/${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
-const pdf = c => makeCertificate({ ...c, departmentName: nm('departments', c.departmentId) });
+const pdf = async c => makeCertificate({ ...c, trainerName: await trainerOf(c), departmentName: nm('departments', c.departmentId) });
 
 export async function render(root) {
   const approve = canWrite('certification');

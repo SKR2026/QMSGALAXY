@@ -165,3 +165,8 @@ Competency Assessment → Assessments & Question Bank → QR icon on an MCQ asse
 
 ## Certificate design
 `js/certpdf.js` draws the PDF: blue header band with your company logo (Master Settings → Branding), details grid, score / pass-mark / result band, seal, signature lines and a **verification QR**. Scanning the QR opens the app's public "Certificate verification" page (`?verify=<certificate id>` → `certVerify` function) which shows whether the certificate is genuine or still pending approval.
+
+## Attendance → absenteeism (v2.6)
+Manpower Planning → Absenteeism tab:
+- **Upload attendance** – Excel/CSV, one row per employee per day (`Plant` (Super Admin only), `Employee Code`, `Date`, `Status`). Status: P, A, L/CL/SL/EL (absent), HD (0.5 absent), WO/H (ignored). Rows go to `attendanceDaily`; the month's `absenteeismRecords` row is recalculated (headcount, working days, absent man-days, permanent/contract split). Re-uploading a day replaces it.
+- **Attendance API** – per-plant key (shown once, SHA-256 hash stored in `attendanceKeys`). `POST https://asia-south1-skr-dj.cloudfunctions.net/attendanceApi` with header `x-api-key` and JSON `{records:[{employeeCode,date,status}]}` (max 5000). Functions: `attendanceUpload`, `attendanceKey`, `attendanceApi`. Deploy: `--only functions,firestore`.

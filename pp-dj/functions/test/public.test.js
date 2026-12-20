@@ -11,7 +11,7 @@ const fs = { doc: docRef, collection: c => ({ ...query(c), doc: id => (id ? docR
   runTransaction: async fn => fn({ get: async r => r.get(), update: (r, d) => r.update(d), set: (r, d) => r.set(d) }), batch: () => ({ set() {}, update() {}, delete() {}, commit: async () => { } }) };
 class HttpsError extends Error { constructor(code, m) { super(m); this.code = code; } }
 const mocks = {
-  'firebase-functions/v2/https': { onCall: fn => fn, HttpsError }, 'firebase-functions/v2/firestore': { onDocumentCreated: (p, fn) => fn, onDocumentUpdated: (p, fn) => fn },
+  'firebase-functions/v2/https': { onCall: (a, b) => b || a, onRequest: (o, fn) => fn, HttpsError }, 'firebase-functions/v2/firestore': { onDocumentCreated: (p, fn) => fn, onDocumentUpdated: (p, fn) => fn },
   'firebase-functions/v2/scheduler': { onSchedule: (o, fn) => fn }, 'firebase-functions/v2': { setGlobalOptions() {} },
   'firebase-admin': Object.assign(() => {}, { initializeApp() {}, auth: () => ({ deleteUser: async u => deletedAuth.push(u) }), firestore: Object.assign(() => fs, { FieldValue: { serverTimestamp: () => 'TS', delete: () => null, increment: n => n, arrayUnion: (...a) => a }, Timestamp: { now: () => 'now' } }) }),
   nodemailer: { createTransport: () => ({ sendMail: async () => { } }) }

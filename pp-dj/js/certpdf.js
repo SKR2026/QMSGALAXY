@@ -1,5 +1,6 @@
 // PDF certificate (jsPDF): blue header band with company logo, details grid, result band, verification QR, seal and signature lines
 import { plantName } from './state.js';
+import { getOne } from './data.js';
 import { cachedLogo } from './brand.js';
 import qrcode from './vendor/qrcode.js';
 import { baseUrl } from './examqr.js';
@@ -72,11 +73,21 @@ export function certificateDoc(c, { jsPDF = window.jspdf.jsPDF, logo = cachedLog
 
   // signatures
   stroke(DARK); d.setLineWidth(.8); d.line(L, 532, L + 190, 532); d.line(R - 190 - 100, 532, R - 100, 532);
-  d.setFont('helvetica', 'bold'); d.setFontSize(9); ink(DARK); txt(c.trainerName || 'Trainer / Assessor', L + 95, 545, { align: 'center' }); txt(c.approvedByName || 'Head – Plant / Department', R - 195, 545, { align: 'center' });
-  d.setFont('helvetica', 'normal'); d.setFontSize(7); ink(GREY); txt('Training & Assessment', L + 95, 556, { align: 'center' }); txt(plant ? `${plant} · Authorised signatory` : 'Authorised signatory', R - 195, 556, { align: 'center' });
+  d.setFont('helvetica', 'bold'); d.setFontSize(9); ink(DARK); txt(c.trainerName || ' ', L + 95, 545, { align: 'center' });
+  d.setFont('helvetica', 'normal'); d.setFontSize(7); ink(GREY); txt(c.trainerName ? 'Trainer' : 'Trainer / Assessor', L + 95, 556, { align: 'center' }); txt(plant ? `${plant} · Authorised signatory` : 'Authorised signatory', R - 195, 556, { align: 'center' });
   return d;
 }
 
 export function makeCertificate(c) {
   certificateDoc(c).save(`Certificate_${c.employeeCode || 'employee'}_${(c.certNo || 'draft').replace(/[^A-Za-z0-9]+/g, '_')}.pdf`);
+}
+
+/** Trainer for a certificate: stored name, else the assignment's trainer, the training plan's trainer, or the employee's assigned trainer */
+export async function trainerOf(c) {
+  if (c.trainerName) return c.trainerName;
+  try {
+    const a = c.assignmentId ? await getOne('trainingAssignments', c.assignmentId) : null; if (a?.trainerName) return a.trainerName;
+    const p = a?.planId ? await getOne('trainingPlans', a.planId) : null; if (p?.trainerName) return p.trainerName;
+    const e = c.employeeId ? await getOne('employees', c.employeeId) : null; return e?.trainerName || '';
+  } catch { return ''; }
 }

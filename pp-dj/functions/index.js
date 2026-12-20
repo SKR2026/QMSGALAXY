@@ -7,7 +7,7 @@
  *             notifications/{id} created → Gmail delivery
  *  Schedule : daily 07:30 IST – overdue / pending / upcoming / refresher / effectiveness / monthly-report notices
  */
-const { onCall, HttpsError } = require('firebase-functions/v2/https');
+const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https');
 const { onDocumentCreated, onDocumentUpdated } = require('firebase-functions/v2/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { setGlobalOptions } = require('firebase-functions/v2');
@@ -239,9 +239,15 @@ exports.onEmployeeCreated = onDocumentCreated('employees/{id}', async ev => {
 });
 
 // ---------------------------------------------------------------- grading / completion
+/** trainer of an assignment: its own trainer, else the plan's, else the employee's assigned trainer */
+async function trainerFor(a) {
+  let t = a.trainerName || ''; try { if (!t && a.planId) t = (await db.doc(`trainingPlans/${a.planId}`).get()).data()?.trainerName || ''; if (!t) t = (await db.doc(`employees/${a.employeeId}`).get()).data()?.trainerName || ''; } catch (e) { /* optional */ }
+  return t;
+}
 async function issueCertificate(a, mod, pct, passPct) {
   if (!mod?.certificate) return;
-  try { await db.doc(`certificates/${a.id}`).create({ plantId: a.plantId, employeeId: a.employeeId, employeeCode: a.employeeCode, employeeName: a.employeeName, departmentId: a.departmentId, assignmentId: a.id, moduleId: a.moduleId, moduleName: a.moduleName, score: pct ?? null, passPct: passPct ?? null, completedDate: L.today(), status: 'Pending Approval', certNo: '', createdAt: FV.serverTimestamp() }); } catch (e) { if (e.code !== 6) throw e; }
+  const trainerName = await trainerFor(a);
+  try { await db.doc(`certificates/${a.id}`).create({ trainerName, plantId: a.plantId, employeeId: a.employeeId, employeeCode: a.employeeCode, employeeName: a.employeeName, departmentId: a.departmentId, assignmentId: a.id, moduleId: a.moduleId, moduleName: a.moduleName, score: pct ?? null, passPct: passPct ?? null, completedDate: L.today(), status: 'Pending Approval', certNo: '', createdAt: FV.serverTimestamp() }); } catch (e) { if (e.code !== 6) throw e; }
 }
 /** shared by online MCQ and staff-recorded assessments – transactional so attempts cannot be double-counted */
 async function applyResult({ assignmentId, method, score, maxScore, assessmentId, passPct, assessor, remarks, requireEmployee }) {
@@ -377,7 +383,7 @@ exports.examSubmit = onCall(async req => {
   const mod = (await moduleMap()).get(asg.moduleId);
   if (A.allowCertificate && out.showResult && r.result === 'Pass' && mod?.certificate) {
     const [c, dep, pl] = await Promise.all([db.doc(`certificates/${asg.id}`).get(), nameOf('departments', asg.departmentId), nameOf('plants', asg.plantId)]);
-    out.certificate = { id: asg.id, passPct: A.passPct ?? mod.passPct ?? null, employeeName: asg.employeeName, employeeCode: asg.employeeCode, departmentName: dep, plantName: pl, moduleName: asg.moduleName, score: r.pct, completedDate: L.today(), certNo: c.data()?.certNo || '', provisional: !c.data()?.certNo };
+    out.certificate = { id: asg.id, trainerName: await trainerFor(asg), passPct: A.passPct ?? mod.passPct ?? null, employeeName: asg.employeeName, employeeCode: asg.employeeCode, departmentName: dep, plantName: pl, moduleName: asg.moduleName, score: r.pct, completedDate: L.today(), certNo: c.data()?.certNo || '', provisional: !c.data()?.certNo };
   }
   return out;
 });
@@ -415,6 +421,54 @@ exports.topMgmt = onCall(async req => {
     trendYear: ty, byPlant: plantId ? [] : plants.map(p => ({ id: p.id, name: p.name, ...block(asg, p.id) }))
   };
   topCache.set(ck, { t: Date.now(), v: out }); return out;
+});
+
+// ---------------------------------------------------------------- attendance → absenteeism (Excel upload + API for the attendance software)
+const crypto = require('crypto');
+const sha = k => crypto.createHash('sha256').update(String(k)).digest('hex');
+const isoDate = v => { const s = String(v ?? '').trim(); let y, m, d, t; if ((t = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) [, y, m, d] = t; else if ((t = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/))) [, d, m, y] = t; else return ''; const iso = `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`; const x = new Date(iso + 'T00:00:00Z'); return isNaN(x) || x.toISOString().slice(0, 10) !== iso ? '' : iso; };
+/** Save daily attendance for ONE plant and recompute that plant's monthly absenteeism record. Returns {saved, rejected[], months[]} */
+async function ingestAttendance(plantId, records, source) {
+  if (!Array.isArray(records) || !records.length) throw bad('No attendance records supplied');
+  if (records.length > 5000) throw bad('Send at most 5000 records per request');
+  const emps = new Map((await db.collection('employees').where('plantId', '==', plantId).get()).docs.map(d => [d.id, d.data()]));
+  const rejected = [], ok = [], months = new Set();
+  records.forEach((r, i) => {
+    const code = upCode(r.employeeCode ?? r.code), date = isoDate(r.date), kind = L.attendanceKind(r.status), id = `${plantId}__${code}`;
+    const why = !code ? 'employee code missing' : !emps.has(id) ? `employee ${code} not found` : !date ? 'date must be YYYY-MM-DD or DD-MM-YYYY' : !kind ? `status "${r.status}" not recognised (use P, A, L, HD, WO, H)` : '';
+    if (why) rejected.push({ row: i + 1, reason: why }); else { ok.push({ id, code, date, kind, status: String(r.status).trim() }); months.add(date.slice(0, 7)); }
+  });
+  await commit(ok.map(r => b => b.set(db.doc(`attendanceDaily/${r.id}__${r.date}`), { plantId, employeeId: r.id, employeeCode: r.code, date: r.date, month: r.date.slice(0, 7), kind: r.kind, status: r.status, source, updatedAt: FV.serverTimestamp() })));
+  for (const month of months) {
+    const rows = (await db.collection('attendanceDaily').where('plantId', '==', plantId).where('month', '==', month).get()).docs.map(d => d.data()).map(d => ({ employeeId: d.employeeId, date: d.date, kind: d.kind, permanent: (emps.get(d.employeeId)?.empType || 'Permanent') === 'Permanent' }));
+    await db.doc(`absenteeismRecords/${plantId}__${month}`).set({ plantId, month, ...L.summariseAttendance(rows), source: 'attendance:' + source, updatedAt: FV.serverTimestamp() }, { merge: true });
+  }
+  return { saved: ok.length, rejected: rejected.slice(0, 100), rejectedCount: rejected.length, months: [...months].sort() };
+}
+exports.attendanceUpload = onCall({ timeoutSeconds: 120 }, async req => {
+  const me = await caller(req, ['superAdmin', 'plantAdmin']), d = req.data || {}, plantId = me.role === 'superAdmin' ? d.plantId : me.plantId;
+  if (!plantId || !(await db.doc(`plants/${plantId}`).get()).exists) throw bad('Valid plant required');
+  const r = await ingestAttendance(plantId, d.records, 'excel'); await audit(me, 'attendanceUpload', 'attendance', plantId, `${r.saved} saved, ${r.rejectedCount} rejected, ${r.months.join(',')}`, plantId); return r;
+});
+/** Super Admin / Plant Admin: create (or replace) the API key for a plant. The key is shown ONCE; only its hash is stored. */
+exports.attendanceKey = onCall(async req => {
+  const me = await caller(req, ['superAdmin', 'plantAdmin']), d = req.data || {}, plantId = me.role === 'superAdmin' ? d.plantId : me.plantId;
+  if (!plantId || !(await db.doc(`plants/${plantId}`).get()).exists) throw bad('Valid plant required');
+  if (d.action === 'revoke') { await db.doc(`attendanceKeys/${plantId}`).delete(); await audit(me, 'attendanceKeyRevoke', 'attendance', plantId, 'API key revoked', plantId); return { revoked: true }; }
+  const key = 'dj_' + crypto.randomBytes(24).toString('hex');
+  await db.doc(`attendanceKeys/${plantId}`).set({ plantId, hash: sha(key), createdAt: FV.serverTimestamp(), createdBy: me.uid });
+  await audit(me, 'attendanceKeyCreate', 'attendance', plantId, 'API key created', plantId); return { key, plantId };
+});
+exports.attendanceApi = onRequest({ cors: false, timeoutSeconds: 120 }, async (req, res) => {
+  try {
+    if (req.method !== 'POST') return void res.status(405).json({ ok: false, error: 'Use POST with a JSON body' });
+    const key = String(req.get('x-api-key') || (req.get('authorization') || '').replace(/^Bearer\s+/i, '')).trim();
+    if (!key) return void res.status(401).json({ ok: false, error: 'API key missing (header x-api-key)' });
+    const hit = (await db.collection('attendanceKeys').where('hash', '==', sha(key)).get()).docs[0];
+    if (!hit) return void res.status(401).json({ ok: false, error: 'Invalid API key' });
+    const plantId = hit.data().plantId, p = await db.doc(`plants/${plantId}`).get(); if (!p.exists || p.data().active === false) return void res.status(403).json({ ok: false, error: 'Plant inactive' });
+    const r = await ingestAttendance(plantId, (req.body || {}).records, 'api'); res.json({ ok: true, plant: plantId, ...r });
+  } catch (e) { res.status(e.code === 'invalid-argument' ? 400 : 500).json({ ok: false, error: e.code === 'invalid-argument' ? e.message : 'Server error' }); }
 });
 
 exports.dailyJobs = onSchedule({ schedule: '30 7 * * *', timeZone: L.TZ, timeoutSeconds: 540, memory: '512MiB' }, async () => {

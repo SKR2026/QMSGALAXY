@@ -7,7 +7,7 @@ const fs = { doc: docRef, collection: c => ({ add: async d => { added.push([c, d
 class HttpsError extends Error { constructor(code, m) { super(m); this.code = code; } }
 let failSend = null;
 const mocks = {
-  'firebase-functions/v2/https': { onCall: fn => fn, HttpsError },
+  'firebase-functions/v2/https': { onCall: (a, b) => b || a, onRequest: (o, fn) => fn, HttpsError },
   'firebase-functions/v2/firestore': { onDocumentCreated: (p, fn) => fn, onDocumentUpdated: (p, fn) => fn },
   'firebase-functions/v2/scheduler': { onSchedule: (o, fn) => fn },
   'firebase-functions/v2': { setGlobalOptions() {} },

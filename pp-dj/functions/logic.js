@@ -42,4 +42,19 @@ const normalizeAppPassword = v => String(v ?? '').replace(/\s+/g, '');
 const isValidAppPassword = v => /^[A-Za-z0-9]{16}$/.test(normalizeAppPassword(v));
 const isValidEmail = v => /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(String(v ?? '').trim());
 
-module.exports = { normalizeAppPassword, isValidAppPassword, isValidEmail, TZ, OPEN, today, addDays, shouldRun, gradeMcq, moduleApplies, dueDateFor, isNewJoiner, nextState, refresherDue };
+/** Attendance status → 'present' | 'half' | 'absent' | 'off' (weekly off / holiday: not a working day) | null (unknown) */
+const PRESENT = ['p', 'present', 'pp', 'od', 'wfh', '1'], HALF = ['hd', 'half', 'half day', 'h/d', '0.5'], OFF = ['wo', 'off', 'w/o', 'h', 'ph', 'hol', 'holiday', 'weekly off'];
+const ABSENT = ['a', 'ab', 'absent', 'lwp', 'ul', 'l', 'leave', 'cl', 'sl', 'el', 'pl', 'ml', 'co', '0'];
+const attendanceKind = v => { const s = String(v ?? '').trim().toLowerCase(); return PRESENT.includes(s) ? 'present' : HALF.includes(s) ? 'half' : ABSENT.includes(s) ? 'absent' : OFF.includes(s) ? 'off' : null; };
+/** rows: [{employeeId, date, kind, permanent}] for one plant-month → absenteeism record fields (half day = 0.5 man-day absent) */
+const summariseAttendance = rows => {
+  const emp = new Map(), days = new Set(); let absent = 0, absentPerm = 0;
+  for (const r of rows) {
+    if (r.kind === 'off') continue; days.add(r.date); emp.set(r.employeeId, r.permanent);
+    const a = r.kind === 'absent' ? 1 : r.kind === 'half' ? 0.5 : 0; absent += a; if (r.permanent) absentPerm += a;
+  }
+  const perm = [...emp.values()].filter(Boolean).length;
+  return { headcount: emp.size, workingDays: days.size, absentManDays: absent, headcountPermanent: perm, absentPermanent: absentPerm, headcountContract: emp.size - perm, absentContract: absent - absentPerm };
+};
+
+module.exports = { attendanceKind, summariseAttendance, normalizeAppPassword, isValidAppPassword, isValidEmail, TZ, OPEN, today, addDays, shouldRun, gradeMcq, moduleApplies, dueDateFor, isNewJoiner, nextState, refresherDue };
