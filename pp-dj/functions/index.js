@@ -66,7 +66,7 @@ const style = html => String(html)
 const wrap = (title, html, type = '', url = APP_URL) => {
   const [icon, accent] = LOOK[type] || ['🔔', '#1f78c8'];
   return `<div style="background:#eef2f8;padding:26px 12px;font-family:'Segoe UI',Roboto,Arial,sans-serif"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr><td align="center">
-<table role="presentation" width="600" cellspacing="0" cellpadding="0" border="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:18px;overflow:hidden;border:1px solid #e1e8f2">
+<table role="presentation" width="600" cellspacing="0" cellpadding="0" border="0" style="border-collapse:separate;border-spacing:0;max-width:600px;width:100%;background:#ffffff;border-radius:18px;overflow:hidden;border:1px solid #e1e8f2">
 <tr><td style="background:#0b3c6f;background-image:linear-gradient(135deg,#0b3c6f,#2f80ed);padding:24px 28px;color:#ffffff"><div style="font-size:11px;letter-spacing:2.5px;color:#cfe3f8;font-weight:600">DOJO 2.0 &nbsp;·&nbsp; TRAINING MANAGEMENT</div>
 <div style="font-size:21px;line-height:1.3;font-weight:700;margin-top:8px">${icon}&nbsp; ${title}</div></td></tr>
 <tr><td style="height:5px;line-height:5px;font-size:0;background:${accent}">&nbsp;</td></tr>
