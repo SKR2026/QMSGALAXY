@@ -8,30 +8,36 @@ import { today } from '../calc.js';
 
 const TYPES = ['Permanent', 'Temporary', 'Contractual'], STATUS = ['Active', 'Inactive', 'Transferred', 'Separated'];
 const P = v => v?.plantId || activePlant() || myPlant();
-let trainers = [];
+let trainers = [], workstations = [];
+// workstations of the employee's department (and section, when the workstation is section-specific); 'ALL'-plant masters are shared
+const workstationOpts = v => workstations
+  .filter(w => w.active !== false && (w.plantId === 'ALL' || w.plantId === P(v)) && (!v.departmentId || !w.departmentId || w.departmentId === v.departmentId) && (!v.sectionId || !w.sectionId || w.sectionId === v.sectionId))
+  .map(w => ({ v: w.id, l: `${w.code ? w.code + ' · ' : ''}${w.name}` })).sort((a, b) => a.l.localeCompare(b.l));
 
 const fields = existing => [
-  plantField(),
-  { key: 'code', label: 'Employee Code', required: true, readonly: !!existing, col: 4 },
-  { key: 'name', label: 'Employee Name', required: true, col: 8 },
-  { key: 'departmentId', label: 'Department', type: 'select', required: true, dependsOn: 'plantId', options: v => opts('departments', { plantId: P(v) }) },
-  { key: 'sectionId', label: 'Section', type: 'select', dependsOn: 'departmentId', options: v => opts('sections', { plantId: P(v), filter: s => s.departmentId === v.departmentId }) },
-  { key: 'designationId', label: 'Designation', type: 'select', options: v => opts('designations', { plantId: P(v) }) },
-  { key: 'category', label: 'Employee Category', type: 'select', required: true, options: () => masterOpts('employeeCategory') },
-  { key: 'doj', label: 'Date of Joining', type: 'date', required: true, col: 4 },
-  { key: 'empType', label: 'Employment Type', type: 'select', required: true, options: TYPES, col: 4 },
-  { key: 'status', label: 'Employment Status', type: 'select', required: true, options: STATUS, col: 4 },
-  { key: 'managerName', label: 'Reporting Manager' },
-  { key: 'trainerId', label: 'Assigned Trainer', type: 'select', options: v => trainers.filter(t => t.plantId === P(v)).map(t => ({ v: t.id, l: t.name })) },
-  { key: 'qualification', label: 'Qualification' },
-  { key: 'skillLevel', label: 'Skill Level (Bronze / Silver / Gold / Diamond)', type: 'select', options: () => competencyScale().map(l => ({ v: l.level, l: l.name })), col: 3 },
-  { key: 'email', label: 'Email (notifications)', type: 'email', col: 5 },
-  { key: 'separationDate', label: 'Separation Date', type: 'date', col: 4 },
-  { key: 'photo', label: 'Photograph', type: 'file', accept: 'image/*', folder: 'employee-photos', col: 12 }
+  { ...plantField(), col: 3 },
+  { key: 'code', label: 'Employee Code', required: true, readonly: !!existing, col: 3 },
+  { key: 'name', label: 'Employee Name', required: true, col: 6 },
+  { key: 'departmentId', label: 'Department', type: 'select', required: true, dependsOn: 'plantId', col: 3, options: v => opts('departments', { plantId: P(v) }) },
+  { key: 'sectionId', label: 'Section', type: 'select', dependsOn: 'departmentId', col: 3, options: v => opts('sections', { plantId: P(v), filter: s => s.departmentId === v.departmentId }) },
+  { key: 'workstationId', label: 'Workstation (primary)', type: 'select', dependsOn: ['departmentId', 'sectionId'], col: 3, options: v => workstationOpts(v) },
+  { key: 'designationId', label: 'Designation', type: 'select', col: 3, options: v => opts('designations', { plantId: P(v) }) },
+  { key: 'category', label: 'Employee Category', type: 'select', required: true, col: 3, options: () => masterOpts('employeeCategory') },
+  { key: 'doj', label: 'Date of Joining', type: 'date', required: true, col: 3 },
+  { key: 'empType', label: 'Employment Type', type: 'select', required: true, options: TYPES, col: 3 },
+  { key: 'status', label: 'Employment Status', type: 'select', required: true, options: STATUS, col: 3 },
+  { key: 'skillLevel', label: 'Skill Level', type: 'select', options: () => competencyScale().map(l => ({ v: l.level, l: l.name })), col: 3 },
+  { key: 'managerName', label: 'Reporting Manager', col: 3 },
+  { key: 'trainerId', label: 'Assigned Trainer', type: 'select', col: 3, options: v => trainers.filter(t => t.plantId === P(v)).map(t => ({ v: t.id, l: t.name })) },
+  { key: 'qualification', label: 'Qualification', col: 3 },
+  { key: 'email', label: 'Email (notifications)', type: 'email', col: 3 },
+  { key: 'separationDate', label: 'Separation Date', type: 'date', col: 3 },
+  { key: 'photo', label: 'Photograph', type: 'file', accept: 'image/*', folder: 'employee-photos', col: 9 }
 ];
 
 export async function render(root) {
   trainers = (await list('users').catch(() => [])).filter(u => u.role === 'trainer');
+  workstations = await list('workstations', [], { shared: true }).catch(() => []);
   crudPage(root, {
     collection: 'employees', title: 'Employee Master', single: 'employee', write: canWrite('employees'), canDelete: isSuper(), formSize: 'xl', exportName: 'employees',
     fields, defaults: { empType: 'Permanent', status: 'Active', doj: today(), skillLevel: 0 },

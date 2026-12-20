@@ -187,3 +187,6 @@ Run the tests with `npm run test:dignity` (its unit-test part is also run by `np
 
 ## Exam language per operator (v2.7.1)
 The exam language is chosen by the **operator**, not by an administrator. *Editing language* in the question editor only decides which translation the admin is typing; it changes nothing for anyone taking the exam. During an exam the operator picks his language from the drop-down at the top (it appears once at least one question has a translation) and the choice is remembered **per employee code** on that device, so on a shared tablet the next operator starts in English again and each person keeps his own language (e.g. Tamil for one, Hindi for another at the same plant). Translations must still be entered once per question (editor or Excel columns such as `Question [ta]`).
+
+## Employee workstation mapping (v2.7.2)
+Employee form now has a **Workstation (primary)** dropdown, filled from the Workstations master (Dignity Skill Matrix → Workstations) and filtered by the employee's department / section. Stored as `workstationId` on the employee; shown on the Employee Skill Matrix. Scoring is unchanged (all workstations of the section still count). The form is laid out four fields per row so it fits without scrolling.

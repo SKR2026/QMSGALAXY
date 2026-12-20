@@ -80,12 +80,14 @@ export function openForm({ title, fields, values = {}, size = 'lg', submitLabel 
       }
       return out;
     };
-    for (const f of fields.filter(x => x.dependsOn)) {          // dependent dropdowns
-      const dep = form.elements[f.dependsOn]; if (!dep) continue;
-      dep.addEventListener('change', () => {
-        const sel = form.elements[f.key], cur = read();
-        sel.innerHTML = `<option value="">— select —</option>` + optList(f.options, cur).map(o => `<option value="${esc(o.v)}">${esc(o.l)}</option>`).join('');
-      });
+    for (const f of fields.filter(x => x.dependsOn)) {          // dependent dropdowns (dependsOn may be one key or a list)
+      for (const dk of [].concat(f.dependsOn)) {
+        const dep = form.elements[dk]; if (!dep) continue;
+        dep.addEventListener('change', () => {
+          const sel = form.elements[f.key], cur = read();
+          sel.innerHTML = `<option value="">— select —</option>` + optList(f.options, cur).map(o => `<option value="${esc(o.v)}">${esc(o.l)}</option>`).join('');
+        });
+      }
     }
     form.onsubmit = e => { e.preventDefault(); saveBtn.click(); };
     saveBtn.onclick = async () => {
