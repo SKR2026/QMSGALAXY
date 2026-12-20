@@ -1,0 +1,190 @@
+rules_version = '2';
+
+// DOJO 2.0 – Firestore Security Rules
+// Roles: superAdmin | plantAdmin | deptHead | trainer | employee
+// Every plant-specific document carries plantId. 'ALL' marks corporate-shared reference data.
+// Critical operations (user creation, plant transfer, grading, completion) run in Cloud Functions
+// with the Admin SDK; clients cannot write those fields directly.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- helpers ----------
+    function uref() { return /databases/$(database)/documents/users/$(request.auth.uid); }
+    function me() { return get(uref()).data; }
+    function isActive() {
+      return request.auth != null && exists(uref()) && me().active == true &&
+        (me().role == 'superAdmin' ||
+         get(/databases/$(database)/documents/plants/$(me().plantId)).data.get('active', true) == true);
+    }
+    function role() { return me().role; }
+    function myPlant() { return me().get('plantId', ''); }
+    function isSuper() { return isActive() && role() == 'superAdmin'; }
+    function isPA() { return isActive() && role() == 'plantAdmin'; }
+    function isTrainer() { return isActive() && role() == 'trainer'; }
+    function isHead() { return isActive() && role() == 'deptHead'; }
+    function isStaff() { return isActive() && role() in ['superAdmin', 'plantAdmin', 'deptHead', 'trainer']; }
+
+    // data visibility
+    function staffRead(d) { return isSuper() || (isStaff() && d.plantId == myPlant()); }
+    function ownRead(d) { return isActive() && role() == 'employee' && d.get('employeeId', '') == me().get('employeeId', '#'); }
+    function visible(d) { return isSuper() || (isActive() && (d.plantId == myPlant() || d.plantId == 'ALL')); }
+
+    // plant-admin style writes (plant cannot be changed or forged)
+    function paCreate() { return isSuper() || (isPA() && request.resource.data.plantId == myPlant()); }
+    function paUpdate() { return isSuper() || (isPA() && resource.data.plantId == myPlant() && request.resource.data.plantId == myPlant()); }
+    function paDelete() { return isSuper() || (isPA() && resource.data.plantId == myPlant()); }
+
+    function opCreate() {
+      return isSuper() || ((isPA() || isTrainer() || isHead()) && request.resource.data.plantId == myPlant());
+    }
+    function opUpdate() {
+      return isSuper() || ((isPA() || isTrainer() || isHead()) &&
+        resource.data.plantId == myPlant() && request.resource.data.plantId == myPlant());
+    }
+    function onlyKeys(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
+    function notCompleting() {
+      return !(request.resource.data.get('status', '') == 'Completed' && resource.data.get('status', '') != 'Completed');
+    }
+
+    // ---------- users / plants / settings ----------
+    match /users/{uid} {
+      allow read: if request.auth != null && (request.auth.uid == uid || isSuper() || (isPA() && resource.data.plantId == myPlant()));
+      allow write: if false;                       // via manageUser Cloud Function only
+    }
+    match /plants/{id} {
+      allow read: if isActive();
+      allow write: if isSuper();
+    }
+    match /systemSettings/branding {               // logo is shown on the login page, i.e. before sign-in
+      allow read: if true;
+      allow write: if isSuper();
+    }
+    match /mailConfig/{id} { allow read, write: if false; }   // Gmail credentials: Cloud Functions (Admin SDK) only
+    match /systemSettings/{id} {
+      allow read: if isActive();
+      allow write: if isSuper();
+    }
+
+    // ---------- configurable masters (corporate) ----------
+    match /departments/{id}        { allow read: if visible(resource.data); allow write: if isSuper(); }
+    match /sections/{id}           { allow read: if visible(resource.data); allow write: if isSuper(); }
+    match /designations/{id}       { allow read: if visible(resource.data); allow write: if isSuper(); }
+    match /masters/{id}            { allow read: if visible(resource.data); allow write: if isSuper(); }
+    match /trainingCategories/{id} { allow read: if visible(resource.data); allow write: if isSuper(); }
+    match /trainingModules/{id}    { allow read: if visible(resource.data); allow write: if isSuper(); }
+
+    // ---------- employees ----------
+    match /employees/{id} {
+      allow read: if staffRead(resource.data) ||
+        (isActive() && role() == 'employee' && id == me().get('employeeId', '#'));
+      allow create: if paCreate() && request.resource.data.code is string && request.resource.data.code.size() > 0
+        && request.resource.data.name is string && request.resource.data.name.size() > 0;
+      allow update: if paUpdate();
+      allow delete: if isSuper();
+    }
+
+    // ---------- training ----------
+    match /trainingPlans/{id} {
+      allow read: if visible(resource.data);
+      allow create: if paCreate() || (isHead() && request.resource.data.plantId == myPlant() && request.resource.data.status == 'Proposed');
+      allow update: if paUpdate();
+      allow delete: if paDelete();
+    }
+    match /trainingAssignments/{id} {
+      allow read: if staffRead(resource.data) || ownRead(resource.data);
+      allow create: if opCreate() && request.resource.data.status != 'Completed';
+      allow update: if (opUpdate() && notCompleting()) ||
+        (ownRead(resource.data) && onlyKeys(['ackAt', 'updatedAt', 'updatedBy']));
+      allow delete: if paDelete();
+    }
+    match /trainingAttendance/{id} {
+      allow read: if staffRead(resource.data) || ownRead(resource.data);
+      allow create: if opCreate();
+      allow update: if opUpdate();
+      allow delete: if paDelete();
+    }
+
+    // ---------- assessment & certification ----------
+    match /assessments/{id} {
+      allow read: if visible(resource.data);
+      allow create: if isSuper() || ((isPA() || isTrainer()) && request.resource.data.plantId == myPlant());
+      allow update: if isSuper() || ((isPA() || isTrainer()) && resource.data.plantId == myPlant() && request.resource.data.plantId == myPlant());
+      allow delete: if paDelete();
+    }
+    match /assessmentKeys/{id} {                   // answer keys – never readable by employees
+      allow read: if isSuper() || ((isPA() || isTrainer()) && resource.data.plantId == myPlant());
+      allow create: if isSuper() || ((isPA() || isTrainer()) && request.resource.data.plantId == myPlant());
+      allow update: if isSuper() || ((isPA() || isTrainer()) && resource.data.plantId == myPlant() && request.resource.data.plantId == myPlant());
+      allow delete: if paDelete();
+    }
+    match /assessmentResults/{id} {
+      allow read: if staffRead(resource.data) || ownRead(resource.data);
+      allow write: if false;                       // recorded by Cloud Functions only
+    }
+    match /certificates/{id} {
+      allow read: if staffRead(resource.data) || ownRead(resource.data);
+      allow create: if false;                      // issued by Cloud Functions on completion
+      allow update: if (isSuper() || ((isPA() || isHead()) && resource.data.plantId == myPlant()))
+        && onlyKeys(['status', 'certNo', 'approvedBy', 'approvedByName', 'approvedAt', 'issuedAt', 'updatedAt', 'updatedBy']);
+      allow delete: if false;
+    }
+
+    // ---------- skills & competency ----------
+    match /skillMatrices/{id} {
+      allow read: if visible(resource.data);
+      allow create: if paCreate();
+      allow update: if paUpdate();
+      allow delete: if paDelete();
+    }
+    match /competencyRecords/{id} {
+      allow read: if staffRead(resource.data) || ownRead(resource.data);
+      allow create: if opCreate();
+      allow update: if (isSuper() || ((isPA() || isHead()) && resource.data.plantId == myPlant()))
+        && onlyKeys(['approvalStatus', 'approvedBy', 'approvedByName', 'approvedAt', 'updatedAt', 'updatedBy']);
+      allow delete: if isSuper();
+    }
+    match /effectivenessReviews/{id} {
+      allow read: if staffRead(resource.data);
+      allow create: if opCreate();
+      allow update: if opUpdate();
+      allow delete: if paDelete();
+    }
+
+    // ---------- learning ----------
+    match /learningMaterials/{id} {
+      allow read: if visible(resource.data);
+      allow create: if paCreate() || (isTrainer() && request.resource.data.plantId == myPlant());
+      allow update: if paUpdate();
+      allow delete: if paDelete();
+    }
+    match /defectLearning/{id} {
+      allow read: if staffRead(resource.data);
+      allow create: if opCreate();
+      allow update: if opUpdate();
+      allow delete: if paDelete();
+    }
+
+    // ---------- manpower ----------
+    match /manpowerPlanning/{id}    { allow read: if staffRead(resource.data); allow create: if paCreate(); allow update: if paUpdate(); allow delete: if paDelete(); }
+    match /absenteeismRecords/{id}  { allow read: if staffRead(resource.data); allow create: if paCreate(); allow update: if paUpdate(); allow delete: if paDelete(); }
+    match /attritionRecords/{id}    { allow read: if staffRead(resource.data); allow create: if paCreate(); allow update: if paUpdate(); allow delete: if paDelete(); }
+    match /productionVolume/{id}    { allow read: if staffRead(resource.data); allow create: if paCreate(); allow update: if paUpdate(); allow delete: if paDelete(); }
+
+    // ---------- notifications & audit ----------
+    match /notifications/{id} {
+      allow read: if isSuper();
+      allow write: if false;                       // queued/sent by Cloud Functions
+    }
+    match /activityLogs/{id} {
+      allow read: if isSuper();
+      allow create: if isActive() && request.resource.data.userId == request.auth.uid &&
+        (isSuper() || request.resource.data.plantId == myPlant());
+      allow update, delete: if false;              // immutable audit trail
+    }
+
+    match /attendanceDaily/{id} { allow read: if staffRead(resource.data); allow write: if false; }   // written by Cloud Functions (upload / API)
+    match /attendanceKeys/{id} { allow read, write: if false; }                                          // API-key hashes: Cloud Functions only
+    match /examSessions/{id} { allow read, write: if false; }     // public-exam sessions are written by Cloud Functions only
+    match /{document=**} { allow read, write: if false; }
+  }
+}

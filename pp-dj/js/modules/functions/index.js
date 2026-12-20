@@ -1,0 +1,528 @@
+/**
+ * DOJO 2.0 – trusted backend (Cloud Functions v2, region asia-south1)
+ *
+ *  Callable : manageUser, transferEmployee, generateNewJoinerTraining, submitAssessment,
+ *             recordAssessment, completeAssignments, sendTestNotification, getGmailConfig, saveGmailConfig
+ *  Triggers : employee created → new-joiner training, assignment/certificate events → notifications,
+ *             notifications/{id} created → Gmail delivery
+ *  Schedule : daily 07:30 IST – overdue / pending / upcoming / refresher / effectiveness / monthly-report notices
+ */
+const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https');
+const { onDocumentCreated, onDocumentUpdated } = require('firebase-functions/v2/firestore');
+const { onSchedule } = require('firebase-functions/v2/scheduler');
+const { setGlobalOptions } = require('firebase-functions/v2');
+const admin = require('firebase-admin');
+const nodemailer = require('nodemailer');
+const L = require('./logic');
+
+admin.initializeApp();
+const db = admin.firestore(), FV = admin.firestore.FieldValue;
+setGlobalOptions({ region: 'asia-south1', maxInstances: 10 });
+
+const STAFF = ['superAdmin', 'plantAdmin', 'deptHead', 'trainer'];
+const DEFAULT_NOTICES = {
+  newEmployee: { roles: ['plantAdmin'], frequency: 'immediate' }, trainingAssigned: { roles: ['employee'], frequency: 'immediate' }, upcomingTraining: { roles: ['employee', 'trainer'], frequency: 'daily' },
+  trainingPending: { roles: ['employee', 'deptHead'], frequency: 'weekly' }, trainingOverdue: { roles: ['employee', 'deptHead', 'plantAdmin'], frequency: 'daily' }, assessmentPending: { roles: ['trainer'], frequency: 'weekly' },
+  assessmentFailed: { roles: ['employee', 'trainer', 'plantAdmin'], frequency: 'immediate' }, certificationCompleted: { roles: ['employee', 'plantAdmin'], frequency: 'immediate' }, refresherDue: { roles: ['employee', 'deptHead'], frequency: 'daily' },
+  effectivenessDue: { roles: ['trainer', 'deptHead'], frequency: 'weekly' }, monthlyReportPending: { roles: ['plantAdmin'], frequency: 'monthly' }
+};
+
+// ---------------------------------------------------------------- helpers
+const deny = (m = 'Not allowed') => new HttpsError('permission-denied', m);
+const bad = m => new HttpsError('invalid-argument', m);
+async function caller(req, roles) {
+  if (!req.auth) throw new HttpsError('unauthenticated', 'Sign in required');
+  const s = await db.doc(`users/${req.auth.uid}`).get();
+  if (!s.exists || s.data().active !== true) throw deny('Account inactive');
+  const me = { uid: req.auth.uid, ...s.data() };
+  if (me.role !== 'superAdmin' && me.plantId) { const p = await db.doc(`plants/${me.plantId}`).get(); if (p.exists && p.data().active === false) throw deny('Plant inactive'); }
+  if (roles && !roles.includes(me.role)) throw deny();
+  return me;
+}
+const samePlant = (me, plantId) => me.role === 'superAdmin' || me.plantId === plantId;
+const audit = (me, action, entity, entityId, detail, plantId) =>
+  db.collection('activityLogs').add({ userId: me.uid, userName: me.name, role: me.role, plantId: plantId || me.plantId || 'ALL', action, entity, entityId: entityId || '', detail: String(detail || '').slice(0, 300), createdAt: FV.serverTimestamp(), via: 'function' }).catch(() => { });
+async function settings() {
+  const [g, n] = await Promise.all([db.doc('systemSettings/general').get(), db.doc('systemSettings/notifications').get()]);
+  return { general: { newJoinerWindowDays: 90, defaultPassPct: 70, maxAttempts: 3, effectivenessReviewDays: 30, ...(g.data() || {}) }, notif: n.data() || {} };
+}
+const moduleMap = async () => new Map((await db.collection('trainingModules').get()).docs.map(d => [d.id, { id: d.id, ...d.data() }]));
+async function commit(ops) { for (let i = 0; i < ops.length; i += 400) { const b = db.batch(); ops.slice(i, i + 400).forEach(f => f(b)); await b.commit(); } }
+
+// ---------------------------------------------------------------- notifications
+const noticeCfg = (S, type) => ({ enabled: true, ...DEFAULT_NOTICES[type], ...(S.notif.types?.[type] || {}) });
+const emailOk = e => typeof e === 'string' && /^\S+@\S+\.\S+$/.test(e);
+// ---- e-mail template: rounded card, coloured header per notification type, styled lists, "Open DOJO" button (inline CSS so Gmail/Outlook keep it)
+const APP_URL = 'https://www.qmsgalaxy.com/pp-dj/';
+const LOOK = {
+  trainingAssigned: ['📘', '#1f78c8'], upcomingTraining: ['⏰', '#e08a00'], trainingPending: ['🕒', '#e08a00'], trainingOverdue: ['🔴', '#d64545'], assessmentPending: ['📝', '#7a52d1'], assessmentFailed: ['⚠️', '#d64545'],
+  certificationCompleted: ['🏅', '#1f9d62'], refresherDue: ['🔁', '#e08a00'], effectivenessDue: ['📊', '#7a52d1'], monthlyReportPending: ['🗓️', '#1f78c8'], newEmployee: ['👋', '#1f9d62'], test: ['✅', '#1f9d62']
+};
+const style = html => String(html)
+  .replace(/<p>/g, '<p style="margin:0 0 14px;font-size:14.5px;line-height:1.65;color:#33415c">')
+  .replace(/<ul>/g, '<ul style="margin:0 0 14px;padding:0;list-style:none">')
+  .replace(/<li>/g, '<li style="margin:0 0 8px;padding:11px 14px;background:#f3f7fd;border-left:4px solid #1f78c8;border-radius:10px;font-size:13.5px;line-height:1.5;color:#33415c">')
+  .replace(/<b>/g, '<b style="color:#0b3c6f">');
+const wrap = (title, html, type = '', url = APP_URL) => {
+  const [icon, accent] = LOOK[type] || ['🔔', '#1f78c8'];
+  return `<div style="background:#eef2f8;padding:26px 12px;font-family:'Segoe UI',Roboto,Arial,sans-serif"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr><td align="center">
+<table role="presentation" width="600" cellspacing="0" cellpadding="0" border="0" style="border-collapse:separate;border-spacing:0;max-width:600px;width:100%;background:#ffffff;border-radius:18px;overflow:hidden;border:1px solid #e1e8f2">
+<tr><td style="background:#0b3c6f;background-image:linear-gradient(135deg,#0b3c6f,#2f80ed);padding:24px 28px;color:#ffffff"><div style="font-size:11px;letter-spacing:2.5px;color:#cfe3f8;font-weight:600">DOJO 2.0 &nbsp;·&nbsp; TRAINING MANAGEMENT</div>
+<div style="font-size:21px;line-height:1.3;font-weight:700;margin-top:8px">${icon}&nbsp; ${title}</div></td></tr>
+<tr><td style="height:5px;line-height:5px;font-size:0;background:${accent}">&nbsp;</td></tr>
+<tr><td style="padding:26px 28px 6px">${style(html)}</td></tr>
+<tr><td style="padding:6px 28px 30px"><a href="${url}" style="display:inline-block;background:${accent};color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 26px;border-radius:999px">Open DOJO 2.0 &rarr;</a></td></tr>
+<tr><td style="background:#f6f8fc;border-top:1px solid #e6ebf3;padding:16px 28px;text-align:center;color:#8a97ab;font-size:11.5px;line-height:1.6">This is an automated message from the DOJO 2.0 Training Management System.<br>Please do not reply to this e-mail.</td></tr>
+</table></td></tr></table></div>`;
+};
+const userCache = new Map();
+async function usersOf(plantId, role, departmentId) {
+  const key = `${plantId}|${role}`;
+  if (!userCache.has(key)) userCache.set(key, (await (role === 'superAdmin' ? db.collection('users').where('role', '==', 'superAdmin') : db.collection('users').where('plantId', '==', plantId).where('role', '==', role)).get()).docs.map(d => d.data()).filter(u => u.active));
+  return userCache.get(key).filter(u => !departmentId || role !== 'deptHead' || u.departmentId === departmentId);
+}
+/** queue one e-mail. `key` makes it idempotent (doc id) so repeated runs never double-send. */
+async function notify(S, type, { plantId, employeeEmail, trainerEmails = [], departmentId, subject, body, key, onlyRoles }) {
+  const cfg = noticeCfg(S, type); if (!cfg.enabled || cfg.frequency === 'off') return false;
+  const roles = onlyRoles ? cfg.roles.filter(r => onlyRoles.includes(r)) : cfg.roles, to = new Set();
+  for (const r of roles) {
+    if (r === 'employee') { if (emailOk(employeeEmail)) to.add(employeeEmail); }
+    else if (r === 'trainer' && trainerEmails.length) trainerEmails.filter(emailOk).forEach(e => to.add(e));
+    else for (const u of await usersOf(plantId, r, departmentId)) if (emailOk(u.email)) to.add(u.email);
+  }
+  if (!to.size) return false;
+  (S.notif.ccEmails || '').split(',').map(s => s.trim()).filter(emailOk).forEach(e => to.add(e));
+  const doc = { type, plantId: plantId || 'ALL', to: [...to], subject, body: wrap(subject, body, type, S.general?.appUrl || APP_URL), status: 'Queued', createdAt: FV.serverTimestamp() };
+  try { key ? await db.doc(`notifications/${key.replace(/[\/\s]/g, '_')}`).create(doc) : await db.collection('notifications').add(doc); return true; }
+  catch (e) { if (e.code === 6 || /ALREADY_EXISTS/.test(e.message)) return false; throw e; }
+}
+const li = a => `<li>${a.moduleName} – due ${a.dueDate}${a.employeeName ? ` (${a.employeeName})` : ''}</li>`;
+
+// ---------------------------------------------------------------- Gmail configuration
+// Credentials live in `mailConfig/gmail` – a collection that NO client can read or write (see firestore.rules).
+// Only these functions touch it; the password is never returned to the browser.
+async function mailCfg() {
+  const s = await db.doc('mailConfig/gmail').get(), c = s.exists ? s.data() : null;
+  if (!c || !c.user || !c.pass) throw new Error('Gmail is not configured. Super Admin: Notifications → E-mail (Gmail) setup.');
+  return c;
+}
+const transportFor = c => nodemailer.createTransport({ service: 'gmail', auth: { user: c.user, pass: c.pass } });
+const fromOf = c => `"${(c.fromName || 'DOJO 2.0').replace(/["\r\n]/g, '')}" <${c.user}>`;
+
+exports.getGmailConfig = onCall(async req => {
+  await caller(req, ['superAdmin']);
+  const s = await db.doc('mailConfig/gmail').get(), c = s.exists ? s.data() : {};
+  return { user: c.user || '', fromName: c.fromName || 'DOJO 2.0', hasPassword: !!c.pass, updatedAt: c.updatedAt?.toMillis?.() ?? null };
+});
+
+exports.saveGmailConfig = onCall(async req => {
+  const me = await caller(req, ['superAdmin']), d = req.data || {}, ref = db.doc('mailConfig/gmail');
+  const user = String(d.user || '').trim().toLowerCase(), fromName = String(d.fromName || 'DOJO 2.0').trim().slice(0, 60) || 'DOJO 2.0';
+  if (!L.isValidEmail(user)) throw bad('Enter a valid Gmail address.');
+  const cur = (await ref.get()).data() || {}, data = { user, fromName, updatedAt: FV.serverTimestamp(), updatedBy: me.uid };
+  if (d.appPassword) {                                          // blank = keep the stored password
+    if (!L.isValidAppPassword(d.appPassword)) throw bad('The Gmail app password must be exactly 16 letters/digits (spaces are ignored).');
+    data.pass = L.normalizeAppPassword(d.appPassword);
+  } else if (!cur.pass) throw bad('Enter the 16-character Gmail app password.');
+  await ref.set(data, { merge: true });
+  await audit(me, 'Update', 'mailConfig', 'gmail', `Gmail sender set to ${user}${d.appPassword ? ' (password changed)' : ''}`, 'ALL');
+  return { ok: true };
+});
+
+exports.deliverNotification = onDocumentCreated('notifications/{id}', async ev => {
+  const d = ev.data.data(); if (d.status !== 'Queued') return;
+  try {
+    const c = await mailCfg();
+    await transportFor(c).sendMail({ from: fromOf(c), to: d.to.join(','), subject: d.subject, html: d.body });
+    await ev.data.ref.update({ status: 'Sent', sentAt: FV.serverTimestamp() });
+  } catch (e) { await ev.data.ref.update({ status: 'Failed', error: String(e.message).slice(0, 300) }); }
+});
+
+/** sends immediately so the Super Admin sees the real Gmail error (wrong password, 2-step verification off, …) */
+exports.sendTestNotification = onCall(async req => {
+  const me = await caller(req, ['superAdmin']);
+  const rec = { type: 'test', plantId: 'ALL', to: [me.email], subject: 'DOJO 2.0 test notification', body: wrap('Test e-mail', '<p>Hello ' + (me.name || '') + ',</p><p><b>Gmail integration is working.</b> Notifications from DOJO 2.0 will now be delivered from this address.</p><ul><li>New training assigned</li><li>Reminders and overdue alerts</li><li>Certificates issued</li></ul>', 'test'), createdAt: FV.serverTimestamp() };
+  try {
+    const c = await mailCfg();
+    await transportFor(c).sendMail({ from: fromOf(c), to: me.email, subject: rec.subject, html: rec.body });
+    await db.collection('notifications').add({ ...rec, status: 'Sent', sentAt: FV.serverTimestamp() });
+    return { ok: true, to: me.email };
+  } catch (e) {
+    const msg = /Invalid login|Username and Password not accepted|535/.test(e.message) ? 'Gmail rejected the login. Check the address and the 16-character app password (2-step verification must be on).' : String(e.message).slice(0, 200);
+    await db.collection('notifications').add({ ...rec, status: 'Failed', error: msg });
+    throw new HttpsError('failed-precondition', msg);
+  }
+});
+
+// ---------------------------------------------------------------- user management (Admin SDK)
+exports.manageUser = onCall(async req => {
+  const me = await caller(req, ['superAdmin', 'plantAdmin']), d = req.data || {}, isSuper = me.role === 'superAdmin';
+  const roleOk = r => isSuper ? ['superAdmin', 'plantAdmin', 'deptHead', 'trainer', 'employee'].includes(r) : ['deptHead', 'trainer', 'employee'].includes(r);
+  const auth = admin.auth();
+  const target = async () => { const s = await db.doc(`users/${d.uid}`).get(); if (!s.exists) throw bad('User not found'); const u = s.data(); if (!isSuper && (u.plantId !== me.plantId || !roleOk(u.role))) throw deny('Outside your plant / role scope'); return { ref: s.ref, u }; };
+  async function link(plantId, code) { if (!code) return ''; const id = `${plantId}__${String(code).trim().toUpperCase()}`; if (!(await db.doc(`employees/${id}`).get()).exists) throw bad(`Employee code ${code} not found in this plant`); return id; }
+
+  if (d.action === 'create') {
+    if (!roleOk(d.role)) throw deny('Role not permitted'); if (!d.name || !emailOk(d.email)) throw bad('Valid name and email required'); if (!d.password || d.password.length < 6) throw bad('Password must be at least 6 characters');
+    const plantId = isSuper ? d.plantId || '' : me.plantId;
+    if (d.role !== 'superAdmin') { if (!plantId || !(await db.doc(`plants/${plantId}`).get()).exists) throw bad('Valid plant required'); }
+    const employeeId = d.role === 'employee' || d.employeeCode ? await link(plantId, d.employeeCode) : '';
+    if (d.role === 'employee' && !employeeId) throw bad('Employee code is required for the Employee role');
+    let rec; try { rec = await auth.createUser({ email: d.email.trim().toLowerCase(), password: d.password, displayName: d.name }); } catch (e) { throw bad(e.message); }
+    await db.doc(`users/${rec.uid}`).set({ name: d.name.trim(), email: rec.email, role: d.role, plantId: d.role === 'superAdmin' ? '' : plantId, departmentId: d.departmentId || '', employeeId, active: true, createdAt: FV.serverTimestamp(), createdBy: me.uid });
+    await audit(me, 'USER', 'users', rec.uid, `created ${d.role} ${rec.email}`, plantId); return { uid: rec.uid };
+  }
+  if (d.action === 'update') {
+    const { ref, u } = await target(); if (d.role && !roleOk(d.role)) throw deny('Role not permitted');
+    const plantId = isSuper ? (d.plantId ?? u.plantId) : u.plantId, upd = { updatedAt: FV.serverTimestamp(), updatedBy: me.uid };
+    if (d.name) { upd.name = d.name.trim(); await admin.auth().updateUser(d.uid, { displayName: upd.name }); }
+    if (d.role) upd.role = d.role; if (isSuper && d.plantId !== undefined) upd.plantId = plantId; if (d.departmentId !== undefined) upd.departmentId = d.departmentId || '';
+    if (d.employeeCode !== undefined) upd.employeeId = await link(plantId, d.employeeCode);
+    await ref.update(upd); await audit(me, 'USER', 'users', d.uid, `updated ${u.email}`, plantId); return { ok: true };
+  }
+  if (d.action === 'setActive') {
+    if (d.uid === me.uid) throw bad('You cannot deactivate yourself'); const { ref, u } = await target();
+    await auth.updateUser(d.uid, { disabled: !d.active }); if (!d.active) await auth.revokeRefreshTokens(d.uid);
+    await ref.update({ active: !!d.active, updatedAt: FV.serverTimestamp(), updatedBy: me.uid }); await audit(me, 'USER', 'users', d.uid, `${d.active ? 'activated' : 'deactivated'} ${u.email}`, u.plantId); return { ok: true };
+  }
+  if (d.action === 'resetPassword') { const { u } = await target(); return { link: await auth.generatePasswordResetLink(u.email) }; }
+  if (d.action === 'delete') {                       // Super Admin only – removes the sign-in account and the user profile (the employee record is kept)
+    if (!isSuper) throw deny('Only the Super Admin can delete users'); if (d.uid === me.uid) throw bad('You cannot delete your own account');
+    const { ref, u } = await target();
+    try { await auth.deleteUser(d.uid); } catch (e) { if (e.code !== 'auth/user-not-found') throw bad(e.message); }
+    await ref.delete(); await audit(me, 'USER', 'users', d.uid, `deleted ${u.role} ${u.email}`, u.plantId); return { ok: true };
+  }
+  throw bad('Unknown action');
+});
+
+// ---------------------------------------------------------------- employee transfer
+const TRANSFER_COLLECTIONS = ['trainingAssignments', 'trainingAttendance', 'assessmentResults', 'competencyRecords', 'certificates', 'effectivenessReviews'];
+exports.transferEmployee = onCall(async req => {
+  const me = await caller(req, ['superAdmin']), { employeeId, toPlantId, departmentId, sectionId, effectiveDate, reason } = req.data || {};
+  const ref = db.doc(`employees/${employeeId}`), s = await ref.get(); if (!s.exists) throw bad('Employee not found'); const emp = s.data();
+  if (emp.plantId === toPlantId) throw bad('Employee is already in that plant');
+  const plant = await db.doc(`plants/${toPlantId}`).get(); if (!plant.exists || plant.data().active === false) throw bad('Destination plant not available');
+  const dep = await db.doc(`departments/${departmentId}`).get(); if (!dep.exists || ![toPlantId, 'ALL'].includes(dep.data().plantId)) throw bad('Department does not belong to the destination plant');
+  const entry = { fromPlantId: emp.plantId, toPlantId, fromDepartmentId: emp.departmentId, date: effectiveDate || L.today(), reason: reason || '', by: me.uid };
+  await ref.update({ plantId: toPlantId, departmentId, sectionId: sectionId || '', status: 'Active', originPlantId: emp.originPlantId || emp.plantId, transferHistory: FV.arrayUnion(entry), updatedAt: FV.serverTimestamp(), updatedBy: me.uid });
+  // training history is NEVER deleted – records simply follow the employee into the new plant
+  let moved = 0;
+  for (const c of TRANSFER_COLLECTIONS) {
+    const q = await db.collection(c).where('employeeId', '==', employeeId).get(); moved += q.size;
+    await commit(q.docs.map(d => b => b.update(d.ref, { plantId: toPlantId, transferredFrom: d.data().transferredFrom || emp.plantId })));
+  }
+  const us = await db.collection('users').where('employeeId', '==', employeeId).get(); await commit(us.docs.map(d => b => b.update(d.ref, { plantId: toPlantId, departmentId: '' })));
+  await audit(me, 'TRANSFER', 'employees', employeeId, `${emp.code} ${emp.plantId} → ${toPlantId}; ${moved} records retained`, toPlantId); return { moved };
+});
+
+// ---------------------------------------------------------------- new joiner training generation
+async function ensureNewJoiner(emp, mods) {
+  const list = [...mods.values()].filter(m => L.moduleApplies(m, emp)); if (!list.length) return 0;
+  const refs = list.map(m => db.doc(`trainingAssignments/${emp.id}__${m.id}`)), snaps = await db.getAll(...refs); const ops = [];
+  snaps.forEach((s, i) => { if (s.exists) return; const m = list[i];
+    ops.push(b => b.set(refs[i], { plantId: emp.plantId, employeeId: emp.id, employeeCode: emp.code, employeeName: emp.name, departmentId: emp.departmentId, sectionId: emp.sectionId || '', moduleId: m.id, moduleName: m.name, categoryId: m.categoryId || '', type: 'newJoiner', stage: m.stage || 'S1',
+      status: 'Pending', dueDate: L.dueDateFor(emp, m), attempts: 0, assessmentRequired: !!m.assessmentRequired, trainerName: emp.trainerName || '', source: 'auto-new-joiner', createdAt: FV.serverTimestamp(), createdBy: 'system', updatedAt: FV.serverTimestamp() })); });
+  await commit(ops); return ops.length;
+}
+exports.generateNewJoinerTraining = onCall(async req => {
+  const me = await caller(req, ['superAdmin', 'plantAdmin', 'trainer']), d = req.data || {}, S = await settings(), mods = await moduleMap(); let emps = [];
+  if (d.employeeId) { const s = await db.doc(`employees/${d.employeeId}`).get(); if (!s.exists) throw bad('Employee not found'); if (!samePlant(me, s.data().plantId)) throw deny(); emps = [{ id: s.id, ...s.data() }]; }
+  else { const plant = me.role === 'superAdmin' ? d.plantId : me.plantId; const q = plant ? db.collection('employees').where('plantId', '==', plant) : db.collection('employees'); emps = (await q.get()).docs.map(x => ({ id: x.id, ...x.data() })).filter(e => L.isNewJoiner(e, S.general.newJoinerWindowDays)); }
+  let created = 0; for (const e of emps) created += await ensureNewJoiner(e, mods);
+  await audit(me, 'CREATE', 'trainingAssignments', '', `new-joiner generation: ${created} for ${emps.length} employee(s)`); return { created, employees: emps.length };
+});
+exports.onEmployeeCreated = onDocumentCreated('employees/{id}', async ev => {
+  const emp = { id: ev.params.id, ...ev.data.data() }, S = await settings(); let n = 0;
+  if (L.isNewJoiner(emp, S.general.newJoinerWindowDays)) n = await ensureNewJoiner(emp, await moduleMap());
+  await notify(S, 'newEmployee', { plantId: emp.plantId, departmentId: emp.departmentId, subject: `New employee added: ${emp.code} ${emp.name}`, body: `<p><b>${emp.name}</b> (${emp.code}) joined on ${emp.doj}.</p><p>${n} new-joiner training assignment(s) were generated automatically.</p>`, key: `newEmp_${emp.id}`, onlyRoles: ['plantAdmin', 'deptHead', 'superAdmin'] });
+  if (n) await notify(S, 'trainingAssigned', { plantId: emp.plantId, employeeEmail: emp.email, subject: 'Your induction & new-joiner training plan', body: `<p>Welcome ${emp.name}! ${n} training modules have been scheduled for you. Sign in to DOJO 2.0 to view your calendar and due dates.</p>`, key: `welcome_${emp.id}`, onlyRoles: ['employee'] });
+});
+
+// ---------------------------------------------------------------- grading / completion
+/** trainer of an assignment: its own trainer, else the plan's, else the employee's assigned trainer */
+async function trainerFor(a) {
+  let t = a.trainerName || ''; try { if (!t && a.planId) t = (await db.doc(`trainingPlans/${a.planId}`).get()).data()?.trainerName || ''; if (!t) t = (await db.doc(`employees/${a.employeeId}`).get()).data()?.trainerName || ''; } catch (e) { /* optional */ }
+  return t;
+}
+async function issueCertificate(a, mod, pct, passPct) {
+  if (!mod?.certificate) return;
+  const trainerName = await trainerFor(a);
+  try { await db.doc(`certificates/${a.id}`).create({ trainerName, plantId: a.plantId, employeeId: a.employeeId, employeeCode: a.employeeCode, employeeName: a.employeeName, departmentId: a.departmentId, assignmentId: a.id, moduleId: a.moduleId, moduleName: a.moduleName, score: pct ?? null, passPct: passPct ?? null, completedDate: L.today(), status: 'Pending Approval', certNo: '', createdAt: FV.serverTimestamp() }); } catch (e) { if (e.code !== 6) throw e; }
+}
+/** shared by online MCQ and staff-recorded assessments – transactional so attempts cannot be double-counted */
+async function applyResult({ assignmentId, method, score, maxScore, assessmentId, passPct, assessor, remarks, requireEmployee }) {
+  const aRef = db.doc(`trainingAssignments/${assignmentId}`), mods = await moduleMap(), S = await settings();
+  let out;
+  await db.runTransaction(async tx => {
+    const s = await tx.get(aRef); if (!s.exists) throw bad('Assignment not found'); const a = { id: s.id, ...s.data() };
+    if (requireEmployee && a.employeeId !== requireEmployee) throw deny('This assessment is not assigned to you');
+    if (!L.OPEN.includes(a.status)) throw bad(`Assignment is ${a.status} – assessment not allowed`);
+    const mod = mods.get(a.moduleId), max = Number(mod?.maxAttempts || S.general.maxAttempts), pp = passPct ?? mod?.passPct ?? S.general.defaultPassPct;
+    const pct = maxScore ? Math.round(1000 * score / maxScore) / 10 : 0, st = L.nextState({ attempts: a.attempts || 0, maxAttempts: max, pct, passPct: pp });
+    const upd = { attempts: st.attempt, lastScore: pct, lastResult: st.result, status: st.status, updatedAt: FV.serverTimestamp(), updatedBy: assessor.uid };
+    if (st.status === 'Completed') Object.assign(upd, { completedDate: L.today(), completedAt: FV.serverTimestamp(), completedBy: assessor.uid });
+    tx.update(aRef, upd);
+    tx.set(db.collection('assessmentResults').doc(), { plantId: a.plantId, assignmentId: a.id, assessmentId: assessmentId || '', employeeId: a.employeeId, employeeCode: a.employeeCode, employeeName: a.employeeName, moduleId: a.moduleId, moduleName: a.moduleName, method, score, maxScore, pct, passPct: pp, result: st.result, attempt: st.attempt, date: L.today(), assessorId: assessor.uid, assessorName: assessor.name, remarks: remarks || '', createdAt: FV.serverTimestamp() });
+    out = { pct, result: st.result, status: st.status, attempt: st.attempt, a, mod, pp };
+  });
+  if (out.status === 'Completed') await issueCertificate(out.a, out.mod, out.pct, out.pp);
+  return { pct: out.pct, result: out.result, status: out.status, attempt: out.attempt };
+}
+exports.submitAssessment = onCall(async req => {
+  const me = await caller(req, ['employee']), { assignmentId, assessmentId, answers } = req.data || {};
+  if (!me.employeeId) throw deny('Your login is not linked to an employee'); if (!assignmentId || !assessmentId) throw bad('Missing assessment');
+  const [as, key, a] = await Promise.all([db.doc(`assessments/${assessmentId}`).get(), db.doc(`assessmentKeys/${assessmentId}`).get(), db.doc(`trainingAssignments/${assignmentId}`).get()]);
+  if (!as.exists || !key.exists || !a.exists) throw bad('Assessment not available'); const A = as.data(), asg = a.data();
+  if (A.active === false || A.method !== 'MCQ (online)' || A.moduleId !== asg.moduleId || ![asg.plantId, 'ALL'].includes(A.plantId)) throw deny('This assessment does not apply to this training');
+  const g = L.gradeMcq(A.questions || [], answers || {}, key.data().answers || {});
+  return applyResult({ assignmentId, method: 'MCQ', score: g.got, maxScore: g.max, assessmentId, passPct: A.passPct, assessor: { uid: me.uid, name: 'System (online MCQ)' }, requireEmployee: me.employeeId });
+});
+exports.recordAssessment = onCall(async req => {
+  const me = await caller(req, STAFF), d = req.data || {}, score = Number(d.score), max = Number(d.maxScore);
+  if (!(max > 0) || !(score >= 0) || score > max) throw bad('Score must be between 0 and the maximum score');
+  const a = await db.doc(`trainingAssignments/${d.assignmentId}`).get(); if (!a.exists) throw bad('Assignment not found'); if (!samePlant(me, a.data().plantId)) throw deny();
+  const r = await applyResult({ assignmentId: d.assignmentId, method: d.method || 'Practical Examination', score, maxScore: max, assessor: me, remarks: d.remarks });
+  await audit(me, 'ASSESSMENT', 'trainingAssignments', d.assignmentId, `${d.method} ${r.pct}% ${r.result}`, a.data().plantId); return r;
+});
+exports.completeAssignments = onCall(async req => {
+  const me = await caller(req, STAFF), ids = (req.data?.ids || []).slice(0, 400), date = req.data?.completedDate || L.today();
+  if (!ids.length) throw bad('No assignments given'); const mods = await moduleMap(), snaps = await db.getAll(...ids.map(i => db.doc(`trainingAssignments/${i}`))), ops = [], rejected = [], certs = [];
+  for (const s of snaps) {
+    if (!s.exists) continue; const a = { id: s.id, ...s.data() }; if (!samePlant(me, a.plantId)) { rejected.push({ id: a.id, reason: 'other plant' }); continue; } if (a.status === 'Completed') continue;
+    if (!L.OPEN.includes(a.status)) { rejected.push({ id: a.id, reason: a.status }); continue; }
+    const mod = mods.get(a.moduleId); if ((mod ? mod.assessmentRequired : a.assessmentRequired) && a.lastResult !== 'Pass') { rejected.push({ id: a.id, reason: 'assessment required – record a passing result first' }); continue; }
+    ops.push(b => b.update(s.ref, { status: 'Completed', completedDate: date, completedAt: FV.serverTimestamp(), completedBy: me.uid, updatedAt: FV.serverTimestamp(), updatedBy: me.uid })); certs.push([a, mod]);
+  }
+  if (!ops.length && rejected.length) throw new HttpsError('failed-precondition', rejected[0].reason);
+  await commit(ops); for (const [a, m] of certs) await issueCertificate(a, m, a.lastScore);
+  await audit(me, 'COMPLETE', 'trainingAssignments', '', `${ops.length} completed, ${rejected.length} rejected`); return { completed: ops.length, rejected };
+});
+
+// ---------------------------------------------------------------- event notifications
+exports.onAssignmentCreated = onDocumentCreated('trainingAssignments/{id}', async ev => {
+  const a = { id: ev.params.id, ...ev.data.data() }; if (a.type === 'newJoiner' || a.source === 'refresher') return;          // new joiners get one summary mail instead
+  const S = await settings(), e = (await db.doc(`employees/${a.employeeId}`).get()).data() || {};
+  await notify(S, 'trainingAssigned', { plantId: a.plantId, employeeEmail: e.email, subject: `New training assigned: ${a.moduleName}`, body: `<p>Hello ${a.employeeName},</p><p><b>${a.moduleName}</b> has been assigned to you. Due date: <b>${a.dueDate}</b>.</p>`, key: `assigned_${a.id}`, onlyRoles: ['employee'] });
+});
+exports.onAssignmentUpdated = onDocumentUpdated('trainingAssignments/{id}', async ev => {
+  const b = ev.data.before.data(), a = { id: ev.params.id, ...ev.data.after.data() }; if (b.status === a.status || !['Reassessment Required', 'Failed'].includes(a.status)) return;
+  const S = await settings(), e = (await db.doc(`employees/${a.employeeId}`).get()).data() || {};
+  await notify(S, 'assessmentFailed', { plantId: a.plantId, departmentId: a.departmentId, employeeEmail: e.email, subject: `Assessment failed: ${a.moduleName} – ${a.employeeName}`, key: `fail_${a.id}_${a.attempts}`,
+    body: `<p>${a.employeeName} (${a.employeeCode}) scored ${a.lastScore}% in <b>${a.moduleName}</b> (attempt ${a.attempts}).</p><p>${a.status === 'Failed' ? 'Maximum attempts reached – management action is required.' : 'A reassessment is required.'}</p>` });
+});
+exports.onCertificateUpdated = onDocumentUpdated('certificates/{id}', async ev => {
+  const b = ev.data.before.data(), c = ev.data.after.data(); if (b.status === c.status || c.status !== 'Issued') return;
+  const S = await settings(), e = (await db.doc(`employees/${c.employeeId}`).get()).data() || {};
+  await notify(S, 'certificationCompleted', { plantId: c.plantId, employeeEmail: e.email, subject: `Certificate issued: ${c.moduleName} – ${c.employeeName}`, body: `<p>Certificate <b>${c.certNo}</b> has been issued to ${c.employeeName} for <b>${c.moduleName}</b>.</p>`, key: `cert_${ev.params.id}` });
+});
+
+// ---------------------------------------------------------------- daily scheduled job
+// ---------------------------------------------------------------- public (no sign-in) exam + Top Management view
+// These callables are reachable without login on purpose; they only ever return what the exam / summary needs and the Super Admin can switch each off
+// (Master Settings → Branding & public access).
+const IST = v => (v ? new Date(`${v}:00+05:30`) : null);            // "2026-12-20T09:30" is entered and read as Indian time
+const pubOn = async key => ((await db.doc('systemSettings/public').get()).data() || {})[key] !== false;
+const upCode = c => String(c || '').trim().toUpperCase();
+const GRACE_MS = 45000;                                              // network delay allowed after the timer ends
+
+async function examTarget(examId, code, req) {
+  if (!req.auth && !(await pubOn('exam'))) throw deny('Exams without sign-in are switched off by the administrator');
+  code = upCode(code); if (!examId) throw bad('This exam link is not valid'); if (!code) throw bad('Enter your employee code');
+  const as = await db.doc(`assessments/${examId}`).get(); if (!as.exists) throw bad('This exam link is not valid');
+  const A = { id: as.id, ...as.data() };
+  if (A.active === false || A.method !== 'MCQ (online)' || A.publicAccess === false || !(A.questions || []).length) throw bad('This exam is not open');
+  const now = new Date(), st = IST(A.startAt), en = IST(A.endAt);
+  if (st && now < st) throw bad(`This exam opens on ${String(A.startAt).replace('T', ' at ')}`);
+  if (en && now > en) throw bad('The time for this exam is over');
+  let emp = null;
+  if (A.plantId && A.plantId !== 'ALL') { const e = await db.doc(`employees/${A.plantId}__${code}`).get(); if (e.exists) emp = { id: e.id, ...e.data() }; }
+  else { const q = await db.collection('employees').where('code', '==', code).get(); if (q.docs.length > 1) throw bad('This code exists in more than one plant – please contact your trainer'); if (q.docs.length === 1) emp = { id: q.docs[0].id, ...q.docs[0].data() }; }
+  if (!emp || emp.status !== 'Active') throw bad('Employee code not found');
+  if (req.auth) { const u = (await db.doc(`users/${req.auth.uid}`).get()).data(); if (u?.role === 'employee' && u.employeeId !== emp.id) throw deny('This employee code does not belong to your login'); }
+  const mods = await moduleMap(), mod = mods.get(A.moduleId);
+  const mine = (await db.collection('trainingAssignments').where('employeeId', '==', emp.id).get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(a => a.moduleId === A.moduleId);
+  const asg = mine.find(a => L.OPEN.includes(a.status));
+  if (!asg) throw bad(mine.some(a => a.status === 'Completed') ? 'You have already passed this exam' : mine.some(a => a.status === 'Failed') ? 'You have used all attempts for this exam – please contact your trainer' : 'This exam is not assigned to you – please contact your trainer');
+  const S = await settings(), maxAtt = Number(mod?.maxAttempts || S.general.maxAttempts);
+  return { A, emp, asg, mod, maxAtt, passPct: A.passPct ?? mod?.passPct ?? S.general.defaultPassPct };
+}
+const nameOf = async (col, id) => (id ? (await db.doc(`${col}/${id}`).get()).data()?.name || '' : '');
+
+exports.examLookup = onCall(async req => {
+  const { A, emp, asg, maxAtt, passPct } = await examTarget((req.data || {}).examId, (req.data || {}).code, req);
+  const [dep, des, pl] = await Promise.all([nameOf('departments', emp.departmentId), nameOf('designations', emp.designationId), nameOf('plants', emp.plantId)]);
+  return {
+    employee: { name: emp.name, code: emp.code || upCode((req.data || {}).code), department: dep, designation: des, plant: pl, category: emp.category || '' },
+    exam: { title: A.title, instructions: A.instructions || '', passPct, timeLimitMin: Number(A.timeLimitMin) || 0, endAt: A.endAt || '', questionCount: A.questions.length, attempt: (asg.attempts || 0) + 1, maxAttempts: maxAtt, moduleName: asg.moduleName }
+  };
+});
+
+exports.examStart = onCall(async req => {
+  const { A, emp, asg } = await examTarget((req.data || {}).examId, (req.data || {}).code, req), now = Date.now(), limit = (Number(A.timeLimitMin) || 0) * 60000;
+  const open = (await db.collection('examSessions').where('assignmentId', '==', asg.id).get()).docs.map(d => ({ id: d.id, ...d.data() }))
+    .filter(x => !x.submitted && x.assessmentId === A.id && (!x.expiresAt || x.expiresAt + GRACE_MS > now)).sort((a, b) => b.startedAt - a.startedAt)[0];     // a page refresh resumes the same timer
+  const ses = open || { id: db.collection('examSessions').doc().id, assessmentId: A.id, assignmentId: asg.id, employeeId: emp.id, plantId: asg.plantId, startedAt: now, expiresAt: limit ? now + limit : 0, submitted: false };
+  if (!open) { const { id, ...rest } = ses; await db.doc(`examSessions/${id}`).set({ ...rest, createdAt: FV.serverTimestamp() }); }
+  return { sessionId: ses.id, now, expiresAt: ses.expiresAt || 0, questions: A.questions.map(q => ({ id: q.id, text: q.text, options: q.options, marks: q.marks || 1, tr: q.tr || {} })) };
+});
+
+exports.examSubmit = onCall(async req => {
+  const { sessionId, answers } = req.data || {}; if (!sessionId) throw bad('Exam session missing');
+  const sRef = db.doc(`examSessions/${sessionId}`), ss = await sRef.get(); if (!ss.exists) throw bad('Exam session not found');
+  const ses = ss.data(); if (ses.submitted) throw bad('This exam was already submitted');
+  if (!req.auth && !(await pubOn('exam'))) throw deny('Exams without sign-in are switched off by the administrator');
+  if (ses.expiresAt && Date.now() > ses.expiresAt + GRACE_MS) { await sRef.update({ submitted: true, outcome: 'expired' }); throw bad('Time is over – your answers could not be accepted. Please contact your trainer.'); }
+  const [as, key, asgS] = await Promise.all([db.doc(`assessments/${ses.assessmentId}`).get(), db.doc(`assessmentKeys/${ses.assessmentId}`).get(), db.doc(`trainingAssignments/${ses.assignmentId}`).get()]);
+  if (!as.exists || !key.exists || !asgS.exists) throw bad('Exam not available'); const A = as.data(), asg = { id: asgS.id, ...asgS.data() }, K = key.data().answers || {};
+  const g = L.gradeMcq(A.questions || [], answers || {}, K);
+  await sRef.update({ submitted: true, outcome: 'graded', submittedAt: FV.serverTimestamp() });         // closed first: a double click cannot count two attempts
+  const r = await applyResult({ assignmentId: ses.assignmentId, method: 'MCQ', score: g.got, maxScore: g.max, assessmentId: ses.assessmentId, passPct: A.passPct, assessor: { uid: 'public-exam', name: 'System (online MCQ, no sign-in)' } });
+  const out = { submitted: true, showResult: A.showResult !== false };
+  if (out.showResult) Object.assign(out, { pct: r.pct, score: g.got, maxScore: g.max, result: r.result, status: r.status, attempt: r.attempt });
+  if (A.showAnswers === 'afterSubmit') out.review = (A.questions || []).map(q => ({ id: q.id, picked: answers?.[q.id] ?? null, correct: Number(K[q.id]) }));
+  const mod = (await moduleMap()).get(asg.moduleId);
+  if (A.allowCertificate && out.showResult && r.result === 'Pass' && mod?.certificate) {
+    const [c, dep, pl] = await Promise.all([db.doc(`certificates/${asg.id}`).get(), nameOf('departments', asg.departmentId), nameOf('plants', asg.plantId)]);
+    out.certificate = { id: asg.id, trainerName: await trainerFor(asg), passPct: A.passPct ?? mod.passPct ?? null, employeeName: asg.employeeName, employeeCode: asg.employeeCode, departmentName: dep, plantName: pl, moduleName: asg.moduleName, score: r.pct, completedDate: L.today(), certNo: c.data()?.certNo || '', provisional: !c.data()?.certNo };
+  }
+  return out;
+});
+
+/** public check behind the QR code on a certificate: shows only whether it is genuine, who it was issued to and for what */
+exports.certVerify = onCall(async req => {
+  const id = String((req.data || {}).id || '').trim(); if (!id || id.includes('/')) throw bad('Certificate not found');
+  const s = await db.doc(`certificates/${id}`).get(); if (!s.exists) throw bad('Certificate not found – this QR code does not match any certificate');
+  const c = s.data();
+  return { valid: c.status === 'Issued', status: c.status, employeeName: c.employeeName, employeeCode: c.employeeCode, moduleName: c.moduleName, score: c.score ?? null, completedDate: c.completedDate, certNo: c.certNo || '', plant: await nameOf('plants', c.plantId) };
+});
+
+const topCache = new Map();
+exports.topMgmt = onCall(async req => {
+  if (!(await pubOn('topMgmt'))) throw deny('The Top Management view is switched off by the administrator');
+  const d = req.data || {}, plantId = d.plantId && d.plantId !== 'ALL' ? String(d.plantId) : '', year = Number(d.year) || 0, month = Number(d.month) || 0, ck = `${plantId}|${year}|${month}`, hit = topCache.get(ck);
+  if (hit && Date.now() - hit.t < 60000) return hit.v;
+  const get = c => (plantId ? db.collection(c).where('plantId', '==', plantId) : db.collection(c)).get().then(s => s.docs.map(x => ({ id: x.id, ...x.data() })));
+  const [plantsS, emps, asgAll, plans, results, certs, revs] = await Promise.all([db.collection('plants').get(), get('employees'), get('trainingAssignments'), get('trainingPlans'), get('assessmentResults'), get('certificates'), get('effectivenessReviews')]);
+  const plants = plantsS.docs.map(x => ({ id: x.id, ...x.data() })).filter(p => p.active !== false);
+  const inP = v => { if (!year && !month) return true; const t = String(v || ''); if (!/^\d{4}-\d{2}/.test(t)) return false; return (!year || +t.slice(0, 4) === year) && (!month || +t.slice(5, 7) === month); };
+  const today = L.today(), pct = (n, t) => (t ? Math.round(1000 * n / t) / 10 : 0), act = emps.filter(e => e.status === 'Active');
+  const asg = asgAll.filter(a => a.type !== 'learning' && a.status !== 'Cancelled');
+  const block = (list, pid) => {
+    const A = list.filter(a => (!pid || a.plantId === pid) && inP(a.dueDate)), done = A.filter(a => a.status === 'Completed'), open = A.filter(a => L.OPEN.includes(a.status)), over = open.filter(a => a.dueDate && a.dueDate < today);
+    const R = results.filter(r => (!pid || r.plantId === pid) && inP(r.date)), C = certs.filter(c => (!pid || c.plantId === pid) && inP(c.completedDate) && c.status === 'Issued');
+    return { employees: act.filter(e => !pid || e.plantId === pid).length, assigned: A.length, completed: done.length, pending: open.length - over.length, overdue: over.length, failed: A.filter(a => a.status === 'Failed').length, completionPct: pct(done.length, A.length),
+      trained: new Set(done.map(a => a.employeeId)).size, assessments: R.length, avgScore: R.length ? Math.round(10 * R.reduce((t, r) => t + (Number(r.pct) || 0), 0) / R.length) / 10 : 0, passRate: pct(R.filter(r => r.result === 'Pass').length, R.length), certificates: C.length };
+  };
+  const P = plans.filter(x => x.status !== 'Cancelled' && inP(x.plannedDate)), RV = revs.filter(r => inP(r.reviewDate)), ty = year || +today.slice(0, 4);
+  const out = {
+    generatedAt: Date.now(), plants: plants.map(p => ({ id: p.id, name: p.name })), scope: { plantId: plantId || 'ALL', year, month },
+    kpi: { ...block(asg, plantId), plansPlanned: P.length, plansDone: P.filter(x => x.status === 'Completed').length, plansPct: pct(P.filter(x => x.status === 'Completed').length, P.length), reviews: RV.length, effectivePct: pct(RV.filter(r => r.verdict === 'Effective').length, RV.length) },
+    trend: Array.from({ length: 12 }, (_, i) => { const k = `${ty}-${String(i + 1).padStart(2, '0')}`, A = asg.filter(a => String(a.dueDate || '').startsWith(k)), Pm = plans.filter(x => x.status !== 'Cancelled' && String(x.plannedDate || '').startsWith(k)); return { m: i + 1, assigned: A.length, completed: A.filter(a => a.status === 'Completed').length, pct: pct(A.filter(a => a.status === 'Completed').length, A.length), planned: Pm.length, done: Pm.filter(x => x.status === 'Completed').length }; }),
+    trendYear: ty, byPlant: plantId ? [] : plants.map(p => ({ id: p.id, name: p.name, ...block(asg, p.id) }))
+  };
+  topCache.set(ck, { t: Date.now(), v: out }); return out;
+});
+
+// ---------------------------------------------------------------- attendance → absenteeism (Excel upload + API for the attendance software)
+const crypto = require('crypto');
+const sha = k => crypto.createHash('sha256').update(String(k)).digest('hex');
+const isoDate = v => { const s = String(v ?? '').trim(); let y, m, d, t; if ((t = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) [, y, m, d] = t; else if ((t = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/))) [, d, m, y] = t; else return ''; const iso = `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`; const x = new Date(iso + 'T00:00:00Z'); return isNaN(x) || x.toISOString().slice(0, 10) !== iso ? '' : iso; };
+/** Save daily attendance for ONE plant and recompute that plant's monthly absenteeism record. Returns {saved, rejected[], months[]} */
+async function ingestAttendance(plantId, records, source) {
+  if (!Array.isArray(records) || !records.length) throw bad('No attendance records supplied');
+  if (records.length > 5000) throw bad('Send at most 5000 records per request');
+  const emps = new Map((await db.collection('employees').where('plantId', '==', plantId).get()).docs.map(d => [d.id, d.data()]));
+  const rejected = [], ok = [], months = new Set();
+  records.forEach((r, i) => {
+    const code = upCode(r.employeeCode ?? r.code), date = isoDate(r.date), kind = L.attendanceKind(r.status), id = `${plantId}__${code}`;
+    const why = !code ? 'employee code missing' : !emps.has(id) ? `employee ${code} not found` : !date ? 'date must be YYYY-MM-DD or DD-MM-YYYY' : !kind ? `status "${r.status}" not recognised (use P, A, L, HD, WO, H)` : '';
+    if (why) rejected.push({ row: i + 1, reason: why }); else { ok.push({ id, code, date, kind, status: String(r.status).trim() }); months.add(date.slice(0, 7)); }
+  });
+  await commit(ok.map(r => b => b.set(db.doc(`attendanceDaily/${r.id}__${r.date}`), { plantId, employeeId: r.id, employeeCode: r.code, date: r.date, month: r.date.slice(0, 7), kind: r.kind, status: r.status, source, updatedAt: FV.serverTimestamp() })));
+  for (const month of months) {
+    const rows = (await db.collection('attendanceDaily').where('plantId', '==', plantId).where('month', '==', month).get()).docs.map(d => d.data()).map(d => ({ employeeId: d.employeeId, date: d.date, kind: d.kind, permanent: (emps.get(d.employeeId)?.empType || 'Permanent') === 'Permanent' }));
+    await db.doc(`absenteeismRecords/${plantId}__${month}`).set({ plantId, month, ...L.summariseAttendance(rows), source: 'attendance:' + source, updatedAt: FV.serverTimestamp() }, { merge: true });
+  }
+  return { saved: ok.length, rejected: rejected.slice(0, 100), rejectedCount: rejected.length, months: [...months].sort() };
+}
+exports.attendanceUpload = onCall({ timeoutSeconds: 120 }, async req => {
+  const me = await caller(req, ['superAdmin', 'plantAdmin']), d = req.data || {}, plantId = me.role === 'superAdmin' ? d.plantId : me.plantId;
+  if (!plantId || !(await db.doc(`plants/${plantId}`).get()).exists) throw bad('Valid plant required');
+  const r = await ingestAttendance(plantId, d.records, 'excel'); await audit(me, 'attendanceUpload', 'attendance', plantId, `${r.saved} saved, ${r.rejectedCount} rejected, ${r.months.join(',')}`, plantId); return r;
+});
+/** Super Admin only: create (or replace) the API key for a plant. The key is shown ONCE; only its hash is stored. */
+exports.attendanceKey = onCall(async req => {
+  const me = await caller(req, ['superAdmin']), d = req.data || {}, plantId = d.plantId;
+  if (!plantId || !(await db.doc(`plants/${plantId}`).get()).exists) throw bad('Valid plant required');
+  if (d.action === 'revoke') { await db.doc(`attendanceKeys/${plantId}`).delete(); await audit(me, 'attendanceKeyRevoke', 'attendance', plantId, 'API key revoked', plantId); return { revoked: true }; }
+  const key = 'dj_' + crypto.randomBytes(24).toString('hex');
+  await db.doc(`attendanceKeys/${plantId}`).set({ plantId, hash: sha(key), createdAt: FV.serverTimestamp(), createdBy: me.uid });
+  await audit(me, 'attendanceKeyCreate', 'attendance', plantId, 'API key created', plantId); return { key, plantId };
+});
+exports.attendanceApi = onRequest({ cors: false, timeoutSeconds: 120 }, async (req, res) => {
+  try {
+    if (req.method !== 'POST') return void res.status(405).json({ ok: false, error: 'Use POST with a JSON body' });
+    const key = String(req.get('x-api-key') || (req.get('authorization') || '').replace(/^Bearer\s+/i, '')).trim();
+    if (!key) return void res.status(401).json({ ok: false, error: 'API key missing (header x-api-key)' });
+    const hit = (await db.collection('attendanceKeys').where('hash', '==', sha(key)).get()).docs[0];
+    if (!hit) return void res.status(401).json({ ok: false, error: 'Invalid API key' });
+    const plantId = hit.data().plantId, p = await db.doc(`plants/${plantId}`).get(); if (!p.exists || p.data().active === false) return void res.status(403).json({ ok: false, error: 'Plant inactive' });
+    const r = await ingestAttendance(plantId, (req.body || {}).records, 'api'); res.json({ ok: true, plant: plantId, ...r });
+  } catch (e) { res.status(e.code === 'invalid-argument' ? 400 : 500).json({ ok: false, error: e.code === 'invalid-argument' ? e.message : 'Server error' }); }
+});
+
+exports.dailyJobs = onSchedule({ schedule: '30 7 * * *', timeZone: L.TZ, timeoutSeconds: 540, memory: '512MiB' }, async () => {
+  const S = await settings(), t = L.today(), mods = await moduleMap(), step = async (n, f) => { try { await f(); } catch (e) { console.error('dailyJobs step failed', n, e); } };
+  const open = (await db.collection('trainingAssignments').where('status', 'in', L.OPEN).get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(a => a.type !== 'learning');
+  const emps = new Map(); const emp = async id => { if (!emps.has(id)) emps.set(id, (await db.doc(`employees/${id}`).get()).data() || {}); return emps.get(id); };
+
+  await step('overdue+pending', async () => {
+    for (const [type, pick, title] of [['trainingOverdue', a => a.dueDate < t, 'Overdue training'], ['trainingPending', a => a.dueDate >= t && a.status !== 'Assessment Pending', 'Pending training']]) {
+      const cfg = noticeCfg(S, type); if (!cfg.enabled || !L.shouldRun(cfg.frequency, t)) continue;
+      const rows = open.filter(pick), byEmp = new Map(), byPlant = new Map();
+      rows.forEach(a => { (byEmp.get(a.employeeId) || byEmp.set(a.employeeId, []).get(a.employeeId)).push(a); (byPlant.get(a.plantId) || byPlant.set(a.plantId, []).get(a.plantId)).push(a); });
+      for (const [id, l] of byEmp) { const e = await emp(id); await notify(S, type, { plantId: l[0].plantId, employeeEmail: e.email, subject: `${title}: ${l.length} item(s)`, body: `<p>Hello ${l[0].employeeName}, the following training needs your attention:</p><ul>${l.map(li).join('')}</ul>`, key: `${type}_${id}_${t}`, onlyRoles: ['employee'] }); }
+      for (const [plantId, l] of byPlant) await notify(S, type, { plantId, subject: `${title} digest – ${l.length} item(s)`, body: `<ul>${l.slice(0, 200).map(li).join('')}</ul>${l.length > 200 ? '<p>…and more.</p>' : ''}`, key: `${type}_plant_${plantId}_${t}`, onlyRoles: ['deptHead', 'plantAdmin', 'superAdmin'] });
+    }
+  });
+  await step('assessmentPending', async () => {
+    const cfg = noticeCfg(S, 'assessmentPending'); if (!cfg.enabled || !L.shouldRun(cfg.frequency, t)) return; const byPlant = new Map();
+    open.filter(a => ['Assessment Pending', 'Reassessment Required'].includes(a.status)).forEach(a => (byPlant.get(a.plantId) || byPlant.set(a.plantId, []).get(a.plantId)).push(a));
+    for (const [plantId, l] of byPlant) await notify(S, 'assessmentPending', { plantId, subject: `Assessments pending: ${l.length}`, body: `<ul>${l.slice(0, 200).map(li).join('')}</ul>`, key: `assessPend_${plantId}_${t}` });
+  });
+  await step('upcoming', async () => {
+    const cfg = noticeCfg(S, 'upcomingTraining'); if (!cfg.enabled || !L.shouldRun(cfg.frequency, t)) return;
+    const plans = (await db.collection('trainingPlans').where('plannedDate', '==', L.addDays(t, 1)).get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(p => ['Planned', 'Scheduled'].includes(p.status));
+    for (const p of plans) {
+      const asg = (await db.collection('trainingAssignments').where('planId', '==', p.id).get()).docs.map(d => d.data()), tr = (await usersOf(p.plantId, 'trainer')).filter(u => u.name === p.trainerName).map(u => u.email);
+      for (const a of asg) { const e = await emp(a.employeeId); await notify(S, 'upcomingTraining', { plantId: p.plantId, employeeEmail: e.email, subject: `Training tomorrow: ${p.title}`, body: `<p>Reminder: <b>${p.title}</b> is scheduled for ${p.plannedDate}. Trainer: ${p.trainerName || 'TBA'}.</p>`, key: `upcoming_${p.id}_${a.employeeId}`, onlyRoles: ['employee'] }); }
+      await notify(S, 'upcomingTraining', { plantId: p.plantId, trainerEmails: tr, subject: `Training tomorrow: ${p.title} (${asg.length} participants)`, body: `<p><b>${p.title}</b> is scheduled for ${p.plannedDate}.</p>`, key: `upcomingT_${p.id}`, onlyRoles: ['trainer'] });
+    }
+  });
+  await step('refresher', async () => {
+    for (const m of mods.values()) {
+      if (!(m.frequencyDays > 0) || m.active === false) continue;
+      const done = (await db.collection('trainingAssignments').where('moduleId', '==', m.id).where('status', '==', 'Completed').get()).docs.map(d => d.data()), last = new Map();
+      done.forEach(a => { if ((a.completedDate || '') > (last.get(a.employeeId)?.completedDate || '')) last.set(a.employeeId, a); });
+      const openSet = new Set(open.filter(a => a.moduleId === m.id).map(a => a.employeeId)), created = [];
+      for (const [eid, a] of last) {
+        const due = L.refresherDue(a.completedDate, m.frequencyDays); if (!due || due > L.addDays(t, 14) || openSet.has(eid)) continue;
+        const e = await emp(eid); if (e.status !== 'Active') continue;
+        const id = `${eid}__${m.id}__R${due}`, ref = db.doc(`trainingAssignments/${id}`); if ((await ref.get()).exists) continue;
+        await ref.set({ plantId: e.plantId, employeeId: eid, employeeCode: e.code, employeeName: e.name, departmentId: e.departmentId, sectionId: e.sectionId || '', moduleId: m.id, moduleName: `${m.name} (Refresher)`, categoryId: 'seed_refresher', type: 'existing', stage: '', status: 'Pending', dueDate: due, attempts: 0, assessmentRequired: !!m.assessmentRequired, source: 'refresher', createdAt: FV.serverTimestamp(), createdBy: 'system', updatedAt: FV.serverTimestamp() });
+        created.push({ e, due }); await notify(S, 'refresherDue', { plantId: e.plantId, employeeEmail: e.email, departmentId: e.departmentId, subject: `Refresher due: ${m.name}`, body: `<p>${e.name}: refresher training <b>${m.name}</b> is due on ${due}.</p>`, key: `refresher_${id}` });
+      }
+    }
+  });
+  await step('effectiveness', async () => {
+    const cfg = noticeCfg(S, 'effectivenessDue'); if (!cfg.enabled || !L.shouldRun(cfg.frequency, t)) return;
+    const from = L.addDays(t, -S.general.effectivenessReviewDays - 6), to = L.addDays(t, -S.general.effectivenessReviewDays);
+    const rows = (await db.collection('trainingAssignments').where('status', '==', 'Completed').where('completedDate', '>=', from).where('completedDate', '<=', to).get()).docs.map(d => d.data()).filter(a => a.type !== 'learning'), byPlant = new Map();
+    rows.forEach(a => (byPlant.get(a.plantId) || byPlant.set(a.plantId, []).get(a.plantId)).push(a));
+    for (const [plantId, l] of byPlant) await notify(S, 'effectivenessDue', { plantId, subject: `Effectiveness reviews due: ${l.length} completed training(s)`, body: `<ul>${[...new Set(l.map(a => a.moduleName))].slice(0, 50).map(n => `<li>${n}</li>`).join('')}</ul>`, key: `effDue_${plantId}_${t}` });
+  });
+  await step('monthlyReport', async () => {
+    const cfg = noticeCfg(S, 'monthlyReportPending'); if (!cfg.enabled || !L.shouldRun(cfg.frequency, t)) return;
+    for (const p of (await db.collection('plants').get()).docs.filter(p => p.data().active !== false)) await notify(S, 'monthlyReportPending', { plantId: p.id, subject: `Monthly training report pending – ${L.addDays(t, -1).slice(0, 7)}`, body: '<p>Please review and submit last month\'s training plan vs actual report from the Reports menu.</p>', key: `monthly_${p.id}_${t.slice(0, 7)}` });
+  });
+});
