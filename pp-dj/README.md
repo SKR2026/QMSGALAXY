@@ -190,3 +190,13 @@ The exam language is chosen by the **operator**, not by an administrator. *Editi
 
 ## Employee workstation mapping (v2.7.2)
 Employee form now has a **Workstation (primary)** dropdown, filled from the Workstations master (Dignity Skill Matrix → Workstations) and filtered by the employee's department / section. Stored as `workstationId` on the employee; shown on the Employee Skill Matrix. Scoring is unchanged (all workstations of the section still count). The form is laid out four fields per row so it fits without scrolling.
+
+## Learning-material viewer (PDF) – one-time storage setup
+The in-app PDF reader fetches files from Firebase Storage, so the bucket must allow it:
+`gsutil cors set cors.json gs://<your-bucket>` (cors.json is in the project root).
+
+## Assignment e-mails not arriving?
+1. Deploy the Cloud Functions (`firebase deploy --only functions`).
+2. Super Admin → Notifications → Gmail setup, then send the test e-mail.
+3. The employee needs an e-mail on the Employees record (or a linked login with an e-mail).
+4. Notifications → log: Queued/Sent/Failed/Skipped shows what happened and why.

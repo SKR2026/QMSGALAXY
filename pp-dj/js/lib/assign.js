@@ -120,6 +120,8 @@ export async function assignWizard({ plan = null, type = 'existing', defaults = 
       if (!ops.length) { toast('All selected employees already have this training', 'warning'); $('#aw-go', m.el).disabled = false; return; }
       await batchWrite(ops);
       if (plan && !plan.virtual) await save('trainingPlans', plan.id, { targetCount: exist.length + ops.length }, { audit: false });
+      const noMail = emps.filter(e => sel.has(e.id) && !skip.has(e.id) && !/^\S+@\S+\.\S+$/.test(e.email || ''));
+      if (noMail.length) toast(`${noMail.length} of ${ops.length} employee(s) have no e-mail on their record (${noMail.slice(0, 3).map(e => e.code).join(', ')}${noMail.length > 3 ? '…' : ''}) – no notification mail can be sent to them. Add it in Employees → Email.`, 'warning');
       toast(`${ops.length} assignment(s) created${skip.size ? `, ${[...sel].filter(i => skip.has(i)).length} skipped (already assigned)` : ''}`); m.close(); onDone(ops);
     } catch (e) { toast(e.message, 'error'); $('#aw-go', m.el).disabled = false; }
   };

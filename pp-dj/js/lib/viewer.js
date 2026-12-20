@@ -34,8 +34,8 @@ async function drawPdf(box, m) {
       wrap.append(c); await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
     }
   } catch (e) {                                                          // e.g. storage CORS not configured → fall back to a sandboxed viewer
-    console.warn('pdf.js failed, using fallback viewer', e);
-    box.innerHTML = frame(gview(m.file.url), m.title);
+    console.warn('PDF could not be loaded', e);
+    box.innerHTML = '<div class="alert alert-warning mb-0"><b>This document could not be displayed.</b><br>The administrator needs to allow the app to read files from storage once (Firebase Storage CORS – see cors.json / README). Please inform your trainer.</div>';
   }
 }
 

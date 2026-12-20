@@ -12,7 +12,7 @@ const BADGE = {
   Completed: 'success', Active: 'success', Pass: 'success', Issued: 'success', Effective: 'success', Approved: 'success', Verified: 'success', Sent: 'success',
   Pending: 'warning', Planned: 'secondary', Scheduled: 'info', 'In Progress': 'primary', 'Assessment Pending': 'warning', 'Reassessment Required': 'warning',
   Overdue: 'danger', Failed: 'danger', Fail: 'danger', Cancelled: 'dark', Postponed: 'secondary', Inactive: 'secondary', Separated: 'dark', Transferred: 'info',
-  Obsolete: 'secondary', 'Pending Approval': 'warning', Proposed: 'info', 'Partially Effective': 'warning', 'Not Effective': 'danger', Queued: 'warning', Rejected: 'danger'
+  Obsolete: 'secondary', Skipped: 'secondary', 'Pending Approval': 'warning', Proposed: 'info', 'Partially Effective': 'warning', 'Not Effective': 'danger', Queued: 'warning', Rejected: 'danger'
 };
 export const badge = s => s ? `<span class="badge text-bg-${BADGE[s] || 'secondary'}">${esc(s)}</span>` : '';
 

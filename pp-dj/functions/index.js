@@ -90,11 +90,20 @@ async function notify(S, type, { plantId, employeeEmail, trainerEmails = [], dep
     else if (r === 'trainer' && trainerEmails.length) trainerEmails.filter(emailOk).forEach(e => to.add(e));
     else for (const u of await usersOf(plantId, r, departmentId)) if (emailOk(u.email)) to.add(u.email);
   }
-  if (!to.size) return false;
+  if (!to.size) {
+    if (type === 'trainingAssigned' && key) { try { await db.doc(`notifications/${key.replace(/[\/\s]/g, '_')}`).create({ type, plantId: plantId || 'ALL', to: [], subject, status: 'Skipped', error: 'No e-mail address found for the employee (add it in Employees → Email, or link a login with an e-mail).', createdAt: FV.serverTimestamp() }); } catch (x) { /* already logged */ } }
+    return false;
+  }
   (S.notif.ccEmails || '').split(',').map(s => s.trim()).filter(emailOk).forEach(e => to.add(e));
   const doc = { type, plantId: plantId || 'ALL', to: [...to], subject, body: wrap(subject, body, type, S.general?.appUrl || APP_URL), status: 'Queued', createdAt: FV.serverTimestamp() };
   try { key ? await db.doc(`notifications/${key.replace(/[\/\s]/g, '_')}`).create(doc) : await db.collection('notifications').add(doc); return true; }
   catch (e) { if (e.code === 6 || /ALREADY_EXISTS/.test(e.message)) return false; throw e; }
+}
+/** e-mail of an employee: the e-mail on the employee record, else the e-mail of the login linked to that employee */
+async function empEmail(employeeId, e) {
+  if (emailOk(e?.email)) return e.email;
+  try { const q = await db.collection('users').where('employeeId', '==', employeeId).limit(1).get(); const m = q.docs[0]?.data()?.email; if (emailOk(m)) return m; } catch (x) { /* optional */ }
+  return '';
 }
 const li = a => `<li>${a.moduleName} – due ${a.dueDate}${a.employeeName ? ` (${a.employeeName})` : ''}</li>`;
 
@@ -254,7 +263,8 @@ async function issueCertificate(a, mod, pct, passPct) {
     const code = ((await db.doc(`plants/${a.plantId}`).get()).data() || {}).code || 'PL';
     Object.assign(base, { status: 'Issued', certNo: `${code}/${new Date().getFullYear()}/${Math.random().toString(36).slice(2, 8).toUpperCase()}`, approvedByName: 'Automatic (online exam passed)', issuedAt: FV.serverTimestamp() });
   } else Object.assign(base, { status: 'Pending Approval', certNo: '' });
-  try { await db.doc(`certificates/${a.id}`).create(base); } catch (e) { if (e.code !== 6) throw e; }
+  try { await db.doc(`certificates/${a.id}`).create(base); } catch (e) { if (e.code !== 6) throw e; return; }
+  if (auto) { try { const S = await settings(), e = (await db.doc(`employees/${a.employeeId}`).get()).data() || {}; await notify(S, 'certificationCompleted', { plantId: a.plantId, employeeEmail: await empEmail(a.employeeId, e), subject: `Certificate issued: ${a.moduleName} – ${a.employeeName}`, body: `<p>Certificate <b>${base.certNo}</b> has been issued to ${a.employeeName} for <b>${a.moduleName}</b>. You can download it from My Training → Certificates.</p>`, key: `cert_${a.id}` }); } catch (x) { console.warn('certificate mail failed', x.message); } }
 }
 /** shared by online MCQ and staff-recorded assessments – transactional so attempts cannot be double-counted */
 async function applyResult({ assignmentId, method, score, maxScore, assessmentId, passPct, assessor, remarks, requireEmployee }) {
@@ -309,7 +319,7 @@ exports.completeAssignments = onCall(async req => {
 exports.onAssignmentCreated = onDocumentCreated('trainingAssignments/{id}', async ev => {
   const a = { id: ev.params.id, ...ev.data.data() }; if (a.type === 'newJoiner' || a.source === 'refresher') return;          // new joiners get one summary mail instead
   const S = await settings(), e = (await db.doc(`employees/${a.employeeId}`).get()).data() || {};
-  await notify(S, 'trainingAssigned', { plantId: a.plantId, employeeEmail: e.email, subject: `New training assigned: ${a.moduleName}`, body: `<p>Hello ${a.employeeName},</p><p><b>${a.moduleName}</b> has been assigned to you. Due date: <b>${a.dueDate}</b>.</p>`, key: `assigned_${a.id}`, onlyRoles: ['employee'] });
+  await notify(S, 'trainingAssigned', { plantId: a.plantId, employeeEmail: await empEmail(a.employeeId, e), subject: `New training assigned: ${a.moduleName}`, body: `<p>Hello ${a.employeeName},</p><p><b>${a.moduleName}</b> has been assigned to you. Due date: <b>${a.dueDate}</b>.</p>`, key: `assigned_${a.id}`, onlyRoles: ['employee'] });
 });
 exports.onAssignmentUpdated = onDocumentUpdated('trainingAssignments/{id}', async ev => {
   const b = ev.data.before.data(), a = { id: ev.params.id, ...ev.data.after.data() }; if (b.status === a.status || !['Reassessment Required', 'Failed'].includes(a.status)) return;

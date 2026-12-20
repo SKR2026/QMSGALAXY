@@ -76,6 +76,6 @@ function log(pane) {
     collection: 'notifications', title: 'Notification delivery log (latest 300)', write: false, exportName: 'notifications', pageSize: 25,
     load: () => latest('notifications', 300),
     columns: [plantCol(), { label: 'Queued', render: r => fmtTs(r.createdAt), exp: r => fmtTs(r.createdAt) }, { label: 'Event', render: r => esc(TYPES[r.type]?.[0] || r.type), exp: r => TYPES[r.type]?.[0] || r.type }, { label: 'To', render: r => esc((r.to || []).join(', ')), exp: r => (r.to || []).join(', ') }, { key: 'subject', label: 'Subject' }, { label: 'Status', render: r => badge(r.status), exp: r => r.status }, { key: 'error', label: 'Error' }],
-    filters: [{ key: 'status', label: 'Status', options: ['Queued', 'Sent', 'Failed'] }]
+    filters: [{ key: 'status', label: 'Status', options: ['Queued', 'Sent', 'Failed', 'Skipped'] }]
   });
 }
