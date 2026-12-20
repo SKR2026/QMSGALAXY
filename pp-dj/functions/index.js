@@ -450,9 +450,9 @@ exports.attendanceUpload = onCall({ timeoutSeconds: 120 }, async req => {
   if (!plantId || !(await db.doc(`plants/${plantId}`).get()).exists) throw bad('Valid plant required');
   const r = await ingestAttendance(plantId, d.records, 'excel'); await audit(me, 'attendanceUpload', 'attendance', plantId, `${r.saved} saved, ${r.rejectedCount} rejected, ${r.months.join(',')}`, plantId); return r;
 });
-/** Super Admin / Plant Admin: create (or replace) the API key for a plant. The key is shown ONCE; only its hash is stored. */
+/** Super Admin only: create (or replace) the API key for a plant. The key is shown ONCE; only its hash is stored. */
 exports.attendanceKey = onCall(async req => {
-  const me = await caller(req, ['superAdmin', 'plantAdmin']), d = req.data || {}, plantId = me.role === 'superAdmin' ? d.plantId : me.plantId;
+  const me = await caller(req, ['superAdmin']), d = req.data || {}, plantId = d.plantId;
   if (!plantId || !(await db.doc(`plants/${plantId}`).get()).exists) throw bad('Valid plant required');
   if (d.action === 'revoke') { await db.doc(`attendanceKeys/${plantId}`).delete(); await audit(me, 'attendanceKeyRevoke', 'attendance', plantId, 'API key revoked', plantId); return { revoked: true }; }
   const key = 'dj_' + crypto.randomBytes(24).toString('hex');

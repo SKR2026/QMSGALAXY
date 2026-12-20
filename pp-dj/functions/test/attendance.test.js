@@ -48,8 +48,9 @@ const hit = async (method, headers, body) => { const r = res(); await F.attendan
   });
   await T('trainer cannot upload; empty list refused', async () => { await rej(call('attendanceUpload', 'tr', { records: [{}] }), /Not allowed/); await rej(call('attendanceUpload', 'pa', { records: [] }), /No attendance/); });
   let key;
-  await T('API key: created once, only the hash is stored; plant admin gets own plant', async () => {
-    const r = await call('attendanceKey', 'pa', { plantId: 'P2' }); key = r.key; assert.strictEqual(r.plantId, 'P1'); assert.ok(/^dj_[0-9a-f]{48}$/.test(key));
+  await T('API key: Super Admin only, shown once, only the hash is stored', async () => {
+    await rej(call('attendanceKey', 'pa', { plantId: 'P1' }), /Not allowed/); await rej(call('attendanceKey', 'sa', {}), /Valid plant/);
+    const r = await call('attendanceKey', 'sa', { plantId: 'P1' }); key = r.key; assert.strictEqual(r.plantId, 'P1'); assert.ok(/^dj_[0-9a-f]{48}$/.test(key));
     assert.ok(!JSON.stringify(store.get('attendanceKeys/P1')).includes(key)); await rej(call('attendanceKey', 'tr', {}), /Not allowed/);
   });
   await T('API: key required, wrong key refused, POST only', async () => {
@@ -60,6 +61,6 @@ const hit = async (method, headers, body) => { const r = res(); await F.attendan
     assert.strictEqual(r.code, 200); assert.strictEqual(r.body.saved, 2); assert.strictEqual(r.body.rejectedCount, 1); assert.strictEqual(store.get('absenteeismRecords/P1__2026-12').workingDays, 3);
     assert.strictEqual((await hit('POST', { authorization: 'Bearer ' + key }, { records: [] })).code, 400);
   });
-  await T('revoked key stops working', async () => { await call('attendanceKey', 'pa', { action: 'revoke' }); assert.strictEqual((await hit('POST', { 'x-api-key': key }, { records: [{}] })).code, 401); });
+  await T('revoked key stops working', async () => { await call('attendanceKey', 'sa', { plantId: 'P1', action: 'revoke' }); assert.strictEqual((await hit('POST', { 'x-api-key': key }, { records: [{}] })).code, 401); });
   console.log(`\n${n} attendance tests passed`);
 })().catch(e => { console.error(e); process.exit(1); });
