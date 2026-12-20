@@ -76,7 +76,7 @@ export async function assignWizard({ plan = null, type = 'existing', defaults = 
   const m = openModal(plan ? `Assign employees – ${plan.title}` : 'Assign training', `
     <div class="row g-2 mb-2">
       ${!plantId ? `<div class="col-md-3"><label class="form-label small">Plant</label><select id="aw-plant" class="form-select form-select-sm"><option value="">— select —</option>${plantOpts().map(o => `<option value="${esc(o.v)}">${esc(o.l)}</option>`).join('')}</select></div>` : ''}
-      <div class="col-md-5"><label class="form-label small">Training module ${plan ? '(optional)' : ''}</label><select id="aw-mod" class="form-select form-select-sm"><option value="">${plan ? '— use plan title —' : '— select —'}</option>${modOptions(plantId, plan?.moduleId || defaults.moduleId)}</select></div>
+      <div class="col-md-5"><label class="form-label small">Training module ${plan ? '(optional)' : ''} <span class="text-muted" id="aw-modn">(${ref.trainingModules.length} loaded)</span></label><select id="aw-mod" class="form-select form-select-sm"><option value="">${plan ? '— use plan title —' : '— select —'}</option>${modOptions(plantId, plan?.moduleId || defaults.moduleId)}</select></div>
       <div class="col-md-2"><label class="form-label small">Due date</label><input id="aw-due" type="date" class="form-control form-control-sm" value="${plan?.plannedDate || defaults.dueDate || today()}"></div>
       <div class="col-md-2"><label class="form-label small">Department</label><select id="aw-dept" class="form-select form-select-sm"><option value="">All</option></select></div>
     </div>
@@ -96,7 +96,7 @@ export async function assignWizard({ plan = null, type = 'existing', defaults = 
     $('#aw-dept', m.el).innerHTML = '<option value="">All</option>' + opts('departments', { plantId }).map(o => `<option value="${o.v}">${esc(o.l)}</option>`).join('');
     if (plan?.departmentId) $('#aw-dept', m.el).value = plan.departmentId; draw();
   };
-  $('#aw-plant', m.el)?.addEventListener('change', e => { plantId = e.target.value; sel.clear(); const ms = $('#aw-mod', m.el), cur = ms.value; ms.innerHTML = `<option value="">${plan ? '— use plan title —' : '— select —'}</option>` + modOptions(plantId, cur); loadEmps(); });
+  $('#aw-plant', m.el)?.addEventListener('change', e => { plantId = e.target.value; sel.clear(); const ms = $('#aw-mod', m.el), cur = ms.value; ms.innerHTML = `<option value="">${plan ? '— use plan title —' : '— select —'}</option>` + modOptions(plantId, cur); $('#aw-modn', m.el).textContent = `(${ms.options.length - 1} for this plant, ${ref.trainingModules.length} loaded)`; loadEmps(); });
   $('#aw-q', m.el).oninput = draw; $('#aw-dept', m.el).onchange = draw;
   $('#aw-all', m.el).onclick = () => { m.el._shown.forEach(e => sel.add(e.id)); draw(); };
   $('#aw-list', m.el).onchange = e => { const c = e.target.closest('[data-e]'); if (c) { c.checked ? sel.add(c.dataset.e) : sel.delete(c.dataset.e); $('#aw-cnt', m.el).textContent = `${sel.size} selected`; } };
