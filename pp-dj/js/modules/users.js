@@ -1,6 +1,6 @@
 // User management – all mutations go through the manageUser Cloud Function (Admin SDK)
 import { crudPage } from '../crud.js';
-import { ROLES, ref, opts, plantOpts, plantName, isSuper, myPlant, nm } from '../state.js';
+import { ROLES, ref, opts, plantOpts, plantName, isSuper, myPlant, nm, state } from '../state.js';
 import { callFn } from '../data.js';
 import { bulkUpload, ci, plantOf, byName } from '../bulk.js';
 import { workbook } from '../exporter.js';
@@ -56,13 +56,17 @@ export async function render(root) {
     filters: [{ key: 'role', label: 'Role', options: Object.entries(ROLES).map(([v, l]) => ({ v, l })) }],
     toolbar: [{ id: 'add', label: 'Add user', icon: 'person-plus' }, { id: 'bulk', label: 'Bulk upload', icon: 'upload' }],
     onToolbar: (id, reload) => id === 'bulk' ? bulkUpload(usersBulk(reload)) : openForm({ title: 'Add user', fields: fields(null), values: { plantId: myPlant() || '' }, onSubmit: async v => { await callFn('manageUser', { action: 'create', ...v }); toast('User created'); reload(); } }),
-    rowActions: [{ act: 'uedit', icon: 'pencil', title: 'Edit' }, { act: 'toggle', icon: 'power', title: 'Activate / deactivate', cls: 'outline-warning' }, { act: 'reset', icon: 'key', title: 'Password reset link' }],
+    rowActions: [{ act: 'uedit', icon: 'pencil', title: 'Edit' }, { act: 'toggle', icon: 'power', title: 'Activate / deactivate', cls: 'outline-warning' }, { act: 'reset', icon: 'key', title: 'Password reset link' }, { act: 'udel', icon: 'trash', title: 'Delete user (Super Admin)', cls: 'outline-danger', show: u => isSuper() && u.id !== state.user?.uid }],
     onAction: async (act, u, reload) => {
       try {
         if (act === 'uedit') return openForm({ title: 'Edit user', fields: fields(u), values: u, onSubmit: async v => { await callFn('manageUser', { action: 'update', uid: u.id, ...v }); toast('Updated'); reload(); } });
         if (act === 'toggle') {
           if (!(await confirmBox(`${u.active ? 'Deactivate' : 'Activate'} ${u.name}? ${u.active ? 'They will be signed out and blocked immediately.' : ''}`, { okLabel: u.active ? 'Deactivate' : 'Activate', cls: 'warning' }))) return;
           await callFn('manageUser', { action: 'setActive', uid: u.id, active: !u.active }); toast('Done'); reload();
+        }
+        if (act === 'udel') {
+          if (!(await confirmBox(`Delete ${u.name} (${u.email}) permanently? Their sign-in is removed and cannot be restored. The employee record, training history and results are kept.`, { okLabel: 'Delete user', cls: 'danger' }))) return;
+          await callFn('manageUser', { action: 'delete', uid: u.id }); toast('User deleted'); reload(); return;
         }
         if (act === 'reset') { const r = await callFn('manageUser', { action: 'resetPassword', uid: u.id }); openModal('Password reset link', `<p>Share this one-time link with ${esc(u.name)}:</p><textarea class="form-control" rows="4" readonly>${esc(r.link)}</textarea>`, { size: 'lg' }); }
       } catch (e) { toast(e.message, 'error'); }

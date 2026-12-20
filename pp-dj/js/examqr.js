@@ -36,7 +36,7 @@ function posterPng(a, url) {
       g.font = 'bold 40px sans-serif'; wrap(g, a.title || '', W / 2, 160, W - 120, 48);
       g.drawImage(img, 130, 270, 640, 640);
       g.font = '28px sans-serif'; g.fillStyle = '#44546a';
-      g.fillText('1. Scan with your phone camera   2. Sign in   3. Answer and Submit', W / 2, 980);
+      g.fillText('1. Scan with your phone camera   2. Enter employee code   3. Answer and Submit', W / 2, 980);
       g.font = '22px sans-serif'; g.fillText(url, W / 2, 1040);
       c.toBlob(res, 'image/png');
     };
@@ -58,7 +58,7 @@ export function showExamQr(a) {
     <div class="small text-muted">${(a.questions?.length || 0)} question(s) · pass mark ${esc(a.passMark ?? '')}${a.passMark != null ? '%' : ''}</div>
     <div class="input-group input-group-sm my-3"><input class="form-control" id="qru" readonly value="${esc(url)}"><button class="btn btn-outline-secondary" id="qrc">Copy link</button></div>
     <div class="d-flex gap-2 justify-content-center flex-wrap"><button class="btn btn-primary btn-sm" id="qrp"><i class="bi bi-printer"></i> Print poster</button><button class="btn btn-outline-primary btn-sm" id="qrd"><i class="bi bi-download"></i> Download PNG</button></div>
-    <div class="form-text mt-3">Workers scan this with the phone camera, sign in with their own login, and the exam opens directly. Only employees who have this assessment assigned and pending can take it.</div></div>`, { size: 'md' });
+    <div class="form-text mt-3">Workers scan this with the phone camera, enter only their <b>employee code</b>, and the exam opens – no user ID or password. Name, department and other details come from the employee register. Only employees who have this training assigned and pending can take it.</div></div>`, { size: 'md' });
   el.querySelector('#qrc').onclick = async () => { try { await navigator.clipboard.writeText(url); toast('Link copied'); } catch { el.querySelector('#qru').select(); document.execCommand('copy'); toast('Link copied'); } };
   el.querySelector('#qrd').onclick = async () => {
     const b = await posterPng(a, url), l = document.createElement('a'); l.href = URL.createObjectURL(b);
@@ -66,7 +66,7 @@ export function showExamQr(a) {
   };
   el.querySelector('#qrp').onclick = () => {
     const w = open('', '_blank'); if (!w) return toast('Allow pop-ups to print', 'error');
-    w.document.write(`<html><head><title>${esc(a.title)}</title><style>body{font-family:sans-serif;text-align:center;padding:30px}h1{font-size:34px}h2{font-size:28px}svg{width:520px;height:520px}p{font-size:20px;color:#444}</style></head><body><h1>Scan to take your exam</h1><h2>${esc(a.title)}</h2>${svg}<p>1. Scan with your phone camera &nbsp; 2. Sign in &nbsp; 3. Answer and Submit</p><p style="font-size:14px">${esc(url)}</p></body></html>`);
+    w.document.write(`<html><head><title>${esc(a.title)}</title><style>body{font-family:sans-serif;text-align:center;padding:30px}h1{font-size:34px}h2{font-size:28px}svg{width:520px;height:520px}p{font-size:20px;color:#444}</style></head><body><h1>Scan to take your exam</h1><h2>${esc(a.title)}</h2>${svg}<p>1. Scan with your phone camera &nbsp; 2. Enter your employee code &nbsp; 3. Answer and Submit</p><p style="font-size:14px">${esc(url)}</p></body></html>`);
     w.document.close(); w.focus(); setTimeout(() => w.print(), 300);
   };
 }

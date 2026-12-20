@@ -1,1 +1,1 @@
-export const APP_VERSION = 'v2.3.3 · 20 Dec 2026 · pills+exam-QR';
+export const APP_VERSION = 'v2.4 · 20 Dec 2026 · no-login exam + top mgmt';

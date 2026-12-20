@@ -9,7 +9,7 @@ export function makeCertificate(c) {
   d.setTextColor(11, 60, 111); d.setFont('helvetica', 'bold'); d.setFontSize(34);
   d.text('CERTIFICATE OF COMPETENCY', W / 2, 105, { align: 'center' });
   d.setFontSize(12); d.setFont('helvetica', 'normal'); d.setTextColor(90);
-  d.text(`DOJO 2.0 – ${plantName(c.plantId) || ''}`, W / 2, 130, { align: 'center' });
+  d.text(`DOJO 2.0 – ${c.plantName || plantName(c.plantId) || ''}`, W / 2, 130, { align: 'center' });
   d.setFontSize(14); d.text('This is to certify that', W / 2, 190, { align: 'center' });
   d.setFont('helvetica', 'bold'); d.setFontSize(30); d.setTextColor(11, 60, 111);
   d.text(c.employeeName || '', W / 2, 235, { align: 'center' });

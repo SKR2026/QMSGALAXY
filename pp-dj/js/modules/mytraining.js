@@ -6,8 +6,7 @@ import { isOverdue, isOpen, today, addDays, skillCells, OPEN } from '../calc.js'
 import { effStatus } from '../lib/assign.js';
 import { makeCertificate } from '../certpdf.js';
 import { buildCard, mountCard } from '../lib/skillcard.js';
-import { pendingExam, clearPendingExam } from '../examqr.js';
-import { tx, examLang, setExamLang, LANGS, langName } from '../i18n.js';
+import { examFlow } from '../public.js';
 
 export async function render(root) {
   const eid = state.profile.employeeId;
@@ -46,35 +45,9 @@ export async function render(root) {
   $('#mt', root).onclick = e => { const a = e.target.closest('[data-t]'); if (a) { e.preventDefault(); show(a.dataset.t); } };
   const ack = async a => { await save('trainingAssignments', a.id, { ackAt: new Date().toISOString() }, { label: a.moduleName }); toast('Acknowledged'); render(root); };
   show('open');
-  const wanted = pendingExam();                       // opened by scanning an exam QR code
-  if (wanted) {
-    clearPendingExam();
-    const hit = open.map(a => [a, assess(a)]).find(([, x]) => x?.id === wanted);
-    if (hit) takeQuiz(hit[0], hit[1]);
-    else root.insertAdjacentHTML('afterbegin', '<div class="alert alert-warning alert-dismissible">The exam you scanned is not pending for you (it may not be assigned to you, already passed, or closed). Please contact your trainer.<button class="btn-close" data-bs-dismiss="alert"></button></div>');
-  }
 
   function takeQuiz(a, as) {
-    // exam language: English + every language in which at least one question has been translated by the trainer
-    const avail = ['en', ...LANGS.map(l => l[0]).filter(c => c !== 'en' && as.questions.some(q => q.tr?.[c]?.text))];
-    let ql = avail.includes(examLang()) ? examLang() : 'en';
-    const t = (k, v) => tx(ql, k, v);                    // exam-window labels follow the exam language const picked = {};
-    const view = q => { const x = ql !== 'en' ? q.tr?.[ql] : null; return { text: x?.text || q.text, opts: q.options.map((o, j) => x?.options?.[j] || o) }; };
-    const body = () => as.questions.map((q, i) => { const v = view(q); return `<div class="mb-3"><b>${i + 1}. ${esc(v.text)}</b> <small class="text-muted">${t('({n} mark)', { n: q.marks })}</small>${v.opts.map((o, j) => `<div class="form-check"><input class="form-check-input" type="radio" name="${q.id}" value="${j}" id="${q.id}_${j}" ${picked[q.id] === j ? 'checked' : ''}><label class="form-check-label" for="${q.id}_${j}">${esc(o)}</label></div>`).join('')}</div>`; }).join('');
-    const m = openModal(as.title, `${avail.length > 1 ? `<div class="d-flex align-items-center gap-2 mb-3"><i class="bi bi-translate text-info"></i><label class="small fw-semibold mb-0">${t('Exam language')}</label><select id="qlang" class="form-select form-select-sm w-auto">${avail.map(c => `<option value="${c}" ${c === ql ? 'selected' : ''}>${langName(c)}</option>`).join('')}</select></div>` : ''}
-      <p class="text-muted small">${esc(as.instructions || '')} ${t('Pass mark: {p}%. Attempt {a}.', { p: as.passPct, a: (a.attempts || 0) + 1 })}</p><div id="qbody" lang="${ql}">${body()}</div>`,
-      { size: 'lg', footer: `<button class="btn btn-light" data-bs-dismiss="modal">${t('Cancel')}</button><button class="btn btn-primary" id="sub">${t('Submit answers')}</button>` });
-    const grab = () => as.questions.forEach(q => { const c = m.el.querySelector(`[name="${q.id}"]:checked`); if (c) picked[q.id] = Number(c.value); });
-    const ql$ = $('#qlang', m.el); if (ql$) ql$.onchange = () => { grab(); ql = ql$.value; setExamLang(ql); const qb = $('#qbody', m.el); qb.lang = ql; qb.innerHTML = body(); };
-    $('#sub', m.el).onclick = async () => {
-      grab(); const answers = { ...picked };
-      if (Object.keys(answers).length < as.questions.length && !confirm(t('Some questions are unanswered. Submit anyway?'))) return;
-      $('#sub', m.el).disabled = true;
-      try {
-        const r = await callFn('submitAssessment', { assignmentId: a.id, assessmentId: as.id, answers }); m.close();
-        openModal(t('Result'), `<div class="text-center py-3"><div class="display-4 ${r.result === 'Pass' ? 'text-success' : 'text-danger'}">${r.pct}%</div><h5>${r.result === 'Pass' ? t('Passed 🎉') : t('Not passed')}</h5><p class="text-muted">${r.result === 'Pass' ? t('Training completed.') : r.status === 'Failed' ? t('Maximum attempts reached – your Plant Admin has been informed.') : t('You can attempt the reassessment.')}</p></div>`, { size: 'sm' });
-        render(root);
-      } catch (e) { toast(e.message, 'error'); $('#sub', m.el).disabled = false; }
-    };
+    const m = openModal(as.title, '<div id="exroot" class="p-1"></div>', { size: 'lg' });
+    examFlow(m.el.querySelector('#exroot'), { examId: as.id, code: emp?.code, onFinish: () => { m.close(); render(root); } });
   }
 }

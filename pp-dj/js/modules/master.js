@@ -134,6 +134,7 @@ export async function render(root) {
 // ---------- branding (logo on the login window and above the sidebar) ----------
 async function branding(pane) {
   let logo = (await getDoc(doc(db, 'systemSettings', 'branding'))).data()?.logo || '', pending = null;
+  const pub = (await getDoc(doc(db, 'systemSettings', 'public'))).data() || {};
   const draw = () => {
     pane.innerHTML = `<div class="panel"><h6>Branding logo</h6>
       <p class="text-muted small mb-3">The logo is shown on the <b>login window</b> and <b>above the sidebar</b> (smaller when the sidebar is collapsed). PNG with a transparent background works best; it is resized to fit 480 × 160 px.</p>
@@ -141,7 +142,12 @@ async function branding(pane) {
       <div class="col-md-7"><label class="form-label small fw-semibold">Choose logo image</label><input type="file" id="lf" class="form-control mb-3" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml">
         <div id="lm" class="small mb-2"></div>
         <button class="btn btn-primary btn-sm" id="lsv" ${pending ? '' : 'disabled'}><i class="bi bi-upload me-1"></i>Save logo</button>
-        <button class="btn btn-outline-danger btn-sm ms-1" id="lrm" ${logo ? '' : 'disabled'}><i class="bi bi-trash me-1"></i>Remove logo</button></div></div></div>`;
+        <button class="btn btn-outline-danger btn-sm ms-1" id="lrm" ${logo ? '' : 'disabled'}><i class="bi bi-trash me-1"></i>Remove logo</button></div></div></div>
+      <div class="panel mt-3"><h6>Public access (no sign-in)</h6><p class="text-muted small">Switch these off to block the screens that open without a user ID and password.</p>
+        <div class="form-check form-switch mb-2"><input class="form-check-input" type="checkbox" id="pbx" ${pub.exam !== false ? 'checked' : ''}><label class="form-check-label" for="pbx"><b>Exam by QR / link</b> – employees enter only their employee code</label></div>
+        <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pbt" ${pub.topMgmt !== false ? 'checked' : ''}><label class="form-check-label" for="pbt"><b>Top Management tab</b> on the login window – summary figures only, no personal data</label></div></div>`;
+    const savePub = async () => { try { await setDoc(doc(db, 'systemSettings', 'public'), { exam: $('#pbx', pane).checked, topMgmt: $('#pbt', pane).checked, updatedAt: serverTimestamp(), updatedBy: state.user.uid }, { merge: true }); log('Update', 'systemSettings', 'public', 'Public access changed'); toast('Saved'); } catch (e) { toast(e.message, 'error'); } };
+    $('#pbx', pane).onchange = savePub; $('#pbt', pane).onchange = savePub;
     $('#lf', pane).onchange = async e => {
       const m = $('#lm', pane);
       try { pending = await logoFromFile(e.target.files[0]); draw(); } catch (ex) { pending = null; m.className = 'small mb-2 text-danger'; m.textContent = ex.message; }

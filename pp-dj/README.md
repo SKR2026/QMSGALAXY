@@ -154,3 +154,11 @@ A pill bar under the top bar replaces the plant drop-down. Super Admin sees *All
 
 ## Exam QR code
 Competency Assessment → Assessments & Question Bank → QR icon on an MCQ assessment: shows the QR, copy link, print poster, download PNG. A worker scans it, signs in, and the exam opens directly (only if it is pending for them). The link is `https://<your-site>/pp-dj/?exam=<assessmentId>`; the address bar is cleaned right after it is read. `npm run test:period` covers this.
+
+## Exam without sign-in, exam settings, Top Management
+- **Exam by QR**: employees scan the QR (Assessments → QR icon), type only their *employee code*; name, department, designation and plant come from the employee register. The exam works through Cloud Functions (`examLookup`, `examStart`, `examSubmit`) – the answer key never leaves the server and the timer is checked on the server.
+- **Exam settings** (Assessments → edit): time limit, opens-at / closes-at (Indian time), show result, show answers after submit, allow certificate download, allow QR/link exam. Signed-in employees (My Training → Take assessment) use the same screens and settings.
+- **Top Management** tab on the login window: summary KPIs by plant / year / month with no sign-in and no personal data (`topMgmt` function).
+- **Switches**: Master Settings → Branding → *Public access* turns the no-sign-in exam and the Top Management tab on/off.
+- **Delete user**: User Management → trash icon (Super Admin only; the employee record and history are kept).
+- After updating `functions/` and `firestore.rules`, deploy them (`firebase deploy --only functions,firestore --project skr-dj`).

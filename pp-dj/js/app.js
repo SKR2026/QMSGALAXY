@@ -1,14 +1,14 @@
 // App shell: auth guard, sidebar, header and in-memory page router (the address bar never changes)
 import { auth, onAuthStateChanged, signOut, EmailAuthProvider, reauthenticateWithCredential, updatePassword } from './fb.js';
 import { renderFilterBar } from './filterbar.js';
-import { captureExamLink, pendingExam, clearPendingExam } from './examqr.js';
+import { captureExamLink, pendingExam } from './examqr.js';
 captureExamLink();
 import { state, MENU, canView, isSuper, isEmployee, plantOpts, ROLES, plantName, myPlant } from './state.js';
 import { getOne, loadRef } from './data.js';
 import { $, esc, spinner, toast, openModal, confirmBox } from './ui.js';
 import { log } from './data.js';
 import { cachedLogo, fetchLogo, applyLogo } from './brand.js';
-import { showLogin } from './login.js';
+import { showLogin, openPublic } from './login.js';
 import { APP_VERSION } from './version.js';
 
 // one colour per menu item (readable on the dark-navy sidebar)
@@ -82,7 +82,9 @@ async function route() {
   catch (e) { console.error(e); view.innerHTML = `<div class="alert alert-danger"><b>Could not load this page.</b><br>${esc(e.message)}</div>`; }
 }
 
+if (pendingExam()) openPublic('exam', { examId: pendingExam() });          // QR scan: straight to the exam, no sign-in
 onAuthStateChanged(auth, async user => {
+  if (pendingExam()) return;                          // a scanned exam link runs without sign-in (see openPublic)
   if (!user) { showLogin(); return; }
   try {
     state.user = user; state.profile = await getOne('users', user.uid);
@@ -90,7 +92,6 @@ onAuthStateChanged(auth, async user => {
     await loadRef();
     if (!isSuper() && ref_plantInactive()) { await signOut(auth); showLogin('inactive'); return; }
     shell();
-    if (pendingExam()) { if (isEmployee()) page = 'mytraining'; else { clearPendingExam(); toast('Exam links are for employees. Sign in with an employee login to take the exam.', 'error'); } }
     route();
     $('#login-view').classList.add('d-none'); $('#app').classList.remove('d-none'); $('#boot').remove();
   } catch (e) {

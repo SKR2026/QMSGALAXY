@@ -1,19 +1,30 @@
 // Sign-in view (lives inside index.html so the address bar never changes)
 import { auth, signInWithEmailAndPassword, sendPasswordResetEmail } from './fb.js';
 import { APP_VERSION } from './version.js';
-import { pendingExam } from './examqr.js';
+import { pendingExam, clearPendingExam } from './examqr.js';
+import { examFlow, topMgmtView } from './public.js';
 import { cachedLogo, fetchLogo, applyLogo } from './brand.js';
 const $ = s => document.querySelector(s);
 const msg = (text, kind = 'danger') => { const m = $('#msg'); m.className = `alert alert-${kind}`; m.textContent = text; };
 let wired = false;
 
+/** Screens that need no sign-in: the exam (opened from a QR code / link) and the Top Management summary */
+export function openPublic(kind, { examId } = {}) {
+  $('#boot')?.classList.add('d-none'); $('#app').classList.add('d-none'); $('#login-view').classList.add('d-none'); $('#public-view').classList.remove('d-none');
+  applyLogo(cachedLogo()); fetchLogo().then(applyLogo);
+  const body = $('#pub-body'), back = $('#pub-back'); back.classList.toggle('d-none', kind === 'exam');
+  back.onclick = () => { $('#public-view').classList.add('d-none'); showLogin(); };
+  if (kind === 'exam') { $('#pub-title').textContent = 'Online exam'; examFlow(body, { examId, onFinish: () => { clearPendingExam(); location.reload(); } }); }
+  else { $('#pub-title').textContent = 'Top Management dashboard'; topMgmtView(body); }
+}
+
 export function showLogin(reason) {
   $('#boot')?.classList.add('d-none'); $('#app').classList.add('d-none'); $('#login-view').classList.remove('d-none');
   applyLogo(cachedLogo()); fetchLogo().then(applyLogo);
-  if (pendingExam() && reason !== 'inactive') msg('Please sign in to start your exam.', 'info');
   if (reason === 'inactive') msg('Your account is inactive or not registered. Contact your administrator.', 'warning');
   if (wired) return; wired = true;
   $('#ver').textContent = APP_VERSION;
+  document.querySelector('.login-tabs').onclick = e => { const a = e.target.closest('[data-lt]'); if (!a) return; e.preventDefault(); if (a.dataset.lt === 'topmgmt') openPublic('topmgmt'); };
   $('#f').onsubmit = async e => {
     e.preventDefault(); const b = $('#go'); b.disabled = true; $('#msg').className = 'alert d-none';
     try { await signInWithEmailAndPassword(auth, $('#email').value.trim(), $('#pw').value); $('#pw').value = ''; }   // app.js continues from onAuthStateChanged

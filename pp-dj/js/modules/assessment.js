@@ -37,11 +37,15 @@ function pending(pane) {
 function bank(pane) {
   crudPage(pane, {
     collection: 'assessments', title: 'Assessments', single: 'assessment', write: canWrite('assessment'), shared: true, exportName: 'assessments',
-    defaults: { method: 'MCQ (online)', passPct: general().defaultPassPct, maxScore: 100, active: true, plantId: isSuper() ? 'ALL' : undefined },
+    defaults: { method: 'MCQ (online)', passPct: general().defaultPassPct, maxScore: 100, active: true, timeLimitMin: 0, showResult: true, showAnswers: 'never', allowCertificate: true, publicAccess: true, plantId: isSuper() ? 'ALL' : undefined },
     fields: [plantField(true), { key: 'title', label: 'Assessment title', required: true, col: 8 }, { key: 'method', label: 'Method', type: 'select', required: true, options: METHODS, col: 4 },
       { key: 'moduleId', label: 'Training module', type: 'select', required: true, options: () => opts('trainingModules') },
       { key: 'passPct', label: 'Passing %', type: 'number', required: true, min: 0, max: 100, col: 3 }, { key: 'maxScore', label: 'Max score (non-MCQ)', type: 'number', min: 1, col: 3 },
-      { key: 'active', label: 'Active', type: 'checkbox' }, { key: 'instructions', label: 'Instructions / criteria', type: 'textarea', col: 12 }],
+      { key: 'active', label: 'Active', type: 'checkbox' }, { key: 'instructions', label: 'Instructions / criteria', type: 'textarea', col: 12 },
+      { key: 'timeLimitMin', label: 'Exam setting – time limit (minutes, 0 = none)', type: 'number', min: 0, col: 4 }, { key: 'startAt', label: 'Exam opens at (Indian time)', type: 'datetime-local', col: 4, help: 'Blank = open from now' }, { key: 'endAt', label: 'Exam closes at (Indian time)', type: 'datetime-local', col: 4, help: 'Blank = no closing time' },
+      { key: 'showResult', label: 'Show result to the employee', type: 'checkbox', col: 4 }, { key: 'allowCertificate', label: 'Allow certificate download after passing', type: 'checkbox', col: 4 }, { key: 'publicAccess', label: 'Allow QR / link exam without sign-in', type: 'checkbox', col: 4 },
+      { key: 'showAnswers', label: 'Employee can view answers after submitting', type: 'select', options: [{ v: 'never', l: 'No' }, { v: 'afterSubmit', l: 'Yes – show correct answers' }], col: 6 }],
+    load: async () => (await list('assessments', [], { shared: true })).map(r => ({ ...r, showResult: r.showResult !== false, publicAccess: r.publicAccess !== false, showAnswers: r.showAnswers || 'never' })),
     columns: [plantCol(), { key: 'title', label: 'Assessment' }, { key: 'moduleId', label: 'Training', lookup: 'trainingModules' }, { key: 'method', label: 'Method' }, { key: 'passPct', label: 'Pass %' },
       { label: 'Questions', render: r => r.questions?.length || 0, exp: r => r.questions?.length || 0 }, { label: 'Status', render: r => badge(r.active === false ? 'Inactive' : 'Active'), exp: r => r.active === false ? 'Inactive' : 'Active' }],
     rowActions: [...(canWrite('assessment') ? [{ act: 'q', icon: 'list-ol', title: 'Edit questions', show: r => r.method === 'MCQ (online)' }] : []), { act: 'qr', icon: 'qr-code', title: 'Exam QR code (scan to take exam)', show: r => r.method === 'MCQ (online)' && r.questions?.length }],
