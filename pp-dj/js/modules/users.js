@@ -16,7 +16,7 @@ const fields = existing => [
   isSuper() ? { key: 'plantId', label: 'Plant (not needed for Super Admin)', type: 'select', options: () => plantOpts() } : null,
   { key: 'departmentId', label: 'Department (Department Head)', type: 'select', dependsOn: 'plantId', options: v => opts('departments', { plantId: v.plantId || myPlant() }) },
   { key: 'employeeCode', label: 'Employee code (role = Employee / Trainer, links login to employee record)' },
-  existing ? null : { key: 'password', label: 'Initial password (min 8 chars)', type: 'password', required: true }
+  existing ? null : { key: 'password', label: 'Initial password (min 6 chars)', type: 'password', required: true }
 ];
 
 // ---------- bulk create ----------
@@ -24,7 +24,7 @@ const genPw = () => { const L = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxy
 export const usersBulk = reload => ({
   title: 'Users', name: 'users', head: ['Full Name', 'Email', 'Role', 'Plant', 'Department', 'Employee Code', 'Initial Password'], optionalCols: ['Plant', 'Department', 'Employee Code', 'Initial Password'],
   sample: [['Sample Name', 'name@company.com', 'Trainer', 'Pune Plant', '', 'E1001', '']],
-  help: `Roles: ${allowedRoles().map(r => ROLES[r]).join(', ')}. Leave <b>Initial Password</b> blank to auto-generate (min 8 characters if you type one). After the upload you can download the credentials once – share them securely; users can change their password with the key button in the header.`,
+  help: `Roles: ${allowedRoles().map(r => ROLES[r]).join(', ')}. Leave <b>Initial Password</b> blank to auto-generate (min 6 characters if you type one). After the upload you can download the credentials once – share them securely; users can change their password with the key button in the header.`,
   parse: rows => { const seen = new Set(); return rows.map(r => {
     const T = k => String(r[k] ?? '').trim(), errs = [], name = T('Full Name'), email = T('Email').toLowerCase();
     if (!name) errs.push('Name missing'); if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errs.push('Invalid email'); else if (seen.has(email)) errs.push('Duplicate email in file'); seen.add(email);
@@ -32,7 +32,7 @@ export const usersBulk = reload => ({
     const pl = role === 'superAdmin' ? { id: '' } : plantOf(r); if (pl.err) errs.push(pl.err);
     const dep = T('Department') ? byName('departments', T('Department'), pl.id) : null; if (T('Department') && !dep) errs.push('Department not found');
     if (['employee'].includes(role) && !T('Employee Code')) errs.push('Employee code is required for role Employee');
-    const pw = T('Initial Password'); if (pw && pw.length < 8) errs.push('Password must be at least 8 characters');
+    const pw = T('Initial Password'); if (pw && pw.length < 6) errs.push('Password must be at least 6 characters');
     return { label: `${name} <${email}>`, errs, op: errs.length ? null : { name, email, role, plantId: pl.id, departmentId: dep?.id || '', employeeCode: T('Employee Code'), password: pw || genPw(), generated: !pw } };
   }); },
   commit: async (ops, _c, m) => {                      // one Cloud Function call per user (creates the Auth account + profile); 3 at a time

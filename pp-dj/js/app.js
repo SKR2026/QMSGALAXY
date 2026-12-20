@@ -40,13 +40,13 @@ function changePassword() {
   const { el, close } = openModal('Change password', `<form id="cpf" autocomplete="off">
     <div id="cpm" class="alert alert-danger d-none py-2"></div>
     <div class="mb-3"><label class="form-label small fw-semibold">Current password</label><input id="cp0" type="password" class="form-control" required autocomplete="current-password"></div>
-    <div class="mb-3"><label class="form-label small fw-semibold">New password</label><input id="cp1" type="password" class="form-control" required minlength="8" autocomplete="new-password"><div class="form-text">At least 8 characters, with letters and numbers.</div></div>
+    <div class="mb-3"><label class="form-label small fw-semibold">New password</label><input id="cp1" type="password" class="form-control" required minlength="6" autocomplete="new-password"><div class="form-text">At least 6 characters.</div></div>
     <div class="mb-3"><label class="form-label small fw-semibold">Confirm new password</label><input id="cp2" type="password" class="form-control" required autocomplete="new-password"></div>
     <div class="text-end"><button type="button" class="btn btn-light me-2" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary" id="cps">Update password</button></div></form>`, { size: 'md' });
   const err = t => { const m = $('#cpm', el); m.textContent = t; m.classList.remove('d-none'); };
   $('#cpf', el).onsubmit = async e => {
     e.preventDefault(); const cur = $('#cp0', el).value, n1 = $('#cp1', el).value, n2 = $('#cp2', el).value;
-    if (n1.length < 8 || !/[A-Za-z]/.test(n1) || !/\d/.test(n1)) return err('New password must be at least 8 characters and contain letters and numbers.');
+    if (n1.length < 6) return err('New password must be at least 6 characters.');
     if (n1 !== n2) return err('The two new passwords do not match.');
     if (n1 === cur) return err('The new password must be different from the current one.');
     const b = $('#cps', el); b.disabled = true;

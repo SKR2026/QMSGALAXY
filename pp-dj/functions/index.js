@@ -141,7 +141,7 @@ exports.manageUser = onCall(async req => {
   async function link(plantId, code) { if (!code) return ''; const id = `${plantId}__${String(code).trim().toUpperCase()}`; if (!(await db.doc(`employees/${id}`).get()).exists) throw bad(`Employee code ${code} not found in this plant`); return id; }
 
   if (d.action === 'create') {
-    if (!roleOk(d.role)) throw deny('Role not permitted'); if (!d.name || !emailOk(d.email)) throw bad('Valid name and email required'); if (!d.password || d.password.length < 8) throw bad('Password must be at least 8 characters');
+    if (!roleOk(d.role)) throw deny('Role not permitted'); if (!d.name || !emailOk(d.email)) throw bad('Valid name and email required'); if (!d.password || d.password.length < 6) throw bad('Password must be at least 6 characters');
     const plantId = isSuper ? d.plantId || '' : me.plantId;
     if (d.role !== 'superAdmin') { if (!plantId || !(await db.doc(`plants/${plantId}`).get()).exists) throw bad('Valid plant required'); }
     const employeeId = d.role === 'employee' || d.employeeCode ? await link(plantId, d.employeeCode) : '';
