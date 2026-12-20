@@ -1,7 +1,8 @@
 // Employee self-service portal: assigned training, online MCQ assessments, history, certificates, skills, materials
 import { state, ref, nm, mod, levelName, competencyScale, opts } from '../state.js';
 import { list, listBy, getOne, save, callFn } from '../data.js';
-import { $, esc, openModal, toast, badge, fmtDate, tableView, spinner } from '../ui.js';
+import { $, esc, openModal, toast, badge, fmtDate, tableView, spinner, btn } from '../ui.js';
+import { viewMaterial } from '../lib/viewer.js';
 import { isOverdue, isOpen, today, addDays, skillCells, OPEN } from '../calc.js';
 import { effStatus } from '../lib/assign.js';
 import { makeCertificate, trainerOf } from '../certpdf.js';
@@ -25,8 +26,8 @@ export async function render(root) {
     open: () => tableView(pane, {
       cols: [{ label: 'Training', render: r => `<b>${esc(r.moduleName)}</b>` }, { label: 'Due', render: r => fmtDate(r.dueDate) }, { label: 'Status', render: r => badge(effStatus(r)) }, { label: 'Tries', render: r => r.attempts || 0 }],
       rows: open.sort((a, b) => a.dueDate.localeCompare(b.dueDate)).concat(asg.filter(a => a.type === 'learning' && !a.ackAt && a.status !== 'Completed' && !open.includes(a))),
-      actions: r => assess(r) ? `<button class="btn btn-sm btn-primary py-0" data-act="take">Take assessment</button>` : r.type === 'learning' ? `<button class="btn btn-sm btn-outline-success py-0" data-act="ack">Mark as read</button>` : '',
-      onAction: (act, a) => act === 'take' ? takeQuiz(a, assess(a)) : ack(a), empty: 'No pending training 🎉'
+      actions: r => r.materialId && !r.ackAt ? `<button class="btn btn-sm btn-primary py-0" data-act="read"><i class="bi bi-book"></i> Read material</button>` : assess(r) ? `<button class="btn btn-sm btn-primary py-0" data-act="take">Take exam</button>` : r.type === 'learning' && !r.materialId ? `<button class="btn btn-sm btn-outline-success py-0" data-act="ack">Mark as read</button>` : '',
+      onAction: (act, a) => act === 'take' ? takeQuiz(a, assess(a)) : act === 'read' ? readMaterial(a) : ack(a), empty: 'No pending training 🎉'
     }),
     hist: () => tableView(pane, { cols: [{ label: 'Training', render: r => esc(r.moduleName) }, { label: 'Type', render: r => esc(r.type) }, { label: 'Completed', render: r => fmtDate(r.completedDate) }, { label: 'Score', render: r => r.lastScore != null ? r.lastScore + '%' : '' }, { label: 'Status', render: r => badge(effStatus(r)) }], rows: asg.filter(a => !isOpen(a)).sort((a, b) => (b.completedDate || '').localeCompare(a.completedDate || '')) }),
     cert: () => tableView(pane, { cols: [{ label: 'Certificate No', render: r => esc(r.certNo || '—') }, { label: 'Training', render: r => esc(r.moduleName) }, { label: 'Completed', render: r => fmtDate(r.completedDate) }, { label: 'Status', render: r => badge(r.status) }], rows: certs, actions: r => r.status === 'Issued' ? `<button class="btn btn-sm btn-outline-danger py-0" data-act="pdf"><i class="bi bi-file-earmark-pdf"></i> PDF</button>` : '', onAction: (a, c) => (async () => makeCertificate({ ...c, trainerName: await trainerOf(c), departmentName: nm('departments', c.departmentId) }))(), empty: 'No certificates yet.' }),
@@ -37,12 +38,25 @@ export async function render(root) {
     },
     lib: () => {
       const rows = mats.filter(m => m.status !== 'Obsolete' && (!m.departmentId || m.departmentId === emp?.departmentId));
-      tableView(pane, { cols: [{ label: 'Title', render: r => esc(r.title) }, { label: 'Category', render: r => esc(r.category) }, { label: 'Scope', render: r => esc(r.scope) }, { label: 'Rev', render: r => esc(r.version || '1') }, { label: 'File', render: r => r.file?.url ? `<a href="${esc(r.file.url)}" target="_blank">Open</a>` : '' }], rows });
+      tableView(pane, { cols: [{ label: 'Title', render: r => esc(r.title) }, { label: 'Category', render: r => esc(r.category) }, { label: 'Scope', render: r => esc(r.scope) }, { label: 'Rev', render: r => esc(r.version || '1') }, ], rows, actions: r => r.file?.url ? btn('view', 'eye', 'Read online', 'outline-primary') : '', onAction: (act, r) => viewMaterial(r) });
     }
   };
   const assess = a => { const m = mod(a.moduleId); return (m?.assessmentRequired || a.assessmentRequired) && a.status !== 'Failed' ? assessments.find(x => x.moduleId === a.moduleId && x.active !== false && x.method === 'MCQ (online)' && x.questions?.length) : null; };
   const show = k => { root.querySelectorAll('#mt .nav-link').forEach(a => a.classList.toggle('active', a.dataset.t === k)); T[k](); };
   $('#mt', root).onclick = e => { const a = e.target.closest('[data-t]'); if (a) { e.preventDefault(); show(a.dataset.t); } };
+  // read online → mark as read → offer the exam (pass = certificate available automatically)
+  const readMaterial = a => {
+    const mat = mats.find(x => x.id === a.materialId); if (!mat) return toast('This material is no longer available.', 'error');
+    viewMaterial(mat, { onRead: async () => {
+      try { await save('trainingAssignments', a.id, { ackAt: new Date().toISOString() }, { label: a.moduleName }); a.ackAt = new Date().toISOString(); } catch (e) { return toast(e.message, 'error'); }
+      const ex = a.examId ? assess(a) : null;
+      if (!ex) { toast('Marked as read'); return render(root); }
+      const q = openModal('Take the exam now?', `<p class="mb-1">You have finished reading <b>${esc(mat.title)}</b>.</p><p class="mb-0">Do you want to take the exam now? <span class="text-muted small">If you pass, your certificate is available to download immediately.</span></p>`,
+        { size: 'md', footer: '<button class="btn btn-light" data-later>Later</button><button class="btn btn-success" data-yes><i class="bi bi-play-fill"></i> Yes, take the exam</button>' });
+      q.el.querySelector('[data-later]').onclick = () => { q.close(); render(root); };
+      q.el.querySelector('[data-yes]').onclick = () => { q.close(); q.el.addEventListener('hidden.bs.modal', () => takeQuiz(a, ex), { once: true }); };
+    } });
+  };
   const ack = async a => { await save('trainingAssignments', a.id, { ackAt: new Date().toISOString() }, { label: a.moduleName }); toast('Acknowledged'); render(root); };
   show('open');
 

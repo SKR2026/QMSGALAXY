@@ -6,7 +6,7 @@ export const today = () => { const d = new Date(); return new Date(d.getTime() -
 export const addDays = (s, n) => { const d = new Date(s + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 export const mkey = s => (s ? String(s).slice(0, 7) : '');
 export const monthKeys = y => MONTHS.map((_, i) => `${y}-${String(i + 1).padStart(2, '0')}`);
-export const isOpen = a => OPEN.includes(a.status) && !(a.type === 'learning' && a.ackAt);
+export const isOpen = a => OPEN.includes(a.status) && !(a.type === 'learning' && a.ackAt && !a.examId);
 export const isOverdue = (a, t = today()) => isOpen(a) && !!a.dueDate && a.dueDate < t;
 export const isPending = (a, t = today()) => isOpen(a) && !isOverdue(a, t);
 export const pct = (n, d) => (d ? Math.round(1000 * n / d) / 10 : 0);

@@ -1,1 +1,1 @@
-export const APP_VERSION = 'v2.7.4 · 20 Dec 2026 · Defect form one-screen + bulk upload, assign-module list, question-bank prompt';
+export const APP_VERSION = 'v2.7.5 · 20 Dec 2026 · Read-online library, exam after reading, auto certificate';
