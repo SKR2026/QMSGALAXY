@@ -1,7 +1,7 @@
 // Firestore data layer: plant-scoped queries, saves with audit, uploads, callable functions
 import {
   db, storage, functions, collection, doc, getDoc, getDocs, setDoc, addDoc, deleteDoc, query, where, onSnapshot,
-  serverTimestamp, writeBatch, httpsCallable, ref as sref, uploadBytes, getDownloadURL
+  serverTimestamp, writeBatch, orderBy, limit, httpsCallable, ref as sref, uploadBytes, getDownloadURL
 } from './fb.js';
 import { state, ref, indexRef, isSuper, myPlant, activePlant } from './state.js';
 
@@ -15,6 +15,15 @@ export async function list(name, cons = [], { shared = false, scoped = true } = 
   const qs = [query(col(name), ...base, ...cons)];
   if (shared && p) qs.push(query(col(name), where('plantId', '==', 'ALL'), ...cons));
   return (await Promise.all(qs.map(q => getDocs(q)))).flatMap(s => s.docs.map(withId));
+}
+/** newest n docs by createdAt. Uses the plantId+createdAt index when it is deployed; otherwise falls back to a client-side sort so the page still works. */
+export async function latest(name, n = 300) {
+  try { return await list(name, [orderBy('createdAt', 'desc'), limit(n)]); }
+  catch (e) {
+    if (!/index|failed-precondition/i.test(`${e.code} ${e.message}`)) throw e;
+    const ms = d => d.createdAt?.toMillis?.() ?? 0;
+    return (await list(name)).sort((a, b) => ms(b) - ms(a)).slice(0, n);
+  }
 }
 export function subscribe(name, cons, cb, { scoped = true } = {}) {
   const p = scoped ? activePlant() : null;
