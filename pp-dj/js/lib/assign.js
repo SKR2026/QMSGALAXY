@@ -61,6 +61,13 @@ export function recordResult(a, done) {
   });
 }
 
+/** Module <option>s for a plant (plus corporate-shared). Regular modules first; new-joiner (auto-assigned) modules in their own group so they can still be picked manually. */
+const modOptions = (plantId, selId) => {
+  const ok = x => x.active !== false && (!plantId || !x.plantId || x.plantId === 'ALL' || x.plantId === plantId), o = x => `<option value="${x.id}" ${x.id === selId ? 'selected' : ''}>${esc(x.name)}</option>`;
+  const all = ref.trainingModules.filter(ok).sort((a, b) => (a.name || '').localeCompare(b.name || '')), reg = all.filter(x => !x.newJoinerApplies), nj = all.filter(x => x.newJoinerApplies);
+  return reg.map(o).join('') + (nj.length ? `<optgroup label="New-joiner modules (normally auto-assigned)">${nj.map(o).join('')}</optgroup>` : '');
+};
+
 /** Assign training to employees. plan: optional trainingPlan doc → assignments are linked via planId. */
 export async function assignWizard({ plan = null, type = 'existing', defaults = {}, onDone = () => { } } = {}) {
   let plantId = plan?.plantId || activePlant() || (isSuper() ? '' : myPlant());
@@ -68,7 +75,7 @@ export async function assignWizard({ plan = null, type = 'existing', defaults = 
   const m = openModal(plan ? `Assign employees – ${plan.title}` : 'Assign training', `
     <div class="row g-2 mb-2">
       ${!plantId ? `<div class="col-md-3"><label class="form-label small">Plant</label><select id="aw-plant" class="form-select form-select-sm"><option value="">— select —</option>${plantOpts().map(o => `<option value="${esc(o.v)}">${esc(o.l)}</option>`).join('')}</select></div>` : ''}
-      <div class="col-md-5"><label class="form-label small">Training module ${plan ? '(optional)' : ''}</label><select id="aw-mod" class="form-select form-select-sm"><option value="">${plan ? '— use plan title —' : '— select —'}</option>${ref.trainingModules.filter(x => x.active !== false && !x.newJoinerApplies).map(x => `<option value="${x.id}" ${x.id === (plan?.moduleId || defaults.moduleId) ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></div>
+      <div class="col-md-5"><label class="form-label small">Training module ${plan ? '(optional)' : ''}</label><select id="aw-mod" class="form-select form-select-sm"><option value="">${plan ? '— use plan title —' : '— select —'}</option>${modOptions(plantId, plan?.moduleId || defaults.moduleId)}</select></div>
       <div class="col-md-2"><label class="form-label small">Due date</label><input id="aw-due" type="date" class="form-control form-control-sm" value="${plan?.plannedDate || defaults.dueDate || today()}"></div>
       <div class="col-md-2"><label class="form-label small">Department</label><select id="aw-dept" class="form-select form-select-sm"><option value="">All</option></select></div>
     </div>
@@ -88,7 +95,7 @@ export async function assignWizard({ plan = null, type = 'existing', defaults = 
     $('#aw-dept', m.el).innerHTML = '<option value="">All</option>' + opts('departments', { plantId }).map(o => `<option value="${o.v}">${esc(o.l)}</option>`).join('');
     if (plan?.departmentId) $('#aw-dept', m.el).value = plan.departmentId; draw();
   };
-  $('#aw-plant', m.el)?.addEventListener('change', e => { plantId = e.target.value; sel.clear(); loadEmps(); });
+  $('#aw-plant', m.el)?.addEventListener('change', e => { plantId = e.target.value; sel.clear(); const ms = $('#aw-mod', m.el), cur = ms.value; ms.innerHTML = `<option value="">${plan ? '— use plan title —' : '— select —'}</option>` + modOptions(plantId, cur); loadEmps(); });
   $('#aw-q', m.el).oninput = draw; $('#aw-dept', m.el).onchange = draw;
   $('#aw-all', m.el).onclick = () => { m.el._shown.forEach(e => sel.add(e.id)); draw(); };
   $('#aw-list', m.el).onchange = e => { const c = e.target.closest('[data-e]'); if (c) { c.checked ? sel.add(c.dataset.e) : sel.delete(c.dataset.e); $('#aw-cnt', m.el).textContent = `${sel.size} selected`; } };
