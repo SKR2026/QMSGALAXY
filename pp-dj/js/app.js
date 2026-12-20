@@ -77,7 +77,8 @@ async function route() {
   document.querySelectorAll('#sidebar-menu .nav-link').forEach(a => a.classList.toggle('active', a.dataset.id === id));
   $('#page-title').textContent = MENU.find(m => m.id === id)?.label || '';
   renderFilterBar($('#filter-bar'), id, () => route());
-  const view = $('#view'); view.innerHTML = spinner();
+  // fresh container per page: drops click handlers a previous page attached to #view (they made 'Add' open two modals)
+  const old = $('#view'), view = old.cloneNode(false); old.replaceWith(view); view.innerHTML = spinner();
   try { current = await import(`./modules/${id}.js`); await current.render(view); }
   catch (e) { console.error(e); view.innerHTML = `<div class="alert alert-danger"><b>Could not load this page.</b><br>${esc(e.message)}</div>`; }
 }

@@ -27,7 +27,7 @@ export function toast(msg, type = 'success') {
 
 export function openModal(title, bodyHtml, { size = 'lg', footer = '' } = {}) {
   const el = document.createElement('div'); el.className = 'modal fade'; el.tabIndex = -1;
-  el.innerHTML = `<div class="modal-dialog modal-${size} modal-dialog-scrollable"><div class="modal-content">
+  el.innerHTML = `<div class="modal-dialog modal-${size === 'xxl' ? 'xl modal-xxl' : size} modal-dialog-scrollable"><div class="modal-content">
     <div class="modal-header"><h5 class="modal-title">${esc(title)}</h5><button class="btn-close" data-bs-dismiss="modal"></button></div>
     <div class="modal-body">${bodyHtml}</div>${footer ? `<div class="modal-footer">${footer}</div>` : ''}</div></div>`;
   document.body.append(el); const m = new bootstrap.Modal(el); m.show();
@@ -54,7 +54,7 @@ function fieldHtml(f, vals) {
     case 'textarea': inp = `<textarea class="form-control" rows="${f.rows || 3}" ${nameA}>${esc(v)}</textarea>`; break;
     case 'select': inp = `<select class="form-select" ${nameA}><option value="">${f.required ? '— select —' : '— none —'}</option>${optList(f.options, vals).map(o => `<option value="${esc(o.v)}" ${String(o.v) === String(v) ? 'selected' : ''}>${esc(o.l)}</option>`).join('')}</select>`; break;
     case 'multiselect': inp = `<select multiple class="form-select" size="5" ${nameA}>${optList(f.options, vals).map(o => `<option value="${esc(o.v)}" ${(v || []).includes(o.v) ? 'selected' : ''}>${esc(o.l)}</option>`).join('')}</select>`; break;
-    case 'checkbox': return `<div class="col-md-${col}"><div class="form-check mt-4"><input class="form-check-input" type="checkbox" ${nameA.replace(req, '')} ${v === true || v === 'true' ? 'checked' : ''}><label class="form-check-label">${esc(f.label)}</label></div></div>`;
+    case 'checkbox': return `<div class="col-md-${col}"><div class="form-check ${f.inline ? 'mt-2 pt-1' : 'mt-4'}"><input class="form-check-input" type="checkbox" ${nameA.replace(req, '')} ${v === true || v === 'true' ? 'checked' : ''}><label class="form-check-label">${esc(f.label)}</label></div></div>`;
     case 'file': inp = `<input type="file" class="form-control" ${f.accept ? `accept="${f.accept}"` : ''} name="${f.key}">${v?.url ? `<div class="small mt-1"><a href="${esc(v.url)}" target="_blank">Current: ${esc(v.name || 'file')}</a></div>` : ''}`; break;
     default: inp = `<input class="form-control" type="${f.type || 'text'}" ${f.min != null ? `min="${f.min}"` : ''} ${f.max != null ? `max="${f.max}"` : ''} ${f.step ? `step="${f.step}"` : ''} value="${esc(v)}" ${nameA}>`;
   }
@@ -62,10 +62,10 @@ function fieldHtml(f, vals) {
 }
 
 /** Modal form. onSubmit(values) may throw to show an inline error; modal closes on success. */
-export function openForm({ title, fields, values = {}, size = 'lg', submitLabel = 'Save', onSubmit, uploadPlant }) {
+export function openForm({ title, fields, values = {}, size = 'lg', submitLabel = 'Save', onSubmit, uploadPlant, compact = false }) {
   return new Promise(resolve => {
     fields = fields.filter(Boolean);
-    const m = openModal(title, `<form novalidate><div class="alert alert-danger d-none" data-err></div><div class="row g-3">${fields.map(f => fieldHtml(f, values)).join('')}</div></form>`,
+    const m = openModal(title, `<form novalidate><div class="alert alert-danger d-none" data-err></div><div class="row ${compact ? 'g-2 form-compact' : 'g-3'}">${fields.map(f => fieldHtml(f, values)).join('')}</div></form>`,
       { size, footer: `<button class="btn btn-light" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary" data-save>${esc(submitLabel)}</button>` });
     const form = $('form', m.el), errBox = $('[data-err]', m.el), saveBtn = $('[data-save]', m.el);
     const read = () => {

@@ -46,7 +46,7 @@ export function crudPage(root, cfg) {
   async function edit(existing) {
     await openForm({
       title: (existing ? 'Edit ' : 'Add ') + (cfg.single || cfg.title || 'record'),
-      fields: fieldsFor(existing), values: existing || (typeof cfg.defaults === 'function' ? cfg.defaults() : cfg.defaults) || {}, size: cfg.formSize || 'lg',
+      fields: fieldsFor(existing), values: existing || (typeof cfg.defaults === 'function' ? cfg.defaults() : cfg.defaults) || {}, size: cfg.formSize || 'lg', compact: !!cfg.formCompact,
       onSubmit: async vals => {
         let data = { ...vals };
         if (cfg.beforeSave) data = (await cfg.beforeSave(data, existing)) || data;

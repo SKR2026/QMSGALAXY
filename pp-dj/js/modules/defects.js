@@ -3,6 +3,7 @@ import { crudPage, plantField, plantCol } from '../crud.js';
 import { ref, opts, canWrite, activePlant, myPlant, isSuper, state, nm, periodYear } from '../state.js';
 import { list, getOne, batchWrite, save } from '../data.js';
 import { $, esc, openForm, toast, badge, fmtDate } from '../ui.js';
+import { ci, numOr, plantOf, byName } from '../bulk.js';
 import { today, addDays, MONTHS, monthKeys, mkey, groupBy, defectImplemented } from '../calc.js';
 
 const charts = {};
@@ -11,18 +12,56 @@ const mk = (id, cfg) => { charts[id]?.destroy(); charts[id] = new Chart(document
 const newId = () => 'DF-' + new Date().toISOString().slice(2, 7).replace('-', '') + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
 const P = v => v?.plantId || activePlant() || myPlant();
 
+// Laid out on a 12-column grid so the whole form fits one screen (modal size 'xxl', compact)
 const fields = () => [
-  plantField(), { key: 'defectId', label: 'Defect ID', readonly: true, col: 3, help: 'Auto-generated' }, { key: 'date', label: 'Date', type: 'date', required: true, col: 3 },
-  { key: 'defectType', label: 'Type', type: 'select', required: true, options: ['Customer Defect', 'Internal Rejection'], col: 3 }, { key: 'qty', label: 'Quantity', type: 'number', min: 0, col: 3 },
-  { key: 'departmentId', label: 'Department', type: 'select', required: true, dependsOn: 'plantId', options: v => opts('departments', { plantId: P(v) }), col: 4 },
-  { key: 'process', label: 'Process', col: 4 }, { key: 'customer', label: 'Customer', col: 4 },
-  { key: 'description', label: 'Defect description', type: 'textarea', required: true, col: 12 }, { key: 'photo', label: 'Defect photograph', type: 'file', accept: 'image/*', folder: 'defects', col: 6 }, { key: 'attachment', label: 'Supporting document', type: 'file', folder: 'defects', col: 6 },
-  { key: 'rootCause', label: 'Root cause', type: 'textarea', col: 6 }, { key: 'corrective', label: 'Corrective action', type: 'textarea', col: 6 }, { key: 'preventive', label: 'Preventive action', type: 'textarea', col: 6 },
-  { key: 'learning', label: 'Learning identified', type: 'textarea', col: 6 },
-  { key: 'manRelated', label: 'Man-related defect', type: 'checkbox', col: 3, help: 'Caused by operator skill / handling – drives “Defect mapping with man”' }, { key: 'trainingRequired', label: 'Training required', type: 'checkbox', col: 3 }, { key: 'trainingStatus', label: 'Training completion status', type: 'select', options: ['Not Required', 'Pending', 'In Progress', 'Completed'], col: 3 },
-  { key: 'employeeCodes', label: 'Employees to be trained (codes, comma-separated)', col: 6 },
+  plantField() && { ...plantField(), col: 3 }, { key: 'defectId', label: 'Defect ID', readonly: true, col: 2, help: 'Auto-generated' }, { key: 'date', label: 'Date', type: 'date', required: true, col: 2 },
+  { key: 'defectType', label: 'Type', type: 'select', required: true, options: DEFECT_TYPES, col: 3 }, { key: 'qty', label: 'Quantity', type: 'number', min: 0, col: 2 },
+  { key: 'departmentId', label: 'Department', type: 'select', required: true, dependsOn: 'plantId', options: v => opts('departments', { plantId: P(v) }), col: 3 },
+  { key: 'process', label: 'Process', col: 3 }, { key: 'customer', label: 'Customer', col: 3 }, { key: 'employeeCodes', label: 'Employees to train (codes, comma-separated)', col: 3 },
+  { key: 'description', label: 'Defect description', type: 'textarea', rows: 2, required: true, col: 6 }, { key: 'rootCause', label: 'Root cause', type: 'textarea', rows: 2, col: 6 },
+  { key: 'corrective', label: 'Corrective action', type: 'textarea', rows: 2, col: 4 }, { key: 'preventive', label: 'Preventive action', type: 'textarea', rows: 2, col: 4 }, { key: 'learning', label: 'Learning identified', type: 'textarea', rows: 2, col: 4 },
+  { key: 'photo', label: 'Defect photograph', type: 'file', accept: 'image/*', folder: 'defects', col: 3 }, { key: 'attachment', label: 'Supporting document', type: 'file', folder: 'defects', col: 3 },
+  { key: 'manRelated', label: 'Man-related defect', type: 'checkbox', inline: true, col: 2 }, { key: 'trainingRequired', label: 'Training required', type: 'checkbox', inline: true, col: 2 }, { key: 'trainingStatus', label: 'Training status', type: 'select', options: ['Not Required', 'Pending', 'In Progress', 'Completed'], col: 2 },
   { key: 'effectiveness', label: 'Effectiveness verification', type: 'select', options: ['Pending', 'Verified – Effective', 'Verified – Not Effective'], col: 4 }, { key: 'effectivenessRemarks', label: 'Verification remarks', col: 8 }
 ];
+
+const DEFECT_TYPES = ['Customer Defect', 'Internal Rejection'], TRAINING_STATUS = ['Not Required', 'Pending', 'In Progress', 'Completed'], EFFECTIVENESS = ['Pending', 'Verified – Effective', 'Verified – Not Effective'];
+const T = (r, k) => String(r[k] ?? '').trim();
+const pick = (list, v) => list.find(x => ci(x, v));
+const yes = v => ['y', 'yes', 'true', '1'].includes(String(v ?? '').trim().toLowerCase());
+/** accepts yyyy-mm-dd, dd-mm-yyyy, dd/mm/yyyy → yyyy-mm-dd (or '' when invalid) */
+export function normDate(v) {
+  const s = String(v ?? '').trim(); let y, m, d, x;
+  if ((x = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/))) [, y, m, d] = x; else if ((x = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/))) [, d, m, y] = x; else return '';
+  const dt = new Date(Date.UTC(+y, +m - 1, +d)); return dt.getUTCFullYear() === +y && dt.getUTCMonth() === +m - 1 && dt.getUTCDate() === +d ? `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}` : '';
+}
+
+// ---------- bulk upload (Excel/CSV → validated rows → batch write). Photos / attachments are added later via Edit. ----------
+const BULK_HEAD = ['Plant', 'Date', 'Type', 'Department', 'Quantity', 'Process', 'Customer', 'Defect Description', 'Root Cause', 'Corrective Action', 'Preventive Action', 'Learning Identified', 'Man Related', 'Training Required', 'Training Status', 'Employee Codes', 'Effectiveness', 'Effectiveness Remarks'];
+export const defectsBulk = () => ({
+  name: 'defects', head: BULK_HEAD, optionalCols: BULK_HEAD.filter(h => !['Date', 'Type', 'Department', 'Defect Description'].includes(h)),
+  sample: [['Pune', today(), 'Customer Defect', 'Assembly', 1, 'Welding', 'ABC Motors', 'Weld porosity on bracket', 'Wrong gas flow', 'Re-inspect lot', 'Gas flow check each shift', 'Check gas flow before start', 'Yes', 'Yes', 'Pending', 'E001, E002', 'Pending', '']],
+  help: 'Required: Date (yyyy-mm-dd or dd-mm-yyyy), Type (Customer Defect / Internal Rejection), Department (existing master), Defect Description. Plant is used only by Super Admin. Defect IDs are generated automatically; add photos later via Edit.',
+  parse: async (rows, existing = []) => {
+    const emps = new Set((await list('employees')).map(e => e.id));
+    return rows.map(r => {
+      const errs = [], pl = plantOf(r), date = normDate(r.Date), type = pick(DEFECT_TYPES, T(r, 'Type')), desc = T(r, 'Defect Description');
+      if (pl.err) errs.push(pl.err);
+      if (!date) errs.push('Date missing or invalid (use yyyy-mm-dd or dd-mm-yyyy)'); if (!type) errs.push('Type must be Customer Defect or Internal Rejection');
+      if (!desc) errs.push('Defect description missing');
+      const dep = T(r, 'Department') ? byName('departments', T(r, 'Department'), pl.id) : null; if (!dep) errs.push(T(r, 'Department') ? `Department "${T(r, 'Department')}" not found` : 'Department missing');
+      const qty = numOr(r.Quantity, 1); if (Number.isNaN(qty) || qty < 0) errs.push('Quantity must be a number ≥ 0');
+      const ts = T(r, 'Training Status') ? pick(TRAINING_STATUS, T(r, 'Training Status')) : '', ef = T(r, 'Effectiveness') ? pick(EFFECTIVENESS, T(r, 'Effectiveness')) : 'Pending';
+      if (T(r, 'Training Status') && !ts) errs.push(`Training Status must be one of: ${TRAINING_STATUS.join(', ')}`); if (!ef) errs.push(`Effectiveness must be one of: ${EFFECTIVENESS.join(', ')}`);
+      const codes = T(r, 'Employee Codes').split(/[,;\s]+/).map(c => c.trim().toUpperCase()).filter(Boolean), ids = [];
+      for (const c of codes) { const id = `${pl.id}__${c}`; if (!emps.has(id)) errs.push(`Employee ${c} not found in this plant`); else ids.push(id); }
+      const trainingRequired = yes(r['Training Required']);
+      const data = { plantId: pl.id, defectId: newId(), date, defectType: type, departmentId: dep?.id || '', qty, process: T(r, 'Process'), customer: T(r, 'Customer'), description: desc, rootCause: T(r, 'Root Cause'), corrective: T(r, 'Corrective Action'), preventive: T(r, 'Preventive Action'), learning: T(r, 'Learning Identified'),
+        manRelated: yes(r['Man Related']), trainingRequired, trainingStatus: ts || (trainingRequired ? 'Pending' : 'Not Required'), employeeCodes: codes.join(', '), employeeIds: ids, effectiveness: ef, effectivenessRemarks: T(r, 'Effectiveness Remarks'), source: 'bulk-upload' };
+      return { label: desc.slice(0, 50) || '(blank)', errs, op: errs.length ? null : { col: 'defectLearning', data } };
+    });
+  }
+});
 
 export async function render(root) {
   root.innerHTML = `<div class="row g-3 mb-3">
@@ -43,7 +82,7 @@ export async function render(root) {
     $('#ex', root).innerHTML = ex.length ? ex.map(r => `<div class="col-md-4"><div class="border rounded p-2 h-100"><div class="small text-muted">${fmtDate(r.date)} · ${esc(nm('departments', r.departmentId))} · ${esc(r.process || '')}</div><div><b>${esc((r.description || '').slice(0, 90))}</b></div><div class="small">📘 ${esc((r.learning || '').slice(0, 140))}</div></div></div>`).join('') : '<div class="text-muted">No defect learning recorded last month.</div>';
   };
   crudPage($('#dt', root), { dateKey: 'date',
-    collection: 'defectLearning', title: 'Defect learning register', single: 'defect', write: canWrite('defects'), formSize: 'xl', exportName: 'defect_learning', fields, defaults: { date: today(), trainingStatus: 'Not Required', effectiveness: 'Pending', qty: 1 },
+    collection: 'defectLearning', title: 'Defect learning register', single: 'defect', write: canWrite('defects'), formSize: 'xxl', formCompact: true, bulk: defectsBulk(), exportName: 'defect_learning', fields, defaults: { date: today(), trainingStatus: 'Not Required', effectiveness: 'Pending', qty: 1 },
     load: async () => {
       const [rows, asg] = await Promise.all([list('defectLearning'), list('trainingAssignments')]); byDefect = groupBy(asg.filter(a => a.defectId), a => a.defectId);
       rows.forEach(r => { r.implemented = r.learning ? defectImplemented(r, byDefect) : false; }); rows.sort((a, b) => (b.date || '').localeCompare(a.date || '')); draw(rows); return rows;
