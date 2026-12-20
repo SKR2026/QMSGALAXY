@@ -24,9 +24,10 @@ export async function render(root) {
   const pane = $('#mp', root);
   const T = {
     open: () => tableView(pane, {
-      cols: [{ label: 'Training', render: r => `<b>${esc(r.moduleName)}</b>` }, { label: 'Due', render: r => fmtDate(r.dueDate) }, { label: 'Status', render: r => badge(effStatus(r)) }, { label: 'Tries', render: r => r.attempts || 0 }],
+      cols: [{ label: 'Training', render: r => `<b>${esc(r.moduleName)}</b>${matsFor(r).length ? `<div class="small text-muted"><i class="bi bi-book"></i> ${matsFor(r).length} learning material${assess(r) ? ' · exam after reading' : ''}</div>` : ''}` },
+        { label: 'What to do', render: r => nextStep(r) },
+        { label: 'Due', render: r => fmtDate(r.dueDate) }, { label: 'Status', render: r => badge(effStatus(r)) }, { label: 'Tries', render: r => r.attempts || 0 }],
       rows: open.sort((a, b) => a.dueDate.localeCompare(b.dueDate)).concat(asg.filter(a => a.type === 'learning' && !a.ackAt && a.status !== 'Completed' && !open.includes(a))),
-      actions: r => r.materialId && !r.ackAt ? `<button class="btn btn-sm btn-primary py-0" data-act="read"><i class="bi bi-book"></i> Read material</button>` : assess(r) ? `<button class="btn btn-sm btn-primary py-0" data-act="take">Take exam</button>` : r.type === 'learning' && !r.materialId ? `<button class="btn btn-sm btn-outline-success py-0" data-act="ack">Mark as read</button>` : '',
       onAction: (act, a) => act === 'take' ? takeQuiz(a, assess(a)) : act === 'read' ? readMaterial(a) : ack(a), empty: 'No pending training 🎉'
     }),
     hist: () => tableView(pane, { cols: [{ label: 'Training', render: r => esc(r.moduleName) }, { label: 'Type', render: r => esc(r.type) }, { label: 'Completed', render: r => fmtDate(r.completedDate) }, { label: 'Score', render: r => r.lastScore != null ? r.lastScore + '%' : '' }, { label: 'Status', render: r => badge(effStatus(r)) }], rows: asg.filter(a => !isOpen(a)).sort((a, b) => (b.completedDate || '').localeCompare(a.completedDate || '')) }),
@@ -41,11 +42,17 @@ export async function render(root) {
       tableView(pane, { cols: [{ label: 'Title', render: r => esc(r.title) }, { label: 'Category', render: r => esc(r.category) }, { label: 'Scope', render: r => esc(r.scope) }, { label: 'Rev', render: r => esc(r.version || '1') }, ], rows, actions: r => r.file?.url ? btn('view', 'eye', 'Read online', 'outline-primary') : '', onAction: (act, r) => openMaterial(r, assignmentFor(r, asg), ctx()) });
     }
   };
-  const assess = a => { const m = mod(a.moduleId); return (m?.assessmentRequired || a.assessmentRequired) && a.status !== 'Failed' ? assessments.find(x => x.moduleId === a.moduleId && x.active !== false && x.method === 'MCQ (online)' && x.questions?.length) : null; };
+  // learning material of an assignment: the one it was assigned from, or any material linked to its training module (or whose exam belongs to that module)
+  const matsFor = a => mats.filter(m => m.status !== 'Obsolete' && m.file?.url && (m.id === a.materialId || (a.moduleId && (m.moduleId === a.moduleId || assessments.find(x => x.id === m.examId)?.moduleId === a.moduleId))));
+  const assess = a => { const m = mod(a.moduleId); return (m?.assessmentRequired || a.assessmentRequired || matsFor(a).length) && a.status !== 'Failed' ? examOf(a, assessments.filter(x => x.method === 'MCQ (online)')) : null; };
+  // the single next action for a row: read first (if there is material), then the exam
+  const nextStep = r => matsFor(r).length && !r.ackAt ? `<button class="btn btn-sm btn-primary" data-act="read"><i class="bi bi-book"></i> Read material</button>`
+    : assess(r) ? `<button class="btn btn-sm btn-success" data-act="take"><i class="bi bi-pencil-square"></i> Take exam</button>`
+    : r.type === 'learning' && !r.materialId ? `<button class="btn btn-sm btn-outline-success" data-act="ack">Mark as read</button>` : '<span class="text-muted small">Your trainer will complete this</span>';
   const show = k => { root.querySelectorAll('#mt .nav-link').forEach(a => a.classList.toggle('active', a.dataset.t === k)); T[k](); };
   $('#mt', root).onclick = e => { const a = e.target.closest('[data-t]'); if (a) { e.preventDefault(); show(a.dataset.t); } };
   const ctx = () => ({ assessments, code: emp?.code, onDone: () => render(root) });
-  const readMaterial = a => { const mat = mats.find(x => x.id === a.materialId); return mat ? openMaterial(mat, a, ctx()) : toast('This material is no longer available.', 'error'); };
+  const readMaterial = a => { const mat = matsFor(a)[0]; return mat ? openMaterial(mat, a, ctx()) : toast('This material is no longer available.', 'error'); };
   const ack = async a => { await save('trainingAssignments', a.id, { ackAt: new Date().toISOString() }, { label: a.moduleName }); toast('Acknowledged'); render(root); };
   show('open');
 

@@ -255,7 +255,7 @@ async function trainerFor(a) {
 }
 async function issueCertificate(a, mod, pct, passPct) {
   // Exams taken after reading Library material (assignment carries materialId) are issued automatically – no admin approval step.
-  const auto = !!a.materialId;
+  const auto = !!(a.materialId || a.ackAt);           // material was read online first (assigned from Library, or linked to the module)
   if (!mod?.certificate && !auto) return;
   const trainerName = await trainerFor(a);
   const base = { trainerName, plantId: a.plantId, employeeId: a.employeeId, employeeCode: a.employeeCode, employeeName: a.employeeName, departmentId: a.departmentId, assignmentId: a.id, moduleId: a.moduleId, moduleName: a.moduleName, score: pct ?? null, passPct: passPct ?? null, completedDate: L.today(), createdAt: FV.serverTimestamp() };
@@ -398,7 +398,7 @@ exports.examSubmit = onCall(async req => {
   if (out.showResult) Object.assign(out, { pct: r.pct, score: g.got, maxScore: g.max, result: r.result, status: r.status, attempt: r.attempt });
   if (A.showAnswers === 'afterSubmit') out.review = (A.questions || []).map(q => ({ id: q.id, picked: answers?.[q.id] ?? null, correct: Number(K[q.id]) }));
   const mod = (await moduleMap()).get(asg.moduleId);
-  if (A.allowCertificate && out.showResult && r.result === 'Pass' && (mod?.certificate || asg.materialId)) {
+  if (A.allowCertificate && out.showResult && r.result === 'Pass' && (mod?.certificate || asg.materialId || asg.ackAt)) {
     const [c, dep, pl] = await Promise.all([db.doc(`certificates/${asg.id}`).get(), nameOf('departments', asg.departmentId), nameOf('plants', asg.plantId)]);
     out.certificate = { id: asg.id, trainerName: await trainerFor(asg), passPct: A.passPct ?? mod.passPct ?? null, employeeName: asg.employeeName, employeeCode: asg.employeeCode, departmentName: dep, plantName: pl, moduleName: asg.moduleName, score: r.pct, completedDate: L.today(), certNo: c.data()?.certNo || '', provisional: !c.data()?.certNo };
   }

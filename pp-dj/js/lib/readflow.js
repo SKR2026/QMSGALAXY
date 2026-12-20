@@ -15,7 +15,7 @@ export function takeExam(as, code, onDone) {
 }
 
 /** open assignment of this employee for the material (if any) */
-export const assignmentFor = (mat, assignments) => assignments.find(a => a.materialId === mat.id && OPEN.includes(a.status));
+export const assignmentFor = (mat, assignments) => assignments.find(a => OPEN.includes(a.status) && (a.materialId === mat.id || (mat.moduleId && a.moduleId === mat.moduleId)));
 
 /** ctx: { assessments, code, onDone } – with an assignment: read → mark read → ask for the exam; without: plain read-only view */
 export function openMaterial(mat, a, { assessments = [], code = '', onDone } = {}) {

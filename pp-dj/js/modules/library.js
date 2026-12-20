@@ -19,6 +19,7 @@ export async function render(root) {
       { key: 'departmentId', label: 'Department (blank = all)', type: 'select', dependsOn: 'plantId', options: v => opts('departments', { plantId: v.plantId || activePlant() }), col: 4 },
       { key: 'version', label: 'Revision / version', required: true, col: 2 }, { key: 'status', label: 'Status', type: 'select', required: true, options: ['Active', 'Obsolete'], col: 2 },
       { key: 'file', label: 'File (PDF / PPT / video / image)', type: 'file', folder: 'library', required: true, col: 12 },
+      { key: 'moduleId', label: 'Training module (optional) – employees assigned this module get a “Read material” button for this file', type: 'select', options: () => opts('trainingModules'), col: 12 },
       { key: 'examId', label: 'Exam after reading (optional) – employee is asked to take it; passing issues the certificate automatically', type: 'select', options: () => exams.map(a => ({ v: a.id, l: `${a.title} – ${ref.byId.trainingModules[a.moduleId]?.name || ''}` })), col: 12 },
       { key: 'revisionNote', label: 'Revision note (what changed)', type: 'textarea', col: 12 }, { key: 'description', label: 'Description', type: 'textarea', col: 12 }],
     load: async () => {
@@ -41,7 +42,7 @@ export async function render(root) {
       }
       const pid = m.plantId === 'ALL' ? (activePlant() || myPlant() || '') : m.plantId;
       const ex = exams.find(a => a.id === m.examId);       // a linked exam: assign under the exam's training module so the exam, result and certificate work
-      assignWizard({ plan: { virtual: true, id: 'MAT_' + m.id, title: m.title, plantId: pid, plannedDate: addDays(today(), 14), departmentId: m.departmentId, moduleId: ex?.moduleId }, type: 'learning', defaults: { extra: { materialId: m.id, examId: ex ? ex.id : '', ...(ex ? { assessmentRequired: true } : {}) } }, onDone: reload });
+      assignWizard({ plan: { virtual: true, id: 'MAT_' + m.id, title: m.title, plantId: pid, plannedDate: addDays(today(), 14), departmentId: m.departmentId, moduleId: ex?.moduleId || m.moduleId }, type: 'learning', defaults: { extra: { materialId: m.id, examId: ex ? ex.id : '', ...(ex ? { assessmentRequired: true } : {}) } }, onDone: reload });
     },
     beforeSave: async (d, ex) => {
       d.scope = d.plantId === 'ALL' ? 'Corporate' : d.departmentId ? 'Department' : 'Plant';
