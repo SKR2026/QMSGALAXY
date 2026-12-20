@@ -21,7 +21,7 @@ public/
     fb.js  state.js  data.js  ui.js          SDK init · state & permission matrix · data layer · UI kit
     crud.js  calc.js  exporter.js  certpdf.js  brand.js   (brand.js = logo upload/resize + login/sidebar logo)
     lib/assign.js                            assign wizard, progress / result / completion actions
-    modules/*.js                             one file per menu item (19 modules)
+    modules/*.js                             one file per menu item (20 modules – incl. dignity.js)
 functions/
   index.js                                   Cloud Functions (trusted backend)
   logic.js                                   pure business rules (unit-tested)
@@ -170,3 +170,17 @@ Competency Assessment → Assessments & Question Bank → QR icon on an MCQ asse
 Manpower Planning → Absenteeism tab:
 - **Upload attendance** – Excel/CSV, one row per employee per day (`Plant` (Super Admin only), `Employee Code`, `Date`, `Status`). Status: P, A, L/CL/SL/EL (absent), HD (0.5 absent), WO/H (ignored). Rows go to `attendanceDaily`; the month's `absenteeismRecords` row is recalculated (headcount, working days, absent man-days, permanent/contract split). Re-uploading a day replaces it.
 - **Attendance API** – per-plant key, Super Admin only (shown once, SHA-256 hash stored in `attendanceKeys`). `POST https://asia-south1-skr-dj.cloudfunctions.net/attendanceApi` with header `x-api-key` and JSON `{records:[{employeeCode,date,status}]}` (max 5000). Functions: `attendanceUpload`, `attendanceKey`, `attendanceApi`. Deploy: `--only functions,firestore`.
+
+## Dignity Skill Matrix (v2.7)
+Menu **Dignity Skill Matrix** (Super Admin, Plant Admin, Department Head, Trainer). It sits beside the existing *Skill Matrix* / *Competency Assessment* pages and uses its own collections, so nothing existing is changed: `workstations`, `theoryTopics`, `wsAssessments`, `theoryAssessments`, `msPlans` and the settings document `systemSettings/skillrules`. **Deploy `firestore.rules` after updating** (new rules for these five collections).
+
+**Set-up order:** Workstations (department, optional section, criticality Bronze/Silver/Gold/Diamond, ★ critical, optional machine tonnage – each machine, e.g. 100T and 2000T, is its own workstation) → Theory topics (blank department / section = applies to all) → assessments → *Rules* (Super Admin).
+
+**Scoring** (`js/lib/dignity.js`, tests in `tests/dignity.test.mjs`):
+* An employee is measured against **every active workstation and topic of his department / section**; not yet assessed counts as 0.
+* Practical % = Σ workstation scores ÷ (number of workstations × 100) · Theory % likewise · **Dignity score = (practical % + theory %) ÷ 2**.
+* **Latest / All** switch on each screen: *Latest* = most recent assessment of the financial year, *All* = average of all assessments of the year. Financial year follows Master → System rules (default April–March).
+* Symbols (four circles) come from score bands (default <50 under training, 50 under supervision, 75 independently, 92.5 can train others). **Rating A / B / C / D** from the dignity score (default 90 / 75 / 60). Pass marks: practical 92.5 %, theory 75 %; with the *pass gate* on, one assessed item below its pass mark limits the rating to C. Re-qualification is flagged after 6 months. All of these are editable in the *Rules* tab.
+
+**Tabs:** Employee Skill Matrix (competence record, print / Excel / PDF) · Multi-Skill Matrix (employees × workstations, plan / actual / compliance “O”, month-wise workstation plan – click a circle to record a score, click a month to plan) · Skill Card (print one or the whole selection) · Monthly Observation (employees × Jan–Dec per workstation) · Theory Scores (enter one topic for a whole section) · Assessment Records (list / edit / delete / **bulk upload** of practical and theory scores) · Workstations and Theory Topics (with bulk upload) · Rules.
+Run the tests with `npm run test:dignity` (its unit-test part is also run by `npm test`).

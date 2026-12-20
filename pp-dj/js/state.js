@@ -38,6 +38,7 @@ export const MENU = [
   { id: 'calendar', label: 'Training Calendar', icon: 'calendar3', view: [S, P, H, T, E], write: [] },
   { id: 'planning', label: 'Training Planning', icon: 'clipboard-check', view: [S, P, H, T], write: [S, P] },
   { id: 'skillmatrix', label: 'Skill Matrix', icon: 'grid-3x3-gap', view: [S, P, H, T, E], write: [S, P, H, T] },
+  { id: 'dignity', label: 'Dignity Skill Matrix', icon: 'trophy', view: [S, P, H, T], write: [S, P, H, T] },
   { id: 'assessment', label: 'Competency Assessment', icon: 'ui-checks', view: [S, P, H, T], write: [S, P, T] },
   { id: 'certification', label: 'Certification', icon: 'award', view: [S, P, H, T, E], write: [S, P, H] },
   { id: 'effectiveness', label: 'Training Effectiveness', icon: 'graph-up-arrow', view: [S, P, H, T], write: [S, P, H, T] },
