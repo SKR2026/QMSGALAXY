@@ -111,7 +111,7 @@ const TABS = [
     columns: [pcol, { key: 'name', label: 'Module' }, { key: 'categoryId', label: 'Category', lookup: 'trainingCategories' }, { key: 'stage', label: 'Stage' },
       { key: 'dueAfterDays', label: 'Due (days)' }, { key: 'passPct', label: 'Pass %' }, { key: 'frequencyDays', label: 'Refresher (d)' },
       { label: 'Assess', render: r => r.assessmentRequired ? '✔' : '', exp: r => r.assessmentRequired ? 'Y' : 'N' }, activeCol],
-    afterSave: reloadRef, defaults: { active: true, plantId: 'ALL', passPct: 70, maxAttempts: 3, dueAfterDays: 30, frequencyDays: 0 }
+    afterSave: async (d, existing, id) => { await reloadRef(); if (!existing) setTimeout(() => import('./assessment.js').then(a => a.offerQuestionBank(id, d)), 450); }, defaults: { active: true, plantId: 'ALL', passPct: 70, maxAttempts: 3, dueAfterDays: 30, frequencyDays: 0 }
   }) }
 ];
 
@@ -174,6 +174,7 @@ function competency(pane) {
       <button class="btn btn-sm btn-primary" id="sv">Save scale</button></div>`;
     pane.querySelectorAll('[data-k]').forEach(el => el.oninput = () => { const r = el.closest('[data-i]'); lv[r.dataset.i][el.dataset.k] = el.dataset.k === 'level' ? Number(el.value) : el.value; });
     $('#sv', pane).onclick = async () => {
+      if (lv.some(l => !String(l.name || '').trim())) return toast('Every level needs a name.', 'error');
       await setDoc(doc(db, 'systemSettings', 'competency'), { levels: lv.sort((a, b) => a.level - b.level), updatedAt: serverTimestamp(), updatedBy: state.user.uid }, { merge: true });
       state.settings.competency = { levels: lv }; toast('Competency scale saved');
     };

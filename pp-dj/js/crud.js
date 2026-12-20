@@ -50,8 +50,8 @@ export function crudPage(root, cfg) {
       onSubmit: async vals => {
         let data = { ...vals };
         if (cfg.beforeSave) data = (await cfg.beforeSave(data, existing)) || data;
-        await save(cfg.collection, existing?.id, data, { newId: !existing && cfg.idFn ? cfg.idFn(data) : null, label: cfg.label?.(data) });
-        toast('Saved'); await cfg.afterSave?.(data, existing); reload();
+        const savedId = await save(cfg.collection, existing?.id, data, { newId: !existing && cfg.idFn ? cfg.idFn(data) : null, label: cfg.label?.(data) });
+        toast('Saved'); await cfg.afterSave?.(data, existing, savedId); reload();
       }
     });
   }

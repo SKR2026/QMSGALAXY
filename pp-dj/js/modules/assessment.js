@@ -102,6 +102,25 @@ export const parseQuestionRows = (rows, codes) => rows.map(r => {
   return { label: text.slice(0, 80), errs, op: errs.length ? null : { text, options: o, correct: c - 1, marks: mk, ...(Object.keys(tr).length ? { tr } : {}) } };
 });
 
+/** After a NEW training module is saved: offer to add its question bank right away (creates the module's MCQ assessment, then opens the question editor) or skip. */
+export function offerQuestionBank(moduleId, mod, reload) {
+  if (!canWrite('assessment')) return;
+  const m = openModal('Add question bank?', `<p class="mb-1">Training module <b>${esc(mod.name)}</b> is saved.</p><p class="mb-0 text-muted small">Do you want to add its assessment questions now (one by one or Excel upload)? You can skip and add them later from Competency Assessment → Assessments.</p>`,
+    { size: 'md', footer: '<button class="btn btn-light" data-skip>Skip for now</button><button class="btn btn-primary" data-add>Add questions now</button>' });
+  m.el.querySelector('[data-skip]').onclick = () => m.close();
+  m.el.querySelector('[data-add]').onclick = async e => {
+    e.target.disabled = true;
+    try {
+      let a = (await list('assessments', [], { shared: true })).find(x => x.moduleId === moduleId);
+      if (!a) {
+        const id = await save('assessments', null, { title: mod.name, moduleId, plantId: mod.plantId || (isSuper() ? 'ALL' : myPlant()), method: 'MCQ (online)', passPct: mod.passPct ?? general().defaultPassPct, maxScore: 100, active: true, timeLimitMin: 0, showResult: true, showAnswers: 'never', allowCertificate: true, publicAccess: true, questions: [] }, { label: mod.name });
+        a = await getOne('assessments', id);
+      }
+      m.close(); m.el.addEventListener('hidden.bs.modal', () => questionEditor(a, reload), { once: true });
+    } catch (ex) { toast(ex.message, 'error'); e.target.disabled = false; }
+  };
+}
+
 async function questionEditor(a, reload) {
   const key = (await getOne('assessmentKeys', a.id))?.answers || {};
   const qs = (a.questions || []).map(q => ({ ...q, correct: key[q.id] ?? 0 }));

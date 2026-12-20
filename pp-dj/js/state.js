@@ -73,11 +73,14 @@ export function opts(collection, { plantId, filter } = {}) {
     .filter(x => x.active !== false && (!plantId || x.plantId === 'ALL' || x.plantId === plantId) && (!filter || filter(x)))
     .map(x => ({ v: x.id, l: x.name })).sort((a, b) => a.l.localeCompare(b.l));
 }
+const DEFAULT_SCALE = [
+  { level: 1, name: 'Bronze', color: '#cd7f32' }, { level: 2, name: 'Silver', color: '#a8b0b9' },
+  { level: 3, name: 'Gold', color: '#e0a800' }, { level: 4, name: 'Diamond', color: '#2f80ed' }];
 export function competencyScale() {
   const lv = state.settings.competency?.levels;
-  return lv?.length === 4 && [1, 2, 3, 4].every(n => lv.some(x => Number(x.level) === n)) ? lv : [
-    { level: 1, name: 'Bronze', color: '#cd7f32' }, { level: 2, name: 'Silver', color: '#a8b0b9' },
-    { level: 3, name: 'Gold', color: '#e0a800' }, { level: 4, name: 'Diamond', color: '#2f80ed' }];
+  if (!(lv?.length === 4 && [1, 2, 3, 4].every(n => lv.some(x => Number(x.level) === n)))) return DEFAULT_SCALE;
+  // a blank saved name would give empty dropdown entries – fall back to the default name / colour
+  return DEFAULT_SCALE.map(d => { const x = lv.find(y => Number(y.level) === d.level); return { ...d, ...x, level: d.level, name: String(x.name ?? '').trim() || d.name, color: x.color || d.color }; });
 }
 /** Display name of a competency level: Bronze / Silver / Gold / Diamond; 0 or none = not yet assessed */
 export const levelLabel = l => { const n = Number(l); if (!n) return 'Not assessed'; const s = competencyScale().find(x => Number(x.level) === n); return s ? s.name : `Level ${n}`; };
