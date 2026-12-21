@@ -41,6 +41,7 @@ export const MENU = [
   { id: 'dignity', label: 'Dignity Skill Matrix', icon: 'trophy', view: [S, P, H, T], write: [S, P, H, T] },
   { id: 'assessment', label: 'Competency Assessment', icon: 'ui-checks', view: [S, P, H, T], write: [S, P, T] },
   { id: 'certification', label: 'Certification', icon: 'award', view: [S, P, H, T, E], write: [S, P, H] },
+  { id: 'tni', label: 'Training Need Identification', icon: 'bullseye', view: [S, P, H, T], write: [S, P, H] },
   { id: 'effectiveness', label: 'Training Effectiveness', icon: 'graph-up-arrow', view: [S, P, H, T], write: [S, P, H, T] },
   { id: 'library', label: 'DOJO Learning Library', icon: 'journal-bookmark', view: [S, P, H, T, E], write: [S, P, T] },
   { id: 'defects', label: 'Defect-Based Learning', icon: 'bug', view: [S, P, H, T], write: [S, P, H, T] },

@@ -200,3 +200,12 @@ The in-app PDF reader fetches files from Firebase Storage, so the bucket must al
 2. Super Admin → Notifications → Gmail setup, then send the test e-mail.
 3. The employee needs an e-mail on the Employees record (or a linked login with an e-mail).
 4. Notifications → log: Queued/Sent/Failed/Skipped shows what happened and why.
+
+## v2.7.13 – Training Need Identification, external feedback (24 h), effectiveness (90 days)
+- **Training Need Identification** (menu): Dept Head picks a topic → department employees open for selection, or picks an employee → topics open. Plant Admin turns identified needs into a training plan.
+- **Training Effectiveness → External feedback (TRG-F-09)**: must be submitted within 24 h of the training end time; late submissions are flagged. Submitting creates the effectiveness sheet.
+- **Training Effectiveness → Sheets (TRG-F-21)**: due 90 days after training; trainee → HOD rating (8 questions, avg < 2.0 = inadequate, re-training decision) → MR review. Print layouts follow the templates.
+- Employees: **My Training → Feedback & effectiveness**.
+- Deploy: `js` folder + `firebase deploy --only firestore:rules` (new collections trainingNeeds, externalFeedback, effectivenessSheets).
+
+- v2.7.14: daily reminders (e-mail) for pending external feedback (24 h) and effectiveness sheets (90 days). Deploy: `firebase deploy --only functions`. Configure under Notifications.

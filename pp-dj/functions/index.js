@@ -24,7 +24,8 @@ const DEFAULT_NOTICES = {
   newEmployee: { roles: ['plantAdmin'], frequency: 'immediate' }, trainingAssigned: { roles: ['employee'], frequency: 'immediate' }, upcomingTraining: { roles: ['employee', 'trainer'], frequency: 'daily' },
   trainingPending: { roles: ['employee', 'deptHead'], frequency: 'weekly' }, trainingOverdue: { roles: ['employee', 'deptHead', 'plantAdmin'], frequency: 'daily' }, assessmentPending: { roles: ['trainer'], frequency: 'weekly' },
   assessmentFailed: { roles: ['employee', 'trainer', 'plantAdmin'], frequency: 'immediate' }, certificationCompleted: { roles: ['employee', 'plantAdmin'], frequency: 'immediate' }, refresherDue: { roles: ['employee', 'deptHead'], frequency: 'daily' },
-  effectivenessDue: { roles: ['trainer', 'deptHead'], frequency: 'weekly' }, monthlyReportPending: { roles: ['plantAdmin'], frequency: 'monthly' }
+  effectivenessDue: { roles: ['trainer', 'deptHead'], frequency: 'weekly' }, monthlyReportPending: { roles: ['plantAdmin'], frequency: 'monthly' },
+  extFeedbackDue: { roles: ['employee', 'deptHead'], frequency: 'daily' }, effSheetDue: { roles: ['employee', 'deptHead', 'plantAdmin'], frequency: 'daily' }
 };
 
 // ---------------------------------------------------------------- helpers
@@ -56,7 +57,7 @@ const emailOk = e => typeof e === 'string' && /^\S+@\S+\.\S+$/.test(e);
 const APP_URL = 'https://www.qmsgalaxy.com/pp-dj/';
 const LOOK = {
   trainingAssigned: ['📘', '#1f78c8'], upcomingTraining: ['⏰', '#e08a00'], trainingPending: ['🕒', '#e08a00'], trainingOverdue: ['🔴', '#d64545'], assessmentPending: ['📝', '#7a52d1'], assessmentFailed: ['⚠️', '#d64545'],
-  certificationCompleted: ['🏅', '#1f9d62'], refresherDue: ['🔁', '#e08a00'], effectivenessDue: ['📊', '#7a52d1'], monthlyReportPending: ['🗓️', '#1f78c8'], newEmployee: ['👋', '#1f9d62'], test: ['✅', '#1f9d62']
+  certificationCompleted: ['🏅', '#1f9d62'], refresherDue: ['🔁', '#e08a00'], effectivenessDue: ['📊', '#7a52d1'], extFeedbackDue: ['📝', '#e08a00'], effSheetDue: ['📊', '#7a52d1'], monthlyReportPending: ['🗓️', '#1f78c8'], newEmployee: ['👋', '#1f9d62'], test: ['✅', '#1f9d62']
 };
 const style = html => String(html)
   .replace(/<p>/g, '<p style="margin:0 0 14px;font-size:14.5px;line-height:1.65;color:#33415c">')
@@ -537,6 +538,31 @@ exports.dailyJobs = onSchedule({ schedule: '30 7 * * *', timeZone: L.TZ, timeout
     const rows = (await db.collection('trainingAssignments').where('status', '==', 'Completed').where('completedDate', '>=', from).where('completedDate', '<=', to).get()).docs.map(d => d.data()).filter(a => a.type !== 'learning'), byPlant = new Map();
     rows.forEach(a => (byPlant.get(a.plantId) || byPlant.set(a.plantId, []).get(a.plantId)).push(a));
     for (const [plantId, l] of byPlant) await notify(S, 'effectivenessDue', { plantId, subject: `Effectiveness reviews due: ${l.length} completed training(s)`, body: `<ul>${[...new Set(l.map(a => a.moduleName))].slice(0, 50).map(n => `<li>${n}</li>`).join('')}</ul>`, key: `effDue_${plantId}_${t}` });
+  });
+  await step('extFeedback', async () => {   // TRG-F-09: external training feedback must be submitted within 24 hours
+    const cfg = noticeCfg(S, 'extFeedbackDue'); if (!cfg.enabled || !L.shouldRun(cfg.frequency, t)) return;
+    const plans = (await db.collection('trainingPlans').where('trainingType', '==', 'External').get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(p => { const d = p.actualDate || p.plannedDate; return d && d <= t && d >= L.addDays(t, -60) && ['Completed', 'Planned', 'Scheduled', 'In Progress'].includes(p.status); });
+    const byDeptHead = new Map();
+    for (const p of plans) {
+      const day = p.actualDate || p.plannedDate, dl = new Date(`${day}T23:59:00+05:30`).getTime() + 24 * 3600e3, over = Date.now() > dl;
+      const asg = (await db.collection('trainingAssignments').where('planId', '==', p.id).get()).docs.map(d => d.data()), fb = new Set((await db.collection('externalFeedback').where('planId', '==', p.id).get()).docs.map(d => d.data().employeeId));
+      for (const a of asg) {
+        if (fb.has(a.employeeId) || a.status === 'Cancelled') continue; const e = await emp(a.employeeId), em = await empEmail(a.employeeId, e);
+        await notify(S, 'extFeedbackDue', { plantId: p.plantId, employeeEmail: em, onlyRoles: ['employee'], departmentId: a.departmentId, subject: `${over ? 'OVERDUE: ' : ''}External training feedback form – ${p.title}`, body: `<p>Hello ${a.employeeName}, please submit the <b>External Training Feedback Form (TRG-F-09)</b> for <b>${p.title}</b> (${day}). It must be submitted <b>within 24 hours</b> of the training${over ? ' – the deadline has passed, please submit it today' : ''}.</p><p>Open <b>My Training → Feedback &amp; effectiveness</b>.</p>`, key: `extfb_${a.employeeId}_${p.id}_${t}` });
+        if (over) (byDeptHead.get(`${p.plantId}|${a.departmentId || ''}`) || byDeptHead.set(`${p.plantId}|${a.departmentId || ''}`, []).get(`${p.plantId}|${a.departmentId || ''}`)).push(`<li>${a.employeeName} – ${p.title} (${day})</li>`);
+      }
+    }
+    for (const [k, l] of byDeptHead) { const [plantId, departmentId] = k.split('|'); await notify(S, 'extFeedbackDue', { plantId, departmentId: departmentId || undefined, onlyRoles: ['deptHead'], subject: `External training feedback overdue: ${l.length} employee(s)`, body: `<p>The TRG-F-09 feedback form was not submitted within 24 hours for:</p><ul>${l.slice(0, 100).join('')}</ul>`, key: `extfbhod_${k}_${t}` }); }
+  });
+  await step('effSheets', async () => {   // TRG-F-21: effectiveness sheet within 90 days (trainee fills, HOD rates, MR closes)
+    const cfg = noticeCfg(S, 'effSheetDue'); if (!cfg.enabled || !L.shouldRun(cfg.frequency, t)) return;
+    const sheets = (await db.collection('effectivenessSheets').where('status', 'in', ['Pending', 'Trainee Submitted', 'HOD Rated']).get()).docs.map(d => ({ id: d.id, ...d.data() })), hod = new Map();
+    for (const x of sheets) {
+      const due = x.dueDate || L.addDays(x.trainingDate, 90), left = Math.round((new Date(due) - new Date(t)) / 864e5), over = left < 0, e = await emp(x.employeeId), em = await empEmail(x.employeeId, e);
+      if (x.status === 'Pending' && (over || [30, 14, 7, 3, 1, 0].includes(left))) await notify(S, 'effSheetDue', { plantId: x.plantId, employeeEmail: em, onlyRoles: ['employee'], subject: `${over ? 'OVERDUE: ' : ''}Training effectiveness sheet – ${x.topic}`, body: `<p>Hello ${x.employeeName}, please complete the <b>Training Effectiveness Report (TRG-F-21)</b> for <b>${x.topic}</b>. Due date: <b>${due}</b> (${over ? Math.abs(left) + ' day(s) overdue' : left + ' day(s) left'}; to be completed within 90 days of training).</p><p>Open <b>My Training → Feedback &amp; effectiveness</b>.</p>`, key: `effsh_${x.id}_${t}` });
+      if (x.status === 'Trainee Submitted' || (x.status === 'Pending' && over) || x.status === 'HOD Rated') { const k = `${x.plantId}|${x.departmentId || ''}|${x.status === 'HOD Rated' ? 'MR' : 'HOD'}`; (hod.get(k) || hod.set(k, []).get(k)).push(`<li>${x.employeeName} – ${x.topic} (due ${due}${over ? ', OVERDUE' : ''}) – ${x.status === 'Pending' ? 'trainee has not filled' : x.status}</li>`); }
+    }
+    for (const [k, l] of hod) { const [plantId, departmentId, who] = k.split('|'); await notify(S, 'effSheetDue', { plantId, departmentId: who === 'HOD' ? departmentId || undefined : undefined, onlyRoles: [who === 'HOD' ? 'deptHead' : 'plantAdmin'], subject: who === 'HOD' ? `Effectiveness sheets needing HOD action: ${l.length}` : `Effectiveness sheets awaiting MR review: ${l.length}`, body: `<ul>${l.slice(0, 100).join('')}</ul>`, key: `effshd_${k}_${t}` }); }
   });
   await step('monthlyReport', async () => {
     const cfg = noticeCfg(S, 'monthlyReportPending'); if (!cfg.enabled || !L.shouldRun(cfg.frequency, t)) return;
