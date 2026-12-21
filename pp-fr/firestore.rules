@@ -1,0 +1,31 @@
+rules_version = '2';
+// All writes go through Cloud Functions (Admin SDK bypasses these rules and enforces RBAC itself).
+// Clients may only READ, and only within their plant scope. The one client write: mark own notification read.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function me() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function active() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && me().active == true; }
+    function corp() { return active() && me().role in ['superAdmin', 'corporateQms', 'topManagement']; }
+    function inPlant(p) { return active() && (corp() || p in me().plantIds); }
+    function qms() { return active() && me().role in ['superAdmin', 'corporateQms', 'plantQms']; }
+
+    match /users/{uid} {
+      allow read: if active() && request.auth.uid == uid; // other users come from the listUsers function
+    }
+    match /plants/{id} { allow read: if active(); }
+    match /{col}/{id} {
+      allow read: if col in ['departments', 'employees', 'customers', 'products', 'frm_concerns', 'corrective_actions',
+                              'meetings', 'meeting_attendance', 'meeting_minutes', 'effectiveness_checks'] && inPlant(resource.data.plantId);
+    }
+    match /application_settings/{id} { allow read: if active(); }
+    match /notifications/{id} {
+      allow read: if active() && resource.data.userId == request.auth.uid;
+      allow update: if active() && resource.data.userId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+    }
+    match /audit_logs/{id} { allow read: if qms() && inPlant(resource.data.plantId); }
+    match /email_logs/{id} { allow read: if qms() && (corp() || resource.data.plantId in me().plantIds); }
+    match /counters/{id} { allow read, write: if false; }
+  }
+}
