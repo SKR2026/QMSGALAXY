@@ -426,17 +426,18 @@ async function attTarget(planId, code, req) {
   if (!day || t < day) throw bad(`Attendance opens on the training date (${day || 'not set'})`);
   if (t > L.addDays(day, ATT_DAYS)) throw bad('The attendance / feedback window for this training is closed. Please contact your trainer.');
   const es = await db.doc(`employees/${plan.plantId}__${code}`).get(); if (!es.exists || es.data().status !== 'Active') throw bad('Employee code not found for this plant');
-  const emp = { id: es.id, ...es.data() }, asg = (await db.collection('trainingAssignments').where('planId', '==', planId).where('employeeId', '==', emp.id).limit(1).get()).docs[0];
+  const emp = { id: es.id, ...es.data() }, asg = (await db.collection('trainingAssignments').where('planId', '==', planId).get()).docs.find(d => d.data().employeeId === emp.id);
   if (!asg) throw bad('You are not on the participant list of this training. Please inform your trainer.');
   return { plan, emp, asg: { id: asg.id, ...asg.data() }, day };
 }
-exports.attLookup = onCall(async req => {
+const guard = (name, fn) => async req => { try { return await fn(req); } catch (e) { if (e instanceof HttpsError) throw e; console.error(name, e); throw new HttpsError('failed-precondition', `Could not complete (${name}): ${e.message}`); } };
+exports.attLookup = onCall(guard('attLookup', async req => {
   const { plan, emp, day } = await attTarget((req.data || {}).planId, (req.data || {}).code, req);
   const [dep, des] = await Promise.all([nameOf('departments', emp.departmentId), nameOf('designations', emp.designationId)]);
   const prev = (await db.doc(`trainingAttendance/${plan.id}__${emp.id}`).get()).data() || {};
   return { employee: { name: emp.name, code: emp.code, department: dep, designation: des }, training: { title: plan.title, date: day, faculty: plan.trainerName || '' }, already: !!prev.rating, rating: prev.rating || 0 };
-});
-exports.attSubmit = onCall(async req => {
+}));
+exports.attSubmit = onCall(guard('attSubmit', async req => {
   const d = req.data || {}, rating = Number(d.rating); if (![1, 2, 3, 4].includes(rating)) throw bad('Please choose a rating from 1 to 4');
   const { plan, emp, asg, day } = await attTarget(d.planId, d.code, req), id = `${plan.id}__${emp.id}`, ref = db.doc(`trainingAttendance/${id}`);
   if ((await ref.get()).data()?.rating) throw bad('You have already given your attendance and feedback for this training');
@@ -447,7 +448,7 @@ exports.attSubmit = onCall(async req => {
     await db.doc('trainingNeeds/' + `${emp.id}__${key}`.replace(/\//g, '_')).set({ plantId: plan.plantId, departmentId: emp.departmentId || '', employeeId: emp.id, employeeCode: emp.code, employeeName: emp.name, topicKey: key, moduleId: plan.moduleId || '', topic: plan.title, trainingType: plan.trainingType || 'Internal', priority: 'High', reason: 'Training feedback rating 1 – retraining required', targetDate: L.addDays(L.today(), 30), status: 'Identified', identifiedByName: 'Feedback (QR)', identifiedDate: L.today(), createdAt: FV.serverTimestamp(), updatedAt: FV.serverTimestamp() }, { merge: true });
   }
   return { ok: true, name: emp.name, title: plan.title };
-});
+}));
 
 exports.topMgmt = onCall(async req => {
   if (!(await pubOn('topMgmt'))) throw deny('The Top Management view is switched off by the administrator');
