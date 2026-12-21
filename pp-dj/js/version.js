@@ -1,1 +1,1 @@
-export const APP_VERSION = 'v2.7.16 · 21 Dec 2026 · Attendance QR: clearer server errors';
+export const APP_VERSION = 'v2.8.0 · 21 Dec 2026 · Super Admin demo data (add / delete) + all-tabs test + employee form fix';

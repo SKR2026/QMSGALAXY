@@ -17,7 +17,7 @@ const workstationOpts = v => workstations
   .map(w => ({ v: w.id, l: `${w.code ? w.code + ' · ' : ''}${w.name}` })).sort((a, b) => a.l.localeCompare(b.l));
 
 const fields = existing => [
-  { ...plantField(), col: 3 },
+  plantField() && { ...plantField(), col: 3 },
   { key: 'code', label: 'Employee Code', required: !!existing, readonly: !!existing || (isAuto(cfgOf()) && cfgOf().allowManual === false), col: 3,
     help: existing ? '' : isAuto(cfgOf()) ? (cfgOf().allowManual === false ? 'Issued automatically on save' : 'Leave blank to issue automatically') : 'HR employee number' },
   { key: 'name', label: 'Employee Name', required: true, col: 6 },

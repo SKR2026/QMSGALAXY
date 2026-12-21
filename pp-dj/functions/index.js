@@ -2,7 +2,8 @@
  * DOJO 2.0 – trusted backend (Cloud Functions v2, region asia-south1)
  *
  *  Callable : manageUser, transferEmployee, generateNewJoinerTraining, submitAssessment,
- *             recordAssessment, completeAssignments, sendTestNotification, getGmailConfig, saveGmailConfig
+ *             recordAssessment, completeAssignments, sendTestNotification, getGmailConfig, saveGmailConfig,
+ *             demoDataStatus, seedDemoData, clearDemoData (Super Admin – demo plants & records, never e-mailed)
  *  Triggers : employee created → new-joiner training, assignment/certificate events → notifications,
  *             notifications/{id} created → Gmail delivery
  *  Schedule : daily 07:30 IST – overdue / pending / upcoming / refresher / effectiveness / monthly-report notices
@@ -14,6 +15,7 @@ const { setGlobalOptions } = require('firebase-functions/v2');
 const admin = require('firebase-admin');
 const nodemailer = require('nodemailer');
 const L = require('./logic');
+const DEMO = require('./demo');
 
 admin.initializeApp();
 const db = admin.firestore(), FV = admin.firestore.FieldValue;
@@ -84,6 +86,7 @@ async function usersOf(plantId, role, departmentId) {
 }
 /** queue one e-mail. `key` makes it idempotent (doc id) so repeated runs never double-send. */
 async function notify(S, type, { plantId, employeeEmail, trainerEmails = [], departmentId, subject, body, key, onlyRoles }) {
+  if (DEMO.isDemoPlant(plantId)) return false;                                   // demo plants never send e-mail
   const cfg = noticeCfg(S, type); if (!cfg.enabled || cfg.frequency === 'off') return false;
   const roles = onlyRoles ? cfg.roles.filter(r => onlyRoles.includes(r)) : cfg.roles, to = new Set();
   for (const r of roles) {
@@ -242,6 +245,7 @@ exports.generateNewJoinerTraining = onCall(async req => {
   await audit(me, 'CREATE', 'trainingAssignments', '', `new-joiner generation: ${created} for ${emps.length} employee(s)`); return { created, employees: emps.length };
 });
 exports.onEmployeeCreated = onDocumentCreated('employees/{id}', async ev => {
+  if (ev.data.data().isDemo) return;                                              // seeded demo employees already come with their assignments
   const emp = { id: ev.params.id, ...ev.data.data() }, S = await settings(); let n = 0;
   if (L.isNewJoiner(emp, S.general.newJoinerWindowDays)) n = await ensureNewJoiner(emp, await moduleMap());
   await notify(S, 'newEmployee', { plantId: emp.plantId, departmentId: emp.departmentId, subject: `New employee added: ${emp.code} ${emp.name}`, body: `<p><b>${emp.name}</b> (${emp.code}) joined on ${emp.doj}.</p><p>${n} new-joiner training assignment(s) were generated automatically.</p>`, key: `newEmp_${emp.id}`, onlyRoles: ['plantAdmin', 'deptHead', 'superAdmin'] });
@@ -318,6 +322,7 @@ exports.completeAssignments = onCall(async req => {
 
 // ---------------------------------------------------------------- event notifications
 exports.onAssignmentCreated = onDocumentCreated('trainingAssignments/{id}', async ev => {
+  if (ev.data.data().isDemo) return;
   const a = { id: ev.params.id, ...ev.data.data() }; if (a.type === 'newJoiner' || a.source === 'refresher') return;          // new joiners get one summary mail instead
   const S = await settings(), e = (await db.doc(`employees/${a.employeeId}`).get()).data() || {};
   await notify(S, 'trainingAssigned', { plantId: a.plantId, employeeEmail: await empEmail(a.employeeId, e), subject: `New training assigned: ${a.moduleName}`, body: `<p>Hello ${a.employeeName},</p><p><b>${a.moduleName}</b> has been assigned to you. Due date: <b>${a.dueDate}</b>.</p>`, key: `assigned_${a.id}`, onlyRoles: ['employee'] });
@@ -332,6 +337,40 @@ exports.onCertificateUpdated = onDocumentUpdated('certificates/{id}', async ev =
   const b = ev.data.before.data(), c = ev.data.after.data(); if (b.status === c.status || c.status !== 'Issued') return;
   const S = await settings(), e = (await db.doc(`employees/${c.employeeId}`).get()).data() || {};
   await notify(S, 'certificationCompleted', { plantId: c.plantId, employeeEmail: e.email, subject: `Certificate issued: ${c.moduleName} – ${c.employeeName}`, body: `<p>Certificate <b>${c.certNo}</b> has been issued to ${c.employeeName} for <b>${c.moduleName}</b>.</p>`, key: `cert_${ev.params.id}` });
+});
+
+// ---------------------------------------------------------------- demo data (Super Admin only)
+// Seeds two demo plants with ~2,000 linked records so every tab can be tried out, and removes them again.
+// Everything is tagged (isDemo:true, ids "demo_…", plantId "demo_p1"/"demo_p2"); clearing deletes ONLY records carrying that tag or sitting in a demo plant.
+// Logins (Auth users) are never created or deleted here; e-mails are never sent for demo plants (see notify()).
+async function demoRefs() {
+  const refs = new Map(), plants = DEMO.DEMO_PLANTS;
+  await Promise.all(DEMO.CLEAR_COLLECTIONS.flatMap(c => [
+    db.collection(c).where('isDemo', '==', true).select().get(),
+    db.collection(c).where('plantId', 'in', plants).select().get()
+  ].map(q => q.then(s => s.docs.forEach(d => refs.set(d.ref.path, { ref: d.ref, col: c }))))));
+  const pl = await db.getAll(...plants.map(id => db.doc(`plants/${id}`)));
+  pl.forEach(s => { if (s.exists) refs.set(s.ref.path, { ref: s.ref, col: 'plants' }); });
+  return [...refs.values()];
+}
+const tally = list => list.reduce((m, x) => (m[x.col] = (m[x.col] || 0) + 1, m), {});
+exports.demoDataStatus = onCall(async req => {
+  await caller(req, ['superAdmin']);
+  const list = await demoRefs(), users = (await db.collection('users').where('plantId', 'in', DEMO.DEMO_PLANTS).select().get()).size;
+  return { total: list.length, byCollection: tally(list), plants: list.filter(x => x.col === 'plants').length, usersInDemoPlants: users };
+});
+exports.seedDemoData = onCall({ timeoutSeconds: 300, memory: '512MiB' }, async req => {
+  const me = await caller(req, ['superAdmin']), batch = `demo_${Date.now().toString(36)}`;
+  const docs = DEMO.build({ today: L.today(), batch, ts: FV.serverTimestamp() });
+  for (let i = 0; i < docs.length; i += 400) { const b = db.batch(); docs.slice(i, i + 400).forEach(d => b.set(db.doc(`${d.col}/${d.id}`), d.data)); await b.commit(); }
+  await audit(me, 'DEMO', 'demoData', batch, `demo data added: ${docs.length} records in ${DEMO.DEMO_PLANTS.length} demo plants`, 'ALL');
+  return { written: docs.length, byCollection: tally(docs), plants: DEMO.PLANTS.map(p => p.name) };
+});
+exports.clearDemoData = onCall({ timeoutSeconds: 300, memory: '512MiB' }, async req => {
+  const me = await caller(req, ['superAdmin']), list = await demoRefs();
+  for (let i = 0; i < list.length; i += 400) { const b = db.batch(); list.slice(i, i + 400).forEach(x => b.delete(x.ref)); await b.commit(); }
+  await audit(me, 'DEMO', 'demoData', '', `demo data deleted: ${list.length} records`, 'ALL');
+  return { deleted: list.length, byCollection: tally(list) };
 });
 
 // ---------------------------------------------------------------- daily scheduled job
@@ -526,7 +565,7 @@ exports.attendanceApi = onRequest({ cors: false, timeoutSeconds: 120 }, async (r
 
 exports.dailyJobs = onSchedule({ schedule: '30 7 * * *', timeZone: L.TZ, timeoutSeconds: 540, memory: '512MiB' }, async () => {
   const S = await settings(), t = L.today(), mods = await moduleMap(), step = async (n, f) => { try { await f(); } catch (e) { console.error('dailyJobs step failed', n, e); } };
-  const open = (await db.collection('trainingAssignments').where('status', 'in', L.OPEN).get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(a => a.type !== 'learning');
+  const open = (await db.collection('trainingAssignments').where('status', 'in', L.OPEN).get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(a => a.type !== 'learning' && !DEMO.isDemoPlant(a.plantId));
   const emps = new Map(); const emp = async id => { if (!emps.has(id)) emps.set(id, (await db.doc(`employees/${id}`).get()).data() || {}); return emps.get(id); };
 
   await step('overdue+pending', async () => {
@@ -554,7 +593,7 @@ exports.dailyJobs = onSchedule({ schedule: '30 7 * * *', timeZone: L.TZ, timeout
   });
   await step('refresher', async () => {
     for (const m of mods.values()) {
-      if (!(m.frequencyDays > 0) || m.active === false) continue;
+      if (!(m.frequencyDays > 0) || m.active === false || DEMO.isDemoPlant(m.plantId)) continue;
       const done = (await db.collection('trainingAssignments').where('moduleId', '==', m.id).where('status', '==', 'Completed').get()).docs.map(d => d.data()), last = new Map();
       done.forEach(a => { if ((a.completedDate || '') > (last.get(a.employeeId)?.completedDate || '')) last.set(a.employeeId, a); });
       const openSet = new Set(open.filter(a => a.moduleId === m.id).map(a => a.employeeId)), created = [];

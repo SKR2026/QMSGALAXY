@@ -4,6 +4,7 @@ import { state, ref, opts, nm, plantOpts, plantName, competencyScale } from '../
 import { loadRef, general, save, getOne, log } from '../data.js';
 import { ci, yn, numOr, plantOf, byName } from '../bulk.js';
 import { logoFromFile, setCachedLogo, applyLogo } from '../brand.js';
+import { demoPanel } from '../lib/demopanel.js';
 import { db, doc, setDoc, getDoc, serverTimestamp } from '../fb.js';
 import { $, esc, toast, badge, openModal, confirmBox } from '../ui.js';
 
@@ -117,7 +118,7 @@ const TABS = [
 
 export async function render(root) {
   root.innerHTML = `<ul class="nav nav-tabs mb-3 flex-wrap" id="mtabs">${TABS.map((t, i) => `<li class="nav-item"><a class="nav-link ${i ? '' : 'active'}" href="#" data-t="${t.id}">${t.label}</a></li>`).join('')}
-    <li class="nav-item"><a class="nav-link" href="#" data-t="branding"><i class="bi bi-image text-info me-1"></i>Branding</a></li><li class="nav-item"><a class="nav-link" href="#" data-t="competency">Competency Scale</a></li><li class="nav-item"><a class="nav-link" href="#" data-t="settings">System Rules</a></li><li class="nav-item"><a class="nav-link" href="#" data-t="seed">Defaults</a></li></ul><div id="mpane"></div>`;
+    <li class="nav-item"><a class="nav-link" href="#" data-t="branding"><i class="bi bi-image text-info me-1"></i>Branding</a></li><li class="nav-item"><a class="nav-link" href="#" data-t="competency">Competency Scale</a></li><li class="nav-item"><a class="nav-link" href="#" data-t="settings">System Rules</a></li><li class="nav-item"><a class="nav-link" href="#" data-t="seed">Defaults</a></li><li class="nav-item"><a class="nav-link" href="#" data-t="demo"><i class="bi bi-database-gear text-warning me-1"></i>Demo data</a></li></ul><div id="mpane"></div>`;
   const pane = $('#mpane', root);
   const show = id => {
     root.querySelectorAll('#mtabs .nav-link').forEach(a => a.classList.toggle('active', a.dataset.t === id));
@@ -125,6 +126,7 @@ export async function render(root) {
     if (id === 'competency') return competency(pane);
     if (id === 'settings') return settings(pane);
     if (id === 'seed') return seed(pane);
+    if (id === 'demo') return demoPanel(pane);
     crudPage(pane, TABS.find(t => t.id === id).cfg());
   };
   $('#mtabs', root).onclick = e => { const a = e.target.closest('[data-t]'); if (a) { e.preventDefault(); show(a.dataset.t); } };

@@ -107,13 +107,13 @@ Security is enforced **server-side**, never by hiding menus:
 
 ## 6. Dashboards (modelled on the DOJO 2.0 Guidance Manual pages 15, 30, 31 and 32)
 
-Four live dashboards built from Firestore `onSnapshot` listeners – charts update when records change; there are no sample values. Filters: plant (Super Admin header selector, or the plant buttons on the Manpower tab), **financial year** (April–March; change the start month under Master → System rules) and month. KPI cards and most charts drill down to the underlying records; each tab exports to Excel and PDF.
+Four live dashboards built from Firestore `onSnapshot` listeners – charts update when records change; there are no sample values. Filters: plant (the plant pills under the top bar), **financial year** (April–March; change the start month under Master → System rules) and month. KPI cards and most charts drill down to the underlying records; each tab exports to Excel and PDF.
 KPI definitions: *Trained* = distinct employees with a completed assignment in the period; *Completion %* = completed ÷ (assignments due in period, excluding cancelled); *Pending / Overdue* = open assignments due in the period (overdue = due date before today).
 
 **DOJO Effectiveness Scorecard (manual p.15):** operators joined vs trained (FY totals) · training plan vs actual · absenteeism and attrition (previous-FY averages + 12 months + current-FY average) · customer-defect and internal-rejection trends with the man-related line (rejection shown as % of production volume when volume is recorded) · **defect mapping with man** top 5 (name, area, monthly average, total till date; toggle customer defect / internal rejection) · learning identified vs implemented with Total · defect-learning examples for last month with the defect photograph. *Man-related* comes from the “Man-related defect” tick-box in the Defect Learning register; mapping uses the employee codes entered there.
 
 **Manpower Planning (manual p.30–32)** has three views:
-* *Monitoring dashboard* – total stations, operators/buffer required vs available, availability gauges (overall, buffer, and each skill level Bronze–Diamond), permanent : temporary ratio, volume growth per FY, availability and buffer trends (FY comparison and monthly), attrition and absenteeism overlaid for three FYs, auto-generated insights, actions planned for shortage. Super Admin can flip between *All stations* and any single plant.
+* *Monitoring dashboard* – total stations, operators/buffer required vs available, availability gauges (overall, buffer, and each skill level Bronze–Diamond), permanent : temporary ratio, volume growth per FY, availability and buffer trends (FY comparison and monthly), attrition and absenteeism overlaid for three FYs, auto-generated insights, actions planned for shortage. Super Admin picks *All plants* or a single plant with the plant pills under the top bar.
 * *Workforce analytics* – attendance rate (overall / permanent / contractual), employee ratio, area-wise employee ratio, skill matrix required vs actual, buffer manpower and buffer skill matrix.
 * *Forecasting & hiring alert* – 6-month projection of attrition, absenteeism and buffer requirement, customer volume (planned volume entered for upcoming months, else trend) and a month-by-month **new-manpower hiring alert**.
 
@@ -125,10 +125,11 @@ KPI definitions: *Trained* = distinct employees with a completed assignment in t
 
 ```bash
 npm install            # dev dependencies (root)
-npm test               # calc.js + server logic unit tests + import/export cross-check
+npm test               # calc.js + server logic unit tests + demo backend test + import/export cross-check
 npm run test:nav      # address never changes, login ↔ app switching
 npm run test:bulk     # bulk-upload parsers + shared list-page buttons
 npm run test:smoke     # runs the real dashboard + skill-card modules in jsdom with synthetic data (41 checks)
+npm run test:tabs      # NEW: every page / sub-tab / role on seeded demo data + add→edit→delete through the real forms + demo add/delete (≈3 min)
 npm run test:rules     # 40 Firestore security-rule tests against the emulator (needs Java 11+)
 ```
 Acceptance checklist (manual, on your project): two plants + two Plant Admins (cross-plant access fails) · bulk upload with a duplicate code · new-joiner generation · assign → attendance → complete · online MCQ pass/fail/reassess · skill matrix gap → generate training · plant filter and month/year filters on every dashboard · Excel/PDF exports · deactivate a user (instant lockout) · test e-mail from *Notifications → Send test* · deploy a second time and confirm data is intact.
@@ -211,3 +212,15 @@ The in-app PDF reader fetches files from Firebase Storage, so the bucket must al
 - v2.7.14: daily reminders (e-mail) for pending external feedback (24 h) and effectiveness sheets (90 days). Deploy: `firebase deploy --only functions`. Configure under Notifications.
 
 - v2.7.15: attendance + feedback (rating 1-4) by QR scan (TRG-F-04). Planning → Attendance → "QR for trainees"; print the TRG-F-04 sheet. Deploy js + `firebase deploy --only functions`. Switch off with systemSettings/public.attendance=false.
+
+## v2.8.0 – Demo data (Super Admin)
+
+*Master Settings → Demo data* lets the Super Admin fill the system with sample records so every tab can be tried out, and remove them again.
+
+* **Add / refresh demo data** creates two demo plants (**Demo Plant – Pune** `demo_p1`, **Demo Plant – Chennai** `demo_p2`) with ~2,000 linked records each time: departments, sections, designations, training categories / modules (new-joiner stages S1–S4 + existing topics), 52 employees (6 new joiners and 2 leavers per plant), 15 months of training plans and attendance, assignments in every status (pending, overdue, in progress, assessment pending, reassessment, failed, completed), online MCQ assessments with answer keys and results, certificates (issued / pending approval), skills and competency records, Dignity workstations / theory topics / observations / multi-skill plans, training needs, effectiveness reviews / sheets and external feedback, library materials, defect learning (customer + internal) and manpower inputs (volume, requirement vs availability, absenteeism, attrition, next-quarter planned volume). Dates are relative to today, so the data always looks current. Pressing the button again restores the demo records to their original values (no duplicates).
+* **Delete all demo data** removes every record carrying the demo tag **and** anything you created inside the two demo plants. Real plants, employees, users and the audit trail of real plants are never touched.
+* Safe by design: demo records are written by the server (`seedDemoData` / `clearDemoData` / `demoDataStatus` in `functions/index.js`, generator in `functions/demo.js`), only a Super Admin can call them, **no e-mail is ever sent for a demo plant** (guard in `notify()`, the employee / assignment triggers and the daily job), and **no login accounts are created or deleted**. To try other roles, create a login in *User Management* for a demo plant (e.g. Employee role + code `DP1010`); deleting demo data does not remove such logins (the panel tells you how many exist).
+* Employee Category lists come from *Master Settings → Defaults → Load defaults*; load the defaults once if you want to add employees by hand.
+* After pulling this release run `firebase deploy --only functions` (new callables) and upload the front-end files.
+
+**Tests for this release:** `npm run test:tabs` seeds the demo data into an in-memory Firestore and, for every role (Super Admin, Plant Admin, Dept Head, Trainer, Employee), opens every menu page and sub-tab, uses search / filters / Excel / PDF, adds → edits → deletes a record through the real forms (Super Admin and Plant Admin), clicks every button once and finally checks that *Delete demo data* leaves real records untouched. `node functions/test/demo.test.js` runs the real `functions/index.js` against an in-memory database (role protection, isolation of real data, no e-mail for demo plants, idempotent seeding, clean removal).

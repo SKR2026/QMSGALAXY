@@ -58,7 +58,7 @@ const fake = { getDatasetMeta: () => ({ data: [{ x: 5, y: 5 }] }), ctx: new Prox
 g1.plugins[0].afterDraw(fake); ok(true, 'gauge centre-text plugin runs');
 const m7 = byId('m7').cfg.data; ok(m7.datasets.length === 3 && m7.labels[0] === 'Apr', 'attrition overlays 3 FYs on Apr–Mar axis');
 ok(/Total stations/.test(root.textContent) && /20/.test(root.textContent), 'plant-wise tiles incl. total stations');
-ok(root.querySelectorAll('#psw button').length === 3, 'plant toggle buttons: All + 2 plants');
+ok(root.querySelectorAll('#psw button').length === 0, 'plant choice comes from the global plant pills (no second toggle on the Manpower tab)');
 CH.length = 0; clickTab(root, 'data-mp', 'fc'); await sleep(30);
 const txt = root.querySelector('#mpb').textContent; ok(/hiring alert|No manpower shortfall/i.test(txt), 'hiring alert section present'); ok(/Model X SOP/.test(txt), 'new-model schedule surfaced in insights');
 const f1 = byId('f1').cfg.data; ok(f1.labels.length === 18 && f1.datasets[1].borderDash, 'attrition forecast: 12 past + 6 future, dashed');

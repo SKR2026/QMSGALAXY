@@ -1,0 +1,13 @@
+export * as S from '../../public/js/state.js';
+export * as D from '../../public/js/data.js';
+export * as DEMO from '../../functions/demo.js';
+export { MENU } from '../../public/js/state.js';
+import * as m0 from '../../public/js/modules/dashboard.js'; import * as m1 from '../../public/js/modules/mytraining.js'; import * as m2 from '../../public/js/modules/employees.js';
+import * as m3 from '../../public/js/modules/newjoiner.js'; import * as m4 from '../../public/js/modules/existing.js'; import * as m5 from '../../public/js/modules/calendar.js';
+import * as m6 from '../../public/js/modules/planning.js'; import * as m7 from '../../public/js/modules/skillmatrix.js'; import * as m8 from '../../public/js/modules/dignity.js';
+import * as m9 from '../../public/js/modules/assessment.js'; import * as m10 from '../../public/js/modules/certification.js'; import * as m11 from '../../public/js/modules/tni.js';
+import * as m12 from '../../public/js/modules/effectiveness.js'; import * as m13 from '../../public/js/modules/library.js'; import * as m14 from '../../public/js/modules/defects.js';
+import * as m15 from '../../public/js/modules/manpower.js'; import * as m16 from '../../public/js/modules/reports.js'; import * as m17 from '../../public/js/modules/notifications.js';
+import * as m18 from '../../public/js/modules/master.js'; import * as m19 from '../../public/js/modules/users.js'; import * as m20 from '../../public/js/modules/audit.js';
+export const MODS = { dashboard: m0, mytraining: m1, employees: m2, newjoiner: m3, existing: m4, calendar: m5, planning: m6, skillmatrix: m7, dignity: m8, assessment: m9, certification: m10, tni: m11, effectiveness: m12, library: m13, defects: m14, manpower: m15, reports: m16, notifications: m17, master: m18, users: m19, audit: m20 };
+export { demoPanel } from '../../public/js/lib/demopanel.js';
