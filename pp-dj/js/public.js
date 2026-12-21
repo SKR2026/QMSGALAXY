@@ -133,3 +133,36 @@ export async function verifyView(root, id, onClose) {
   } catch (e) { root.innerHTML = `<div class="mx-auto" style="max-width:480px">${err(e.message)}<div class="text-center"><button class="btn btn-outline-secondary" id="vc">Close</button></div></div>`; }
   root.querySelector('#vc').onclick = onClose;
 }
+
+/** Attendance + feedback after a training (TRG-F-04), opened from the trainer's QR code – no sign-in */
+const RATE = [[4, 'Fully understand the content & can guide subordinates'], [3, 'Well understood, training will have effect on my work'], [2, 'Learn somehow, interested in retraining'], [1, 'Not understand the contents, retraining required']];
+export function attFlow(root, { planId, onFinish }) {
+  let info = null, code = '';
+  const wrap = h => { root.innerHTML = `<div class="mx-auto" style="max-width:480px">${h}</div>`; };
+  const codeStep = (msg = '') => {
+    wrap(`<h5 class="mb-3 text-center">Training attendance &amp; feedback</h5>${msg ? err(msg) : ''}<input id="ac" class="form-control form-control-lg text-center text-uppercase" placeholder="Employee code, e.g. E001" autocomplete="off" autocapitalize="characters" value="${esc(code)}"><button class="btn btn-primary btn-lg w-100 mt-3" id="ag">Continue</button>`);
+    const go = () => lookup(root.querySelector('#ac').value); root.querySelector('#ag').onclick = go; root.querySelector('#ac').onkeydown = e => { if (e.key === 'Enter') go(); }; root.querySelector('#ac').focus();
+  };
+  async function lookup(c) {
+    c = String(c || '').trim(); if (!c) return codeStep('Please enter your employee code.');
+    wrap('<div class="text-center py-5"><div class="spinner-border text-primary"></div></div>');
+    try { info = await callFn('attLookup', { planId, code: c }); code = info.employee.code; info.already ? doneStep(true) : rateStep(); } catch (e) { code = ''; codeStep(e.message); }
+  }
+  const rateStep = () => {
+    const { employee: e, training: t } = info;
+    wrap(`<h5 class="text-center mb-1">${esc(t.title)}</h5><div class="text-center text-muted small mb-3">${esc(t.date)}${t.faculty ? ' · Faculty: ' + esc(t.faculty) : ''}</div>
+      <div class="panel mb-3"><b>${esc(e.name)}</b> <span class="text-muted">(${esc(e.code)})</span><div class="small text-muted">${esc(e.department)} ${e.designation ? '· ' + esc(e.designation) : ''}</div></div>
+      <div class="fw-semibold mb-2">How well did you understand the training?</div>
+      ${RATE.map(([n, d]) => `<label class="d-flex gap-2 align-items-start border rounded p-2 mb-2"><input type="radio" name="rt" value="${n}" class="mt-1"><span><b>${n}</b> – ${esc(d)}</span></label>`).join('')}
+      <textarea id="cm" class="form-control mt-2" rows="2" maxlength="500" placeholder="Comment (optional)"></textarea>
+      <div class="d-flex gap-2 mt-3"><button class="btn btn-light flex-fill" id="an">Not me</button><button class="btn btn-success flex-fill btn-lg" id="as">Submit</button></div><div class="small text-muted text-center mt-2">Submitting marks you present for this training.</div>`);
+    root.querySelector('#an').onclick = () => { code = ''; codeStep(); };
+    root.querySelector('#as').onclick = async ev => {
+      const r = root.querySelector('input[name=rt]:checked'); if (!r) return alert('Please choose a rating.');
+      ev.target.disabled = true;
+      try { await callFn('attSubmit', { planId, code, rating: Number(r.value), comment: root.querySelector('#cm').value }); doneStep(false); } catch (e) { ev.target.disabled = false; alert(e.message); }
+    };
+  };
+  const doneStep = already => wrap(`<div class="text-center py-4"><i class="bi bi-check-circle-fill text-success" style="font-size:64px"></i><h4 class="mt-2">${already ? 'Already recorded' : 'Thank you!'}</h4><p>${already ? 'Your attendance and feedback for this training were already recorded.' : 'Your attendance and feedback have been recorded.'}</p><button class="btn btn-primary" id="ad">Done</button></div>`) || root.querySelector('#ad').addEventListener('click', () => onFinish?.());
+  codeStep();
+}

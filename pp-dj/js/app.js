@@ -1,7 +1,7 @@
 // App shell: auth guard, sidebar, header and in-memory page router (the address bar never changes)
 import { auth, onAuthStateChanged, signOut, EmailAuthProvider, reauthenticateWithCredential, updatePassword } from './fb.js';
 import { renderFilterBar } from './filterbar.js';
-import { captureExamLink, pendingExam, pendingVerify } from './examqr.js';
+import { captureExamLink, pendingExam, pendingVerify, pendingAtt } from './examqr.js';
 captureExamLink();
 import { state, MENU, canView, isSuper, isEmployee, plantOpts, ROLES, plantName, myPlant } from './state.js';
 import { getOne, loadRef } from './data.js';
@@ -84,9 +84,10 @@ async function route() {
 }
 
 if (pendingVerify()) openPublic('verify', { examId: pendingVerify() });
+else if (pendingAtt()) openPublic('att', { examId: pendingAtt() });
 else if (pendingExam()) openPublic('exam', { examId: pendingExam() });          // QR scan: straight to the exam, no sign-in
 onAuthStateChanged(auth, async user => {
-  if (pendingExam() || pendingVerify()) return;                          // a scanned exam link runs without sign-in (see openPublic)
+  if (pendingExam() || pendingVerify() || pendingAtt()) return;                          // a scanned exam link runs without sign-in (see openPublic)
   if (!user) { showLogin(); return; }
   try {
     state.user = user; state.profile = await getOne('users', user.uid);

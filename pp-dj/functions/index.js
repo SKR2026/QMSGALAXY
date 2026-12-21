@@ -415,6 +415,40 @@ exports.certVerify = onCall(async req => {
 });
 
 const topCache = new Map();
+// ---------------------------------------------------------------- Attendance + feedback by QR (TRG-F-04)
+const ATT_DAYS = 2;                                   // the QR stays open from the training date until 2 days after it
+async function attTarget(planId, code, req) {
+  if (!req.auth && !(await pubOn('attendance'))) throw deny('Attendance by QR is switched off by the administrator');
+  code = upCode(code); if (!planId) throw bad('This attendance link is not valid'); if (!code) throw bad('Enter your employee code');
+  const ps = await db.doc(`trainingPlans/${planId}`).get(); if (!ps.exists) throw bad('This attendance link is not valid');
+  const plan = { id: ps.id, ...ps.data() }, day = plan.actualDate || plan.plannedDate, t = L.today();
+  if (plan.status === 'Cancelled') throw bad('This training was cancelled');
+  if (!day || t < day) throw bad(`Attendance opens on the training date (${day || 'not set'})`);
+  if (t > L.addDays(day, ATT_DAYS)) throw bad('The attendance / feedback window for this training is closed. Please contact your trainer.');
+  const es = await db.doc(`employees/${plan.plantId}__${code}`).get(); if (!es.exists || es.data().status !== 'Active') throw bad('Employee code not found for this plant');
+  const emp = { id: es.id, ...es.data() }, asg = (await db.collection('trainingAssignments').where('planId', '==', planId).where('employeeId', '==', emp.id).limit(1).get()).docs[0];
+  if (!asg) throw bad('You are not on the participant list of this training. Please inform your trainer.');
+  return { plan, emp, asg: { id: asg.id, ...asg.data() }, day };
+}
+exports.attLookup = onCall(async req => {
+  const { plan, emp, day } = await attTarget((req.data || {}).planId, (req.data || {}).code, req);
+  const [dep, des] = await Promise.all([nameOf('departments', emp.departmentId), nameOf('designations', emp.designationId)]);
+  const prev = (await db.doc(`trainingAttendance/${plan.id}__${emp.id}`).get()).data() || {};
+  return { employee: { name: emp.name, code: emp.code, department: dep, designation: des }, training: { title: plan.title, date: day, faculty: plan.trainerName || '' }, already: !!prev.rating, rating: prev.rating || 0 };
+});
+exports.attSubmit = onCall(async req => {
+  const d = req.data || {}, rating = Number(d.rating); if (![1, 2, 3, 4].includes(rating)) throw bad('Please choose a rating from 1 to 4');
+  const { plan, emp, asg, day } = await attTarget(d.planId, d.code, req), id = `${plan.id}__${emp.id}`, ref = db.doc(`trainingAttendance/${id}`);
+  if ((await ref.get()).data()?.rating) throw bad('You have already given your attendance and feedback for this training');
+  await ref.set({ plantId: plan.plantId, planId: plan.id, assignmentId: asg.id, employeeId: emp.id, employeeCode: emp.code, employeeName: emp.name, departmentId: emp.departmentId || '', present: true, date: day, rating, feedback: String(d.comment || '').slice(0, 500), via: 'QR', signedAt: FV.serverTimestamp(), createdAt: FV.serverTimestamp(), updatedAt: FV.serverTimestamp() }, { merge: true });
+  if (asg.status === 'Pending') await db.doc(`trainingAssignments/${asg.id}`).update({ status: 'In Progress', startedDate: day });
+  if (rating === 1) {   // "Not understand the contents, retraining required" → becomes a training need for the Dept Head
+    const key = plan.moduleId || 'custom:' + String(plan.title).toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
+    await db.doc('trainingNeeds/' + `${emp.id}__${key}`.replace(/\//g, '_')).set({ plantId: plan.plantId, departmentId: emp.departmentId || '', employeeId: emp.id, employeeCode: emp.code, employeeName: emp.name, topicKey: key, moduleId: plan.moduleId || '', topic: plan.title, trainingType: plan.trainingType || 'Internal', priority: 'High', reason: 'Training feedback rating 1 – retraining required', targetDate: L.addDays(L.today(), 30), status: 'Identified', identifiedByName: 'Feedback (QR)', identifiedDate: L.today(), createdAt: FV.serverTimestamp(), updatedAt: FV.serverTimestamp() }, { merge: true });
+  }
+  return { ok: true, name: emp.name, title: plan.title };
+});
+
 exports.topMgmt = onCall(async req => {
   if (!(await pubOn('topMgmt'))) throw deny('The Top Management view is switched off by the administrator');
   const d = req.data || {}, plantId = d.plantId && d.plantId !== 'ALL' ? String(d.plantId) : '', year = Number(d.year) || 0, month = Number(d.month) || 0, ck = `${plantId}|${year}|${month}`, hit = topCache.get(ck);

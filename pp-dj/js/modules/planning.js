@@ -5,6 +5,8 @@ import { list, listBy, batchWrite, save, callFn } from '../data.js';
 import { $, esc, openForm, openModal, toast, badge, fmtDate } from '../ui.js';
 import { today, pct } from '../calc.js';
 import { assignWizard } from '../lib/assign.js';
+import { showAttQr } from '../examqr.js';
+import { printAttendanceSheet } from '../lib/trg.js';
 
 const STATUS = ['Planned', 'Scheduled', 'In Progress', 'Completed', 'Postponed', 'Cancelled'];
 const TYPES = ['Classroom', 'On-the-Job', 'Practical / Shop-floor', 'Online / Video', 'Workshop', 'External'];
@@ -62,8 +64,10 @@ async function attendance(plan, reload) {
   const asg = await listBy('trainingAssignments', 'planId', plan.id), att = new Map((await listBy('trainingAttendance', 'planId', plan.id)).map(a => [a.employeeId, a]));
   if (!asg.length) return toast('Assign employees to this training first', 'warning');
   const m = openModal(`Attendance – ${plan.title}`, `<div class="mb-2"><label class="form-label small">Session date</label><input type="date" id="at-d" class="form-control form-control-sm w-auto" value="${plan.actualDate || plan.plannedDate || today()}"></div>
-    <table class="table table-sm"><thead><tr><th>Present</th><th>Code</th><th>Employee</th><th>Status</th></tr></thead><tbody>${asg.map(a => `<tr><td><input type="checkbox" data-a="${a.id}" ${att.get(a.employeeId)?.present ? 'checked' : ''}></td><td>${esc(a.employeeCode)}</td><td>${esc(a.employeeName)}</td><td>${badge(a.status)}</td></tr>`).join('')}</tbody></table>`,
-    { size: 'lg', footer: '<button class="btn btn-light" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary" id="at-s">Save attendance</button>' });
+    <table class="table table-sm"><thead><tr><th>Present</th><th>Code</th><th>Employee</th><th>Status</th><th>Feedback rating</th></tr></thead><tbody>${asg.map(a => { const t = att.get(a.employeeId); return `<tr><td><input type="checkbox" data-a="${a.id}" ${t?.present ? 'checked' : ''}></td><td>${esc(a.employeeCode)}</td><td>${esc(a.employeeName)}</td><td>${badge(a.status)}</td><td>${t?.rating ? `<b>${t.rating}</b>${t.rating <= 2 ? ' <span class="badge text-bg-warning">retraining</span>' : ''}${t.via === 'QR' ? ' <i class="bi bi-qr-code" title="Signed by QR"></i>' : ''}` : '<span class="text-muted">–</span>'}</td></tr>`; }).join('')}</tbody></table>`,
+    { size: 'lg', footer: '<button class="btn btn-outline-dark me-auto" id="at-q"><i class="bi bi-qr-code"></i> QR for trainees</button><button class="btn btn-outline-secondary" id="at-p"><i class="bi bi-printer"></i> Print sheet (TRG-F-04)</button><button class="btn btn-light" data-bs-dismiss="modal">Close</button><button class="btn btn-primary" id="at-s">Save attendance</button>' });
+  $('#at-q', m.el).onclick = () => showAttQr(plan);
+  $('#at-p', m.el).onclick = () => printAttendanceSheet(plan, asg, att);
   $('#at-s', m.el).onclick = async () => {
     const date = $('#at-d', m.el).value, ops = [];
     asg.forEach(a => {

@@ -209,3 +209,5 @@ The in-app PDF reader fetches files from Firebase Storage, so the bucket must al
 - Deploy: `js` folder + `firebase deploy --only firestore:rules` (new collections trainingNeeds, externalFeedback, effectivenessSheets).
 
 - v2.7.14: daily reminders (e-mail) for pending external feedback (24 h) and effectiveness sheets (90 days). Deploy: `firebase deploy --only functions`. Configure under Notifications.
+
+- v2.7.15: attendance + feedback (rating 1-4) by QR scan (TRG-F-04). Planning → Attendance → "QR for trainees"; print the TRG-F-04 sheet. Deploy js + `firebase deploy --only functions`. Switch off with systemSettings/public.attendance=false.

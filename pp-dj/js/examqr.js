@@ -2,10 +2,11 @@
 import qrcode from './vendor/qrcode.js';
 import { openModal, esc, toast } from './ui.js';
 
-const KEY = 'dojo_exam', VKEY = 'dojo_verify';
+const KEY = 'dojo_exam', VKEY = 'dojo_verify', AKEY = 'dojo_att';
 /** clean base address (no query, no file name) – the same fixed address the app always uses */
 export const baseUrl = () => location.origin + location.pathname.replace(/[^/]*$/, '');
 export const examUrl = id => `${baseUrl()}?exam=${encodeURIComponent(id)}`;
+export const attUrl = id => `${baseUrl()}?att=${encodeURIComponent(id)}`;
 
 /** SVG markup of a QR code for any text */
 export function qrSvg(text, cell = 6) {
@@ -16,8 +17,9 @@ export function qrSvg(text, cell = 6) {
 /** Called once at start-up: remember ?exam=<id> from a scanned QR and remove it from the address bar */
 export function captureExamLink() {
   try {
-    const q = new URLSearchParams(location.search), id = q.get('exam'), vf = q.get('verify');
-    if (!id && !vf) return;
+    const q = new URLSearchParams(location.search), id = q.get('exam'), vf = q.get('verify'), at = q.get('att');
+    if (!id && !vf && !at) return;
+    if (at) sessionStorage.setItem(AKEY, at);
     if (id) sessionStorage.setItem(KEY, id);
     if (vf) sessionStorage.setItem(VKEY, vf);
     history.replaceState(null, '', location.pathname);
@@ -26,6 +28,8 @@ export function captureExamLink() {
 export const pendingExam = () => { try { return sessionStorage.getItem(KEY) || ''; } catch { return ''; } };
 export const pendingVerify = () => { try { return sessionStorage.getItem(VKEY) || ''; } catch { return ''; } };
 export const clearPendingVerify = () => { try { sessionStorage.removeItem(VKEY); } catch { } };
+export const pendingAtt = () => { try { return sessionStorage.getItem(AKEY) || ''; } catch { return ''; } };
+export const clearPendingAtt = () => { try { sessionStorage.removeItem(AKEY); } catch { } };
 export const clearPendingExam = () => { try { sessionStorage.removeItem(KEY); } catch { } };
 
 /** PNG poster (title + QR + instructions) drawn on a canvas, for download */
@@ -72,4 +76,15 @@ export function showExamQr(a) {
     w.document.write(`<html><head><title>${esc(a.title)}</title><style>body{font-family:sans-serif;text-align:center;padding:30px}h1{font-size:34px}h2{font-size:28px}svg{width:520px;height:520px}p{font-size:20px;color:#444}</style></head><body><h1>Scan to take your exam</h1><h2>${esc(a.title)}</h2>${svg}<p>1. Scan with your phone camera &nbsp; 2. Enter your employee code &nbsp; 3. Answer and Submit</p><p style="font-size:14px">${esc(url)}</p></body></html>`);
     w.document.close(); w.focus(); setTimeout(() => w.print(), 300);
   };
+}
+
+/** Modal for trainers: QR that trainees scan after the training to mark attendance and give feedback (TRG-F-04) */
+export function showAttQr(plan) {
+  const url = attUrl(plan.id), svg = qrSvg(url);
+  const { el } = openModal(`Attendance & feedback QR – ${plan.title}`, `<div class="text-center"><div class="mx-auto" style="max-width:320px">${svg}</div>
+    <div class="fw-semibold mt-2">${esc(plan.title)}</div><div class="text-muted small">Trainees scan after the training → enter employee code → give rating 1–4 → attendance and feedback are recorded.<br>Open from the training date until 2 days after it.</div>
+    <input class="form-control form-control-sm mt-2" readonly value="${esc(url)}"></div>`,
+    { size: 'md', footer: '<button class="btn btn-light me-auto" data-bs-dismiss="modal">Close</button><button class="btn btn-outline-secondary" id="aq-c">Copy link</button><button class="btn btn-primary" id="aq-p"><i class="bi bi-printer"></i> Print poster</button>' });
+  el.querySelector('#aq-c').onclick = () => navigator.clipboard?.writeText(url).then(() => toast('Link copied'));
+  el.querySelector('#aq-p').onclick = () => { const w = window.open('', '_blank'); if (!w) return toast('Allow pop-ups to print', 'error'); w.document.write(`<html><body style="font-family:Arial;text-align:center;padding:30px"><h1>Scan for attendance &amp; feedback</h1><h2>${esc(plan.title)}</h2><div style="width:420px;margin:20px auto">${svg}</div><p style="font-size:20px">1. Scan with your phone camera &nbsp; 2. Enter employee code &nbsp; 3. Give your rating (1–4) &nbsp; 4. Submit</p><p style="font-size:14px;color:#555">${esc(url)}</p></body></html>`); w.document.close(); w.print(); };
 }

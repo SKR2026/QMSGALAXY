@@ -188,3 +188,19 @@ export function printEffSheet(s) {
   <tr><td colspan="9"><b>5) Final Comments:</b><div style="min-height:45px">${esc(s.finalComments).replace(/\n/g, '<br>')}</div></td></tr>
   <tr class="c"><td colspan="3" class="s">${sg(s.traineeSign)}<br>Filled by (Trainee)</td><td colspan="3" class="s">${sg(s.hodSign)}<br>Apprd By (HOD)</td><td colspan="3" class="s">${sg(s.mrSign)}<br>Reviewed by (MR)</td></tr></table><p><small>TRG-F-21/04/220223/11</small></p>`);
 }
+
+/** TRG-F-04 Training – Attendance and Feedback sheet, filled from the recorded attendance (manual or QR) */
+export function printAttendanceSheet(plan, asg, att) {
+  const rec = asg.map(a => ({ a, t: att.get(a.employeeId) })), pres = rec.filter(r => r.t?.present), abs = rec.filter(r => !r.t?.present), pct = asg.length ? Math.round(1000 * pres.length / asg.length) / 10 : 0;
+  const cell = r => r ? `<td>${esc(r.a.employeeName)}</td><td>${esc(r.a.employeeCode)}</td><td>${esc(nm('departments', r.a.departmentId))}</td><td class="c">${r.t?.rating || ''}</td><td class="c">${r.t?.via === 'QR' ? 'QR ✔' : ''}</td>` : '<td>&nbsp;</td><td></td><td></td><td></td><td></td>';
+  const n = Math.max(40, Math.ceil(pres.length / 2) * 2), half = n / 2, rows = Array.from({ length: half }, (_, i) => `<tr><td>${i + 1})</td>${cell(pres[i])}<td>${i + 1 + half})</td>${cell(pres[i + half])}</tr>`).join('');
+  printDoc('TRG-F-04', `<h2>POLYPLASTICS</h2><h3>TRAINING – ATTENDANCE AND FEED BACK SHEET</h3>
+  <table style="margin-top:8px"><tr><td><b>Topic</b></td><td colspan="3">${esc(plan.title)}</td><td><b>Date:</b> ${esc(fmtDate(plan.actualDate || plan.plannedDate))}</td><td colspan="2"><b>Time:</b> ${esc(plan.timeFrom || '____')} to ${esc(plan.timeTo || '____')}</td></tr>
+  <tr><td><b>Faculty</b></td><td colspan="3">${esc(plan.trainerName)}</td><td><b>Total Plan:</b> ${asg.length}</td><td colspan="2"><b>Present:</b> ${pres.length}</td></tr>
+  <tr><td><b>% Presence</b></td><td colspan="3">[Present / Plan x 100] = ${pct}%</td><td>Faculty Signature</td><td colspan="2"></td></tr></table>
+  <table style="margin-top:6px;font-size:10px"><tr><th>S.No.</th><th>Name</th><th>Code</th><th>Dept.</th><th>Rating</th><th>Sign</th><th>S.No.</th><th>Name</th><th>Code</th><th>Dept.</th><th>Rating</th><th>Sign</th></tr>${rows}</table>
+  <p style="margin:6px 0 2px"><b>Absentees List</b></p><table style="font-size:10px"><tr><th>S.No.</th><th>Name</th><th>Code</th><th>Dept.</th><th>Rating</th><th>Description</th></tr>
+  ${[[4, 'Fully understand the content & can guide subordinates'], [3, 'Well understood, training will have effect on my work'], [2, 'Learn somehow, interested in retraining'], [1, 'Not understand the contents, retraining required']].map(([r, d], i) => `<tr><td>${abs[i] ? i + 1 : ''}</td><td>${esc(abs[i]?.a.employeeName)}</td><td>${esc(abs[i]?.a.employeeCode)}</td><td>${esc(nm('departments', abs[i]?.a.departmentId))}</td><td class="c">${r}</td><td>${d}</td></tr>`).join('')}</table>
+  ${abs.length > 4 ? `<p style="font-size:10px">More absentees: ${abs.slice(4).map(r => esc(r.a.employeeName) + ' (' + esc(r.a.employeeCode) + ')').join(', ')}</p>` : ''}
+  <p style="margin-top:24px;display:flex;justify-content:space-between"><span>&nbsp;&nbsp;/ &nbsp;/ &nbsp;&nbsp;&nbsp;&nbsp;Reviewed by:</span><span>Approved by:&nbsp;&nbsp;&nbsp; / &nbsp;/</span></p><p><small>TRG-F-04/04/010916/11</small></p>`);
+}
