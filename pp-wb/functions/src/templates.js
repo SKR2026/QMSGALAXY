@@ -65,8 +65,19 @@ export function overdueEmail(a, { orgName, appUrl, dateLabel, logoCid, sla }) {
   return shell({ accent: '#d92d20', accent2: '#f79009', icon: '⏰', title: 'Overdue case reminder', subtitle: `${dateLabel} · ${o.length} case${o.length > 1 ? 's need' : ' needs'} attention`, body, orgName, appUrl, cta: 'Review overdue cases', logoCid, footerNote: 'Reminder sent automatically by SecureReport until the cases are resolved.' });
 }
 
+export function newCaseEmail(cases, { total, high, orgName, appUrl, dateLabel, logoCid, receivedLabel }) {
+  const card = c => `<tr><td style="padding:8px 24px 0;"><table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="background:#ffffff;border:1px solid #e4e7ec;border-left:6px solid ${(SEV[c.severity] || SEV.medium)[0]};border-radius:16px;"><tr><td style="padding:16px 18px;${FONT}">
+    <div style="font-size:12px;letter-spacing:.07em;text-transform:uppercase;color:#98a2b3;font-weight:700;">Case</div>
+    <div style="font-size:20px;font-weight:800;color:#101828;margin:2px 0 10px;">${esc(c.id)}</div>
+    <div style="font-size:14px;color:#475467;line-height:1.8;">${esc(c.category)} · ${esc(c.plant)}<br><span style="color:#98a2b3;font-size:12px;">Received ${esc(receivedLabel(c.t))}</span></div>
+    <div style="margin-top:10px;">${sevPill(c.severity)} ${stPill(c.status)}</div></td></tr></table></td></tr>`;
+  const intro = `<tr><td style="padding:20px 28px 6px;${FONT}font-size:15px;line-height:1.7;color:#344054;">${total > 1 ? `<b>${total} new reports</b> have been submitted` : 'A <b>new report</b> has been submitted'} through SecureReport. Please open the portal to review ${total > 1 ? 'them' : 'it'} and decide the next step. For confidentiality, the report text and the reporter's identity are never sent by e-mail.</td></tr>`;
+  const more = total > cases.length ? `<tr><td style="padding:12px 28px 0;${FONT}font-size:13px;color:#667085;">…and ${total - cases.length} more. Open SecureReport to see all of them.</td></tr>` : '';
+  return shell({ accent: high ? '#dc2626' : '#1d4ed8', accent2: high ? '#f97316' : '#7c3aed', icon: '🚨', title: total > 1 ? `${total} new incident reports` : 'New incident reported', subtitle: dateLabel, body: intro + cases.map(card).join('') + more, orgName, appUrl, cta: 'Open SecureReport', logoCid, footerNote: 'Sent automatically as soon as a new report arrives.' });
+}
+
 export function testEmail({ orgName, appUrl, logoCid, dateLabel }) {
-  const body = `<tr><td style="padding:22px 28px 6px;${FONT}font-size:15px;line-height:1.7;color:#344054;">Gmail is connected. The <b>daily digest</b> and the <b>overdue reminders</b> will reach the Top Management recipients at the times you set in <i>Settings → Gmail &amp; Digest</i>.</td></tr>`;
+  const body = `<tr><td style="padding:22px 28px 6px;${FONT}font-size:15px;line-height:1.7;color:#344054;">Gmail is connected. A <b>new-incident alert</b> (within a few minutes of each report), the <b>daily digest</b> and the <b>overdue reminders</b> will reach the Top Management recipients at the times you set in <i>Settings → Gmail &amp; Digest</i>.</td></tr>`;
   return shell({ accent: '#067647', accent2: '#12b76a', icon: '✅', title: 'Test e-mail', subtitle: dateLabel, body, orgName, appUrl, cta: 'Open SecureReport', logoCid, footerNote: 'This is a test message.' });
 }
 

@@ -8,7 +8,7 @@ import { analyse, istDate, istHour } from '../src/digest.js';
 const mkDb = (docs = {}) => {
   const store = new Map(Object.entries(docs));
   const ref = p => ({ get: async () => ({ data: () => store.get(p), exists: store.has(p) }), set: async (d, o) => store.set(p, o?.merge ? { ...(store.get(p) || {}), ...d } : d) });
-  return { store, doc: ref, collection: c => ({ doc: id => ref(`${c}/${id}`), get: async () => ({ docs: [...store].filter(([k]) => k.startsWith(c + '/')).map(([k, d]) => ({ id: k.split('/')[1], data: () => d })) }) }) };
+  return { store, doc: ref, collection: c => { const q = (f = () => true) => ({ doc: id => ref(`${c}/${id}`), where: (field, op, val) => q(d => f(d) && d[field] >= val), get: async () => ({ docs: [...store].filter(([k, d]) => k.startsWith(c + '/') && f(d)).map(([k, d]) => ({ id: k.split('/')[1], data: () => d })) }) }); return q(); } };
 };
 const DAY = 86400000, T0 = Date.parse('2026-12-22T03:00:00Z');   // 08:30 IST on 22 Dec 2026
 const ago = d => new Date(T0 - d * DAY).toISOString();
@@ -111,4 +111,31 @@ test('disabled switches and missing recipients send nothing', async () => {
   const c = setup({ now: Date.parse('2026-12-22T04:35:00Z') }); await ready(c, { digest: { enabled: false }, overdue: { enabled: false } }); assert.deepEqual([(await c.svc.tick()).digest, (await c.svc.tick()).overdue], ['skipped', 'skipped']);
   const e = setup(); await e.svc.setPin({ pin: 'correct-horse' }); await e.svc.saveSettings({ pin: 'correct-horse', config: { senderEmail: 's@gmail.com' } }); await e.svc.savePassword({ pin: 'correct-horse', appPassword: 'abcdefghijklmnop' });
   await assert.rejects(e.svc.sendNow({ pin: 'correct-horse', kind: 'digest' }), /at least one Top Management/);
+});
+
+test('new-incident alert: first run ignores old reports, then one e-mail per new report batch, no identity, no repeats, retries after failure', async () => {
+  const db = mkDb(REPORTS), c = setup({ db, now: T0 }); await ready(c);
+  // 08:30 IST: WB-5 (1 h old) is older than 10 min -> baseline only
+  assert.equal((await c.svc.alertNew()).sent, 0); assert.equal(c.sent.length, 0);
+  // a new high report arrives 2 minutes later
+  c.setNow(T0 + 120000); db.store.set('wb_reports/WB-9', { id: 'WB-9', title: 'SECRET TITLE NINE', description: 'SECRET DESCRIPTION', empName: 'Reporter Name', category: 'Safety', plantName: 'Plant 3', severity: 'high', status: 'new', date: new Date(T0 + 60000).toISOString() });
+  let r = await c.svc.alertNew(); assert.equal(r.sent, 1); assert.equal(c.sent.length, 1);
+  const m = c.sent[0]; assert.match(m.subject, /New high incident reported – WB-9/); assert.deepEqual(m.to.split(', '), ['ceo@acme.com', 'cfo@acme.com']);
+  assert.match(m.html, /border-radius:26px/); assert.match(m.html, /WB-9/); assert.match(m.html, /Plant 3/); assert.doesNotMatch(m.html, /SECRET|Reporter Name|E77/);
+  assert.equal((await c.svc.alertNew()).sent, 0); assert.equal(c.sent.length, 1, 'no repeat');
+  // two more at once -> one e-mail; resolved one is not alerted
+  c.setNow(T0 + 600000); db.store.set('wb_reports/WB-10', { id: 'WB-10', category: 'HR', plantName: 'Plant 1', severity: 'low', status: 'new', date: new Date(T0 + 500000).toISOString() });
+  db.store.set('wb_reports/WB-11', { id: 'WB-11', category: 'HR', plantName: 'Plant 1', severity: 'medium', status: 'new', date: new Date(T0 + 510000).toISOString() }); db.store.set('wb_reports/WB-12', { id: 'WB-12', category: 'HR', plantName: 'P', severity: 'low', status: 'resolved', date: new Date(T0 + 520000).toISOString() });
+  r = await c.svc.alertNew(); assert.equal(r.sent, 2); assert.equal(c.sent.length, 2); assert.match(c.sent[1].subject, /2 new incident reports/);
+  // Gmail failure: recorded, not marked as sent, retried on the next tick
+  c.setNow(T0 + 900000); db.store.set('wb_reports/WB-13', { id: 'WB-13', category: 'HR', plantName: 'P', severity: 'low', status: 'new', date: new Date(T0 + 800000).toISOString() });
+  let fail = true; const svc2 = createService({ db, secrets: c.secrets, now: () => T0 + 900000, transportFactory: () => ({ verify: async () => {}, sendMail: async mm => { if (fail) throw new Error('smtp down'); c.sent.push(mm); } }) });
+  r = await svc2.alertNew(); assert.match(r.error, /smtp down/); assert.match((await svc2.status()).lastError, /smtp down/);
+  fail = false; r = await svc2.alertNew(); assert.equal(r.sent, 1); assert.equal((await svc2.status()).lastError, null); assert.ok((await svc2.status()).lastAlertAt);
+});
+
+test('new-incident alert can be switched off; sample alert uses the latest report', async () => {
+  const c = setup(); await ready(c, { newCase: { enabled: false } }); assert.equal((await c.svc.alertNew()).skipped, true);
+  const s = await c.svc.sendNow({ pin: 'correct-horse', kind: 'alert' }); assert.equal(s.sent, true); assert.match(c.sent.at(-1).subject, /^\[Sample\] 🚨 New low incident reported – WB-5/);
+  assert.equal((await setup({ db: mkDb({}) }).svc.status()).lastAlertAt, null);
 });

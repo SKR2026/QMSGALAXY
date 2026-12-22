@@ -25,3 +25,6 @@ export const mailSendNow = callable((s, d) => s.sendNow(d));
 
 // Cloud Scheduler job (created by this deploy): every hour at :00 IST. The service sends the digest / overdue reminder only at the hours set in the app.
 export const mailTick = onSchedule({ schedule: '0 * * * *', timeZone: 'Asia/Kolkata', retryCount: 0 }, async () => { console.log(JSON.stringify(await svc().tick())); });
+
+// Cloud Scheduler job (created by this deploy): every 5 minutes. Sends one alert e-mail for reports that arrived since the last check (switch in Settings → Gmail & Digest).
+export const mailAlertTick = onSchedule({ schedule: '*/5 * * * *', timeZone: 'Asia/Kolkata', retryCount: 0 }, async () => { console.log(JSON.stringify(await svc().alertNew())); });

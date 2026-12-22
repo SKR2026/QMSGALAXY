@@ -5,6 +5,7 @@ Cloud Functions for Firebase project **skr-task** (region asia-south1, Node.js 2
 | What | How |
 |---|---|
 | Sends mail | Gmail SMTP with a **16-letter App Password** (nodemailer, smtp.gmail.com:465) |
+| New incident alert | Cloud Scheduler job `mailAlertTick` runs **every 5 minutes**; one e-mail per batch of newly submitted reports (case number, category, plant, severity only). Reports older than 10 minutes when it first runs are treated as already known. Switch it off in the app |
 | Daily digest | Cloud Scheduler job `mailTick` runs **every hour (IST)**; the digest goes out at the hour set in the app, once a day |
 | Overdue reminder | Same job; sent at its own hour, every N days, only while cases are overdue |
 | Who gets it | The Top Management addresses saved in *Settings → Gmail & Digest* |
