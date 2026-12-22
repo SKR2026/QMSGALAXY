@@ -3572,8 +3572,10 @@ function saveAddTask(meetingId){
   persistTasks();
   fsWriteAllMeetingsAndTasks([], [newTask]);
   // Send grouped notification with deep-link
+  const _before = window._mailAccepted||0;
   sendGroupedTaskNotifications([newTask.id], 'assigned', m,
-    `New action item <strong>${title}</strong> has been assigned to you from meeting <strong>${m.no}</strong>.`);
+    `New action item <strong>${title}</strong> has been assigned to you from meeting <strong>${m.no}</strong>.`)
+    .then(()=>{ if((window._mailAccepted||0)===_before) showToast(`Task added, but NO email was sent to ${assigneeName}.`,'warn'); });
   const _atBtn=document.getElementById('at-save-btn');
   if(_atBtn){
     _atBtn.textContent='✓ Task Added!';
@@ -3585,7 +3587,7 @@ function saveAddTask(meetingId){
   setTimeout(()=>{
     closeModal();
     renderMeetings();
-    showToast(`Task added and ${assigneeName} notified.`,'ok');
+    showToast('Task added.','ok');
   },700);
 }
 
@@ -5562,10 +5564,10 @@ async function sendGroupedTaskNotifications(taskIds, context='assigned', meeting
     if(!user || !user.email || !user.email.includes('@')) continue;
     const subject = (ctxSubjects[context] || ctxSubjects.assigned)(tasks);
     const html    = buildTaskEmailHtml({ user, tasks, meeting, context, extraNote });
-    EMAIL_LOG.unshift({time:ts, to:user.email, subject, status: az?.msClientId ? 'sent' : 'simulated', trigger: context});
     if(az && az.msClientId && az.msTenantId && location.protocol !== 'file:'){
       await sendNotificationEmail(user.email, subject, html);
     } else {
+      EMAIL_LOG.unshift({time:ts, to:user.email, subject, status:'simulated', trigger: context});
       showToast(`📧 Digest queued for ${user.name} (${tasks.length} task${tasks.length>1?'s':''}). Connect Office 365 to send live.`,'info');
     }
   }
@@ -5681,6 +5683,7 @@ async function sendNotificationEmail(to, subject, html) {
     if(az.msToEmail && az.msToEmail !== to && az.msToEmail.includes('@')){
       await sendGraphMail(token, { toEmail: az.msToEmail, subject: '[CC] '+subject, htmlBody: html });
     }
+    window._mailAccepted = (window._mailAccepted||0) + 1;
     const recipients = [to, az.msToEmail!==to?az.msToEmail:null].filter(Boolean).join(', ');
     showToast('📧 Email sent to ' + recipients, 'ok');
     EMAIL_LOG.unshift({time:new Date().toISOString().slice(0,16).replace('T',' '),to:recipients,subject,status:'sent',trigger:'Notification'});
@@ -7493,7 +7496,9 @@ async function sendDigestNow(){
     ? `<strong>Note from admin:</strong> ${note}`
     : `This is an ad-hoc digest of your <strong>${filterLabel}</strong> as of ${new Date().toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'})}.`;
 
+  const _before = window._mailAccepted||0;
   await sendGroupedTaskNotifications(taskIds, 'reminder', null, extraNote);
+  const _sent = (window._mailAccepted||0) - _before;
 
   // Log to audit
   AUDIT_LOG.unshift({
@@ -7505,8 +7510,8 @@ async function sendDigestNow(){
   });
 
   if(btnEl){ btnEl.disabled=false; btnEl.textContent='📤 Send Digest Now'; }
-  if(statusEl) statusEl.textContent='✓ Sent at '+new Date().toLocaleTimeString();
-  showToast('Digest sent successfully.','ok');
+  if(statusEl) statusEl.textContent=_sent ? '✓ Sent at '+new Date().toLocaleTimeString() : '✗ No email sent';
+  showToast(_sent ? `Digest: ${_sent} email(s) accepted for sending.` : 'No email was sent.', _sent?'ok':'warn');
   previewDigest();
 }
 
@@ -9976,6 +9981,8 @@ async function _sendGmailReminder(to, subject, htmlBody, ruleId) {
       const err = await res.json().catch(()=>({ error: res.statusText }));
       throw new Error(err.error||res.statusText);
     }
+    window._mailAccepted = (window._mailAccepted||0) + 1;
+    showToast('📧 Gmail backend accepted mail for ' + recipients.join(', '),'ok');
     REMINDER_LOG.push({ time: new Date().toLocaleString('en-IN',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}), rule: ruleId, to: recipients.join(', '), status:'sent' });
     // Update lastSent
     const cfgW = gmailReminderCfg();
@@ -10227,12 +10234,15 @@ if (typeof sendGroupedTaskNotifications === 'function') {
 
     // Additionally: send via Gmail backend for immediate rules
     const cfg = gmailReminderCfg();
-    if (!cfg.enabled || !cfg.backendUrl) return result;
+    if (!cfg.enabled || !cfg.backendUrl) {
+      if (cfg.backendUrl) showToast('Gmail not used: "Enable Auto-Reminders" is switched off.','warn');
+      return result;
+    }
 
     const ruleMap = { assigned:'taskAssigned', escalation:'escalation', reminder:'upcoming3d' };
     const ruleId  = ruleMap[context] || 'taskAssigned';
     const rule    = cfg.rules[ruleId];
-    if (!rule?.enabled) return result;
+    if (!rule?.enabled) { showToast('Gmail not used: the "' + ruleId + '" rule is switched off.','warn'); return result; }
 
     const tasks = (typeof TASKS!=='undefined'?TASKS:[]).filter(t=>taskIds.includes(t.id));
     const users = typeof USERS!=='undefined'?USERS:[];
