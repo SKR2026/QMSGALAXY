@@ -515,6 +515,42 @@ exports.topMgmt = onCall(async req => {
   topCache.set(ck, { t: Date.now(), v: out }); return out;
 });
 
+// ---------------------------------------------------------------- Top Management: the SAME dashboard as the Super Admin, without signing in
+// The browser draws the Super Admin dashboard (js/modules/dashboard.js) from this snapshot. Personal data never leaves the server:
+// employee names/codes are replaced, contact/photo/comment fields and audit stamps are dropped. Switch: Master Settings → Public access → Top Management.
+const TM_COLS = { employees: 'employees', asg: 'trainingAssignments', plans: 'trainingPlans', skills: 'skillMatrices', comp: 'competencyRecords', rev: 'effectivenessReviews', def: 'defectLearning', mp: 'manpowerPlanning', abs: 'absenteeismRecords', attr: 'attritionRecords', vol: 'productionVolume' };
+const TM_REF = ['departments', 'sections', 'designations', 'trainingCategories', 'trainingModules'];
+const TM_EMP_KEEP = ['plantId', 'departmentId', 'sectionId', 'designationId', 'status', 'category', 'doj', 'empType', 'gender'];
+const TM_ASG_KEEP = ['plantId', 'employeeId', 'departmentId', 'type', 'status', 'dueDate', 'completedDate', 'categoryId', 'moduleId', 'moduleName', 'defectId', 'examId', 'ackAt', 'assessmentRequired', 'sectionId'];
+const TM_DROP = /^(created|updated|assessed|approved|reviewed|verified)(By|At)?$|By$|^(email|phone|mobile|photo|signature|comment|comments|remarks|note|notes|address|employeeName|employeeCode|trainer|trainerName|faculty|evidence|attachments?|url)$/i;
+const tmVal = v => (v && typeof v.toMillis === 'function' ? v.toMillis() : v);
+function tmClean(d, keep) {
+  const o = {}; for (const [k, v] of Object.entries(d)) { if (keep ? !(keep.includes(k) || k === 'id') : TM_DROP.test(k)) continue; if (v && typeof v === 'object' && !Array.isArray(v) && typeof v.toMillis !== 'function') { if (k === 'photo') continue; } o[k] = tmVal(v); }
+  return o;
+}
+let tmCache = null;
+exports.topMgmtDashboard = onCall({ timeoutSeconds: 120, memory: '1GiB' }, async () => {
+  if (!(await pubOn('topMgmt'))) throw deny('The Top Management view is switched off by the administrator');
+  if (tmCache && Date.now() - tmCache.t < 300000) return tmCache.v;
+  const all = async c => (await db.collection(c).get()).docs.map(x => ({ id: x.id, ...x.data() }));
+  const [plants, ...refs] = await Promise.all([all('plants'), ...TM_REF.map(all)]);
+  const out = { generatedAt: Date.now(), plants: plants.map(p => ({ id: p.id, name: p.name, code: p.code || '', active: p.active !== false })).sort((a, b) => String(a.name).localeCompare(String(b.name))) };
+  TM_REF.forEach((c, i) => { out[c] = refs[i].map(x => ({ id: x.id, name: x.name || '', plantId: x.plantId || 'ALL', departmentId: x.departmentId || '', active: x.active !== false, code: x.code || '' })); });
+  const sets = await Promise.all(Object.values(TM_COLS).map(all));
+  Object.keys(TM_COLS).forEach((k, i) => {
+    let rows = sets[i];
+    if (k === 'employees') rows = rows.map((e, n) => ({ ...tmClean(e, TM_EMP_KEEP), id: e.id, name: `Employee ${n + 1}`, code: '' }));
+    else if (k === 'asg') rows = rows.map(a => ({ ...tmClean(a, TM_ASG_KEEP), id: a.id, employeeName: '', employeeCode: '' }));
+    else rows = rows.map(r => ({ ...tmClean(r), id: r.id }));
+    out[k] = rows;
+  });
+  out.def = out.def.map(({ photo, ...d }) => d);
+  const st = async k => ((await db.doc('systemSettings/' + k).get()).data() || {});
+  const [gen, comp] = await Promise.all([st('general'), st('competency')]);
+  out.settings = { general: { fyStartMonth: gen.fyStartMonth, operatorKeyword: gen.operatorKeyword, newJoinerWindowDays: gen.newJoinerWindowDays, hiringLeadMonths: gen.hiringLeadMonths, effectivenessThresholdPct: gen.effectivenessThresholdPct }, competency: { levels: comp.levels || null } };
+  tmCache = { t: Date.now(), v: out }; return out;
+});
+
 // ---------------------------------------------------------------- attendance → absenteeism (Excel upload + API for the attendance software)
 const crypto = require('crypto');
 const sha = k => crypto.createHash('sha256').update(String(k)).digest('hex');

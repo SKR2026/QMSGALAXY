@@ -4,6 +4,7 @@ const here = new URL('.', import.meta.url).pathname;
 fs.writeFileSync(here + 'u_entry.js', "export { examFlow, topMgmtView } from '../js/public.js'; export const calls = globalThis.__calls;");
 await build({ entryPoints: [here + 'u_entry.js'], bundle: true, format: 'esm', platform: 'node', outfile: here + 'u_out.mjs', logLevel: 'error',
   plugins: [{ name: 's', setup(b) {
+    b.onResolve({ filter: /modules\/dashboard\.js$/ }, () => ({ path: 'x', external: true }));
     b.onResolve({ filter: /\/data\.js$/ }, () => ({ path: 'data-stub', namespace: 'stub' })); b.onResolve({ filter: /\/certpdf\.js$/ }, () => ({ path: 'cert-stub', namespace: 'stub' })); b.onResolve({ filter: /\/ui\.js$/ }, () => ({ path: 'ui-stub', namespace: 'stub' }));
     b.onLoad({ filter: /.*/, namespace: 'stub' }, a => ({ loader: 'js', contents: a.path === 'data-stub' ? 'export const callFn = (n, d) => globalThis.__fn(n, d);' : a.path === 'cert-stub' ? 'export const makeCertificate = c => { globalThis.__cert = c; };' : "export const esc = s => String(s ?? '').replace(/[&<>\"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;' }[c]));" }));
   } }] });
@@ -34,10 +35,5 @@ await T('submit → pass result, answer review, certificate button', async () =>
 });
 await T('timer end submits automatically', async () => {
   expiresAt = Date.now() + 700; log.length = 0; examFlow(root, { examId: 'X1', code: 'E001' }); await tick(); root.querySelector('#xs').click(); await tick(1400); assert.ok(log.some(l => l[0] === 'examSubmit')); assert.ok(root.textContent.includes('automatically'));
-});
-await T('Top Management: pills filter and re-query; plant table only for All Plants; no personal data', async () => {
-  await topMgmtView(root); assert.ok(root.textContent.includes('Completion %')); assert.ok(root.textContent.includes('Plant-wise')); assert.strictEqual(root.querySelectorAll('.fsep').length, 2);
-  root.querySelector('[data-g=plantId][data-v=P2]').click(); await tick(); const q = log.at(-1)[1]; assert.strictEqual(q.plantId, 'P2'); assert.ok(!root.textContent.includes('Plant-wise'));
-  root.querySelector('[data-g=month][data-v="3"]').click(); await tick(); assert.strictEqual(log.at(-1)[1].month, 3); root.querySelector('[data-g=year][data-v=ALL]').click(); await tick(); assert.strictEqual(log.at(-1)[1].year, 0);
 });
 fs.rmSync(here + 'u_entry.js'); fs.rmSync(here + 'u_out.mjs'); console.log(`${n} public UI tests passed`); process.exit(0);

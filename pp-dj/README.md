@@ -161,6 +161,7 @@ Competency Assessment → Assessments & Question Bank → QR icon on an MCQ asse
 - **Exam settings** (Assessments → edit): time limit, opens-at / closes-at (Indian time), show result, show answers after submit, allow certificate download, allow QR/link exam. Signed-in employees (My Training → Take assessment) use the same screens and settings.
 - **Top Management** tab on the login window: summary KPIs by plant / year / month with no sign-in and no personal data (`topMgmt` function).
 - **Switches**: Master Settings → Branding → *Public access* turns the no-sign-in exam and the Top Management tab on/off.
+- **Top Management tab (login window)** shows the *same dashboard as the Super Admin* – Corporate Overview, Training Status, DOJO Effectiveness Scorecard and Manpower Planning, with plant pills, FY/month filters and Excel/PDF export. It is drawn from one snapshot (`topMgmtDashboard` function, refreshed every 5 minutes) in which employee names and codes are replaced, contact/photo/audit fields are removed and the row-level drill-down lists are off. Test: `npm run test:topmgmt`.
 - **Delete user**: User Management → trash icon (Super Admin only; the employee record and history are kept).
 - After updating `functions/` and `firestore.rules`, deploy them (`firebase deploy --only functions,firestore --project skr-dj`).
 

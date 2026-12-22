@@ -12,8 +12,8 @@ let wired = false;
 export function openPublic(kind, { examId } = {}) {
   $('#boot')?.classList.add('d-none'); $('#app').classList.add('d-none'); $('#login-view').classList.add('d-none'); $('#public-view').classList.remove('d-none');
   applyLogo(cachedLogo()); fetchLogo().then(applyLogo);
-  const body = $('#pub-body'), back = $('#pub-back'); back.classList.toggle('d-none', kind !== 'topmgmt');
-  back.onclick = () => { $('#public-view').classList.add('d-none'); showLogin(); };
+  const body = $('#pub-body'), back = $('#pub-back'); back.classList.toggle('d-none', kind !== 'topmgmt'); body.classList.toggle('wide', kind === 'topmgmt');
+  back.onclick = () => { $('#public-view').classList.add('d-none'); import('./modules/dashboard.js').then(m => m.leavePublic()).catch(() => { }); body.innerHTML = ''; showLogin(); };
   if (kind === 'exam') { $('#pub-title').textContent = 'Online exam'; examFlow(body, { examId, onFinish: () => { clearPendingExam(); location.reload(); } }); }
   else if (kind === 'att') { $('#pub-title').textContent = 'Training attendance & feedback'; attFlow(body, { planId: examId, onFinish: () => { clearPendingAtt(); location.reload(); } }); }
   else if (kind === 'verify') { $('#pub-title').textContent = 'Certificate verification'; verifyView(body, examId, () => { clearPendingVerify(); location.reload(); }); }

@@ -1,15 +1,17 @@
 // DOJO 2.0 Management Dashboards – all figures computed live from Firestore (onSnapshot), no dummy data
-import { state, ref, isSuper, activePlant, nm, plantName, role, competencyScale, opLevelLabel } from '../state.js';
+import { state, ref, isSuper, activePlant, nm, plantName, role, competencyScale, opLevelLabel, indexRef } from '../state.js';
 import { subscribe, general } from '../data.js';
 import { where } from '../fb.js';
-import { $, esc, drill, badge, fmtDate } from '../ui.js';
+import { $, esc, drill as uiDrill, badge, fmtDate } from '../ui.js';
 import { MONTHS, mkey, today, pct, sum, fyKeysOf, fyOfKey, currentFY, fyLabel, inFY as inFYc, linearForecast, hiringPlan, isOpen, isOverdue, isPending, completionPct, groupBy, skillCells, defectImplemented } from '../calc.js';
 import { workbook } from '../exporter.js';
 
 const C = { navy: '#0b3c6f', blue: '#2f80ed', light: '#8ec5ff', grey: '#9aa5b1', green: '#27ae60', orange: '#f2994a', red: '#eb5757', pale: '#dbe7f5' };
 const PAL = [C.navy, C.blue, C.light, C.grey, C.green, C.orange, C.red, '#56ccf2', '#6b7a90', '#b8c4d4'];
-const charts = {}; let exportSheets = [], D = null, tab = 'overview', timer = null, root = null;
+const charts = {}; let exportSheets = [], D = null, tab = 'overview', timer = null, root = null, PUB = null;
 export const destroy = () => { Object.values(charts).forEach(c => c.destroy()); for (const k in charts) delete charts[k]; clearTimeout(timer); };
+// Top Management (no sign-in) sees the very same dashboard; row-level drill-down lists are switched off there (no personal data)
+const drill = (...a) => { if (!PUB) uiDrill(...a); };
 
 // financial-year basis (April–March by default; Master → System rules). `fy` = calendar year in which the FY starts.
 let fy = 0, fmon = 'ALL';
@@ -43,6 +45,7 @@ export async function render(el) {
   $('#fy', root).onchange = e => { fy = Number(e.target.value); draw(); }; $('#fm', root).onchange = e => { fmon = e.target.value; draw(); };
   $('#xl', root).onclick = excel; $('#pf', root).onclick = pdf;
   $('#dbody', root).onclick = e => { const k = e.target.closest('[data-kpi]'); if (k) drillKpi(k.dataset.kpi); };
+  if (PUB) { loadPub(); return draw(); }
   const upd = key => rows => { D[key] = rows; clearTimeout(timer); timer = setTimeout(draw, 200); };
   const sub = { employees: 'employees', asg: 'trainingAssignments', plans: 'trainingPlans', comp: 'competencyRecords', rev: 'effectivenessReviews', def: 'defectLearning', mp: 'manpowerPlanning', abs: 'absenteeismRecords', attr: 'attritionRecords', vol: 'productionVolume' };
   for (const [k, c] of Object.entries(sub)) subscribe(c, [], upd(k));
@@ -50,6 +53,26 @@ export async function render(el) {
   if (!(isSuper() && !activePlant())) subscribe('skillMatrices', [where('plantId', '==', 'ALL')], upd('skillsA'), { scoped: false });
   draw();
 }
+
+// ---------- Top Management (public) mode: same screens, data comes from one sanitised snapshot ----------
+const PUB_MAP = { employees: 'employees', asg: 'asg', plans: 'plans', comp: 'comp', rev: 'rev', def: 'def', mp: 'mp', abs: 'abs', attr: 'attr', vol: 'vol' };
+function loadPub() {
+  const p = activePlant(), pick = rows => (p ? rows.filter(x => x.plantId === p) : rows);
+  for (const [k, c] of Object.entries(PUB_MAP)) D[k] = pick(PUB[c] || []);
+  D.skillsP = pick(PUB.skills || []); D.skillsA = p ? (PUB.skills || []).filter(x => x.plantId === 'ALL') : [];
+}
+/** Draws the Super Admin dashboard inside `el` for the sign-in-free Top Management view. snap = result of the topMgmtDashboard function. */
+export async function renderPublic(el, snap) {
+  PUB = snap; ref.plants = snap.plants; for (const k of ['departments', 'sections', 'designations', 'trainingCategories', 'trainingModules']) ref[k] = snap[k] || []; ref.masters = []; indexRef();
+  state.settings = { general: snap.settings?.general || {}, competency: snap.settings?.competency || {}, notifications: {} };
+  state.profile = { role: 'superAdmin', name: 'Top Management' }; state.plantFilter = 'ALL';
+  const pills = () => `<div class="filter-bar tm-bar mb-3 no-print"><div class="fgroup"><span class="flabel"><i class="bi bi-building"></i></span>${[['ALL', 'All Plants'], ...snap.plants.filter(p => p.active).map(p => [p.id, p.name])].map(([id, l]) => `<button type="button" class="fpill ${state.plantFilter === id ? 'on' : ''}" data-pl="${esc(id)}">${esc(l)}</button>`).join('')}</div></div>`;
+  el.innerHTML = `<div id="tmplants">${pills()}</div><div id="tmdash"></div>`;
+  $('#tmplants', el).onclick = e => { const b = e.target.closest('[data-pl]'); if (!b) return; state.plantFilter = b.dataset.pl; $('#tmplants', el).innerHTML = pills(); loadPub(); draw(); };
+  await render($('#tmdash', el));
+}
+/** Leaving the public view: forget the borrowed Super Admin look so nothing leaks into a later sign-in */
+export function leavePublic() { destroy(); PUB = null; root = null; state.profile = null; state.plantFilter = 'ALL'; }
 
 // ---------- shared calculations ----------
 const g = () => general();
@@ -204,7 +227,7 @@ function scorecard(body, c) {
   const elapsed = Math.max(1, c.ks.filter(k => k <= today().slice(0, 7)).length), mapRows = type => {
     const by = new Map(); let unmapped = 0;
     yrDef.filter(d => d.manRelated && d.defectType === type).forEach(d => { if (!(d.employeeIds || []).length) { unmapped += qtyOf(d); return; } d.employeeIds.forEach(id => { const o = by.get(id) || { id, qty: 0, areas: new Map() }; o.qty += qtyOf(d); const a = d.process || nm('departments', d.departmentId) || '–'; o.areas.set(a, (o.areas.get(a) || 0) + qtyOf(d)); by.set(id, o); }); });
-    const rows = [...by.values()].sort((a, b) => b.qty - a.qty).slice(0, 5).map(o => { const e = c.empById.get(o.id); return { name: e ? `${e.name} (${e.code})` : o.id, area: [...o.areas.entries()].sort((a, b) => b[1] - a[1])[0][0], avg: Math.round(10 * o.qty / elapsed) / 10, total: o.qty }; });
+    const rows = [...by.values()].sort((a, b) => b.qty - a.qty).slice(0, 5).map(o => { const e = c.empById.get(o.id); return { name: e ? `${e.name}${e.code ? ` (${e.code})` : ''}` : o.id, area: [...o.areas.entries()].sort((a, b) => b[1] - a[1])[0][0], avg: Math.round(10 * o.qty / elapsed) / 10, total: o.qty }; });
     return { rows, unmapped };
   };
   const dmAll = { 'Customer Defect': mapRows('Customer Defect'), 'Internal Rejection': mapRows('Internal Rejection') };

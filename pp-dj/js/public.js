@@ -89,36 +89,15 @@ export function examFlow(root, { examId, code = '', onFinish }) {
 }
 
 // =========================================================== TOP MANAGEMENT
-const num = v => (v ?? 0).toLocaleString('en-IN');
+// The same dashboard the Super Admin sees (four tabs, plant pills, FY / month filters, Excel / PDF), drawn from one sanitised snapshot.
+// Employee names/codes are replaced and row-level drill-down lists are off, so no personal data is shown.
 export async function topMgmtView(root) {
-  const cy = new Date().getFullYear(), S = { plantId: 'ALL', year: cy, month: 'ALL' }; let plants = [];
-  const years = []; for (let y = cy + 1; y >= cy - 4; y--) years.push(y);
-  const pill = (g, v, l, on) => `<button type="button" class="fpill ${on ? 'on' : ''}" data-g="${g}" data-v="${esc(String(v))}">${esc(l)}</button>`, sep = '<span class="fsep"></span>';
-  const bar = () => `<div class="filter-bar tm-bar"><div class="fgroup"><span class="flabel"><i class="bi bi-building"></i></span>${pill('plantId', 'ALL', 'All Plants', S.plantId === 'ALL')}${plants.map(p => pill('plantId', p.id, p.name, S.plantId === p.id)).join('')}</div>${sep}
-    <div class="fgroup"><span class="flabel"><i class="bi bi-calendar3"></i></span>${pill('year', 'ALL', 'All', S.year === 'ALL')}${years.map(y => pill('year', y, y, S.year === y)).join('')}</div>${sep}
-    <div class="fgroup">${pill('month', 'ALL', 'All', S.month === 'ALL')}${MONTHS.map((m, i) => pill('month', i + 1, m, S.month === i + 1)).join('')}</div></div>`;
-  const card = (l, v, cls = '', sub = '') => `<div class="col-6 col-md-4 col-xl-3"><div class="kpi ${cls}"><div class="v">${v}</div><div class="l">${esc(l)}</div>${sub ? `<div class="small text-muted">${sub}</div>` : ''}</div></div>`;
-  const trend = (r, ty) => { const W = 640, H = 180, bw = W / 12; return `<svg viewBox="0 0 ${W} ${H + 24}" class="w-100" role="img" aria-label="Monthly completion %">${r.map((m, i) => { const h = Math.round((m.pct / 100) * H), x = i * bw + 8; return `<g><rect x="${x}" y="${H - h}" width="${bw - 16}" height="${Math.max(h, 1)}" rx="3" fill="${m.pct >= 80 ? '#2e9d5b' : m.pct >= 50 ? '#e0a800' : '#d9534f'}" opacity="${m.assigned ? 1 : .25}"><title>${MONTHS[i]} ${ty}: ${m.completed}/${m.assigned} completed (${m.pct}%)</title></rect>
-      <text x="${x + (bw - 16) / 2}" y="${H + 16}" text-anchor="middle" font-size="12" fill="#6b7a90">${MONTHS[i]}</text>${m.assigned ? `<text x="${x + (bw - 16) / 2}" y="${H - h - 4}" text-anchor="middle" font-size="11" fill="#3a4a63">${m.pct}%</text>` : ''}</g>`; }).join('')}</svg>`; };
-  async function load() {
-    const box = root.querySelector('#tmb'); box.innerHTML = '<div class="text-center py-5"><div class="spinner-border text-primary"></div></div>';
-    try {
-      const d = await callFn('topMgmt', { plantId: S.plantId, year: S.year === 'ALL' ? 0 : S.year, month: S.month === 'ALL' ? 0 : S.month }), k = d.kpi;
-      if (!plants.length) { plants = d.plants; root.querySelector('#tmbar').innerHTML = bar(); }
-      box.innerHTML = `<div class="row g-3 mb-3">${card('Active employees', num(k.employees))}${card('Trainings assigned', num(k.assigned))}${card('Completed', num(k.completed), 'good')}${card('Completion %', k.completionPct + '%', k.completionPct >= 80 ? 'good' : k.completionPct >= 50 ? 'warn' : 'bad')}
-        ${card('Pending', num(k.pending), 'warn')}${card('Overdue', num(k.overdue), k.overdue ? 'bad' : 'good')}${card('Employees trained', num(k.trained))}${card('Certificates issued', num(k.certificates))}
-        ${card('Assessments taken', num(k.assessments), '', `Pass rate ${k.passRate}%`)}${card('Average score', k.avgScore + '%')}${card('Training plan adherence', k.plansPct + '%', '', `${k.plansDone} of ${k.plansPlanned} sessions held`)}${card('Training effectiveness', k.effectivePct + '%', '', `${k.reviews} review(s)`)}</div>
-        <div class="panel mb-3"><h6>Monthly completion % – ${d.trendYear}</h6>${trend(d.trend, d.trendYear)}</div>
-        ${d.byPlant.length ? `<div class="panel"><h6>Plant-wise</h6><div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr><th>Plant</th><th class="text-end">Employees</th><th class="text-end">Assigned</th><th class="text-end">Completed</th><th class="text-end">Completion %</th><th class="text-end">Overdue</th><th class="text-end">Avg score</th><th class="text-end">Certificates</th></tr></thead><tbody>${d.byPlant.map(p => `<tr><td>${esc(p.name)}</td><td class="text-end">${num(p.employees)}</td><td class="text-end">${num(p.assigned)}</td><td class="text-end">${num(p.completed)}</td><td class="text-end fw-semibold">${p.completionPct}%</td><td class="text-end ${p.overdue ? 'text-danger' : ''}">${num(p.overdue)}</td><td class="text-end">${p.avgScore}%</td><td class="text-end">${num(p.certificates)}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
-        <div class="small text-muted mt-2">Updated ${new Date(d.generatedAt).toLocaleString('en-IN')} · summary figures only, no personal data.</div>`;
-    } catch (e) { box.innerHTML = err(e.message); }
-  }
-  root.innerHTML = `<div id="tmbar">${bar()}</div><div id="tmb" class="mt-3"></div>`;
-  root.querySelector('#tmbar').onclick = e => {
-    const b = e.target.closest('.fpill'); if (!b) return; const { g, v } = b.dataset;
-    S[g] = g === 'plantId' ? v : v === 'ALL' ? 'ALL' : Number(v); root.querySelector('#tmbar').innerHTML = bar(); load();
-  };
-  await load();
+  root.innerHTML = '<div class="text-center py-5"><div class="spinner-border text-primary"></div><div class="text-muted small mt-2">Loading the dashboard…</div></div>';
+  try {
+    const [snap, mod] = await Promise.all([callFn('topMgmtDashboard', {}), import('./modules/dashboard.js')]);
+    await mod.renderPublic(root, snap);
+    root.insertAdjacentHTML('beforeend', `<div class="small text-muted mt-2 no-print">Snapshot ${new Date(snap.generatedAt).toLocaleString('en-IN')} (refreshes every 5 minutes) · same figures as the Super Admin dashboard · no personal data.</div>`);
+  } catch (e) { root.innerHTML = err(e.message); }
 }
 
 // =========================================================== CERTIFICATE VERIFY (QR on the certificate)
