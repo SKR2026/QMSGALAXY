@@ -40,7 +40,7 @@ export function createService({ db, secrets, now = () => Date.now(), transportFa
   // ---- Mail PIN (scrypt). Protects every change. Without a PIN nothing can be changed. 5 wrong tries lock the panel for 15 minutes.
   const scrypt = (pin, salt) => new Promise((res, rej) => crypto.scrypt(String(pin), salt, 32, (e, k) => (e ? rej(e) : res(k))));
   async function authorise(pin) {
-    const raw = await secrets.get(SECRET_PIN); if (!raw) throw pre('Create the Mail PIN first (Settings → Gmail & Digest).');
+    const raw = await secrets.get(SECRET_PIN); if (!raw) throw pre('Link your login password first (Settings → Gmail & Digest).');
     const g = (await guardRef().get()).data() || {}; if (g.lockUntil && g.lockUntil > now()) throw denied(`Too many wrong PIN attempts. Try again in ${Math.ceil((g.lockUntil - now()) / 60000)} minute(s).`);
     const { salt, hash } = JSON.parse(raw); const got = await scrypt(pin || '', Buffer.from(salt, 'hex'));
     if (crypto.timingSafeEqual(got, Buffer.from(hash, 'hex'))) { if (g.fails) await guardRef().set({ fails: 0, lockUntil: 0 }); return; }
@@ -74,7 +74,7 @@ export function createService({ db, secrets, now = () => Date.now(), transportFa
       return { pinSet: !!pin, passwordSet: !!pass, configured: !!(pass && cfg.senderEmail && cfg.recipients.length), lastDigestDate: st.lastDigestDate || null, lastOverdueDate: st.lastOverdueDate || null, lastError: st.lastError || null };
     },
     async setPin({ pin, currentPin }) {
-      if (typeof pin !== 'string' || pin.length < 6 || pin.length > 40) throw bad('The Mail PIN must be 6 to 40 characters');
+      if (typeof pin !== 'string' || pin.length < 6 || pin.length > 128) throw bad('The unlock secret must be 6 to 128 characters');
       if (await secrets.get(SECRET_PIN)) await authorise(currentPin);
       await secrets.set(SECRET_PIN, await hashPin(pin)); return { ok: true };
     },

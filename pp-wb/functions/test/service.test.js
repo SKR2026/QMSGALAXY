@@ -38,9 +38,9 @@ test('IST helpers and analysis: SLA by severity decides what is overdue', () => 
   assert.deepEqual(a.openBySeverity, { high: 1, medium: 1, low: 2 }); assert.equal(a.byPlant[0][0], 'Plant 1');
 });
 
-test('Mail PIN: required, 6+ chars, locks after 5 wrong tries, current PIN needed to change it', async () => {
-  const c = setup(); await assert.rejects(c.svc.load({ pin: 'x' }), /Create the Mail PIN first/);
-  await assert.rejects(c.svc.setPin({ pin: '123' }), /6 to 40/); await c.svc.setPin({ pin: 'correct-horse' });
+test('Unlock secret (hash of the Super Admin login password): required, 6+ chars, locks after 5 wrong tries, current PIN needed to change it', async () => {
+  const c = setup(); await assert.rejects(c.svc.load({ pin: 'x' }), /Link your login password first/);
+  await assert.rejects(c.svc.setPin({ pin: '123' }), /6 to 128/); await c.svc.setPin({ pin: 'correct-horse' });
   assert.ok(!(c.secrets.m.get(SECRET_PIN) || '').includes('correct-horse'), 'PIN is stored hashed');
   for (let i = 0; i < 4; i++) await assert.rejects(c.svc.load({ pin: 'wrong' }), /Wrong PIN/);
   await assert.rejects(c.svc.load({ pin: 'wrong' }), /Locked for 15 minutes/);
