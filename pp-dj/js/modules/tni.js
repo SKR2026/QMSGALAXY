@@ -4,11 +4,22 @@ import { state, role, opts, nm, mod, ref, activePlant, myPlant, canWrite, isSupe
 import { list, save, batchWrite, remove } from '../data.js';
 import { $, esc, toast, badge, fmtDate, tableView, btn, spinner, openForm, confirmBox } from '../ui.js';
 import { today, addDays } from '../calc.js';
+import { bulkUpload, downloadTemplate } from '../bulk.js';
 
 const PRIO = ['High', 'Medium', 'Low'], TYPES = ['Internal', 'External'];
 const slug = t => String(t).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
 const keyOf = (moduleId, custom) => moduleId || 'custom:' + slug(custom);
 let tab = 'topic', dept = '';
+
+const HEAD = ['Employee Code', 'Training Topic', 'Priority', 'Training Type', 'Needed By', 'Reason'];
+/** yyyy-mm-dd or dd-mm-yyyy (also with / or .) → yyyy-mm-dd; blank → fallback; anything else → '' */
+export function sheetDate(v, fallback) {
+  const s = String(v ?? '').trim(); if (!s) return fallback;
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/), y, mo, d;
+  if (m) [, y, mo, d] = m; else if ((m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/))) [, d, mo, y] = m; else return '';
+  const iso = `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`, x = new Date(iso + 'T00:00:00Z');
+  return !isNaN(x) && x.toISOString().slice(0, 10) === iso ? iso : '';
+}
 
 export async function render(root) {
   const plant = activePlant() || myPlant();
@@ -25,10 +36,12 @@ export async function render(root) {
     const N = needs.filter(n => n.departmentId === dept);
     const open = N.filter(n => n.status === 'Identified').length;
     root.innerHTML = `<div class="d-flex flex-wrap align-items-center gap-2 mb-3"><h5 class="mb-0 me-auto"><i class="bi bi-bullseye"></i> Training Need Identification</h5>
-      <label class="small text-muted">Department</label><select id="dp" class="form-select form-select-sm w-auto" ${own ? 'disabled' : ''}>${depts.map(d => `<option value="${d.v}" ${d.v === dept ? 'selected' : ''}>${esc(d.l)}</option>`).join('')}</select></div>
+      ${write ? '<button class="btn btn-sm btn-outline-secondary" id="tpl" title="Download Excel template"><i class="bi bi-download"></i> Template</button><button class="btn btn-sm btn-outline-primary" id="blk"><i class="bi bi-upload"></i> Bulk upload</button>' : ''}<label class="small text-muted">Department</label><select id="dp" class="form-select form-select-sm w-auto" ${own ? 'disabled' : ''}>${depts.map(d => `<option value="${d.v}" ${d.v === dept ? 'selected' : ''}>${esc(d.l)}</option>`).join('')}</select></div>
       <div class="row g-2 mb-3">${[['Employees', E.length], ['Needs identified', open], ['Planned', N.filter(n => n.status === 'Planned').length], ['High priority open', N.filter(n => n.status === 'Identified' && n.priority === 'High').length]].map(([l, v]) => `<div class="col-6 col-md-3"><div class="kpi"><div class="v">${v}</div><div class="l">${l}</div></div></div>`).join('')}</div>
       <ul class="nav nav-pills mb-3" id="tt">${[['topic', 'By training topic'], ['emp', 'By employee'], ['list', `Identified needs (${N.length})`]].map(([k, l]) => `<li class="nav-item"><a href="#" class="nav-link ${k === tab ? 'active' : ''}" data-t="${k}">${l}</a></li>`).join('')}</ul><div id="tp"></div>`;
     $('#dp', root).onchange = e => { dept = e.target.value; draw(); };
+    $('#tpl', root)?.addEventListener('click', () => downloadTemplate('training_needs', HEAD, sample()));
+    $('#blk', root)?.addEventListener('click', bulk);
     $('#tt', root).onclick = e => { const a = e.target.closest('[data-t]'); if (a) { e.preventDefault(); tab = a.dataset.t; draw(); } };
     ({ topic: byTopic, emp: byEmp, list: listing })[tab]($('#tp', root), E, N);
   };
@@ -45,6 +58,38 @@ export async function render(root) {
     const c = { priority: $('#pr', pane).value, trainingType: $('#ty', pane).value, targetDate: $('#td', pane).value, reason: $('#rs', pane).value.trim() };
     const ops = items.map(({ emp, moduleId, topic }) => ({ col: 'trainingNeeds', id: `${emp.id}__${keyOf(moduleId, topic)}`.replace(/[\/]/g, '_'), data: { plantId: emp.plantId, departmentId: emp.departmentId, employeeId: emp.id, employeeCode: emp.code, employeeName: emp.name, topicKey: keyOf(moduleId, topic), moduleId: moduleId || '', topic, ...c, status: 'Identified', identifiedBy: state.user?.uid || '', identifiedByName: state.profile?.name || state.profile?.email || '', identifiedDate: today() }, merge: true }));
     await batchWrite(ops); toast(`${ops.length} training need(s) recorded`); reload();
+  }
+  // ----- bulk upload from Excel: one row = one employee + one topic
+  const sample = () => emps.filter(e => e.departmentId === dept && (e.status || 'Active') === 'Active').slice(0, 1).map(e => [e.code, mods[0]?.name || 'Topic name', 'Medium', 'Internal', addDays(today(), 60), 'e.g. new machine']);
+  function bulk() {
+    bulkUpload({
+      title: 'training needs', name: 'training_needs', head: HEAD, optionalCols: HEAD.slice(2), sample: sample(),
+      help: `One row per employee and topic. <b>Employee Code</b> and <b>Training Topic</b> are required; Priority (High / Medium / Low), Training Type (Internal / External), Needed By (yyyy-mm-dd or dd-mm-yyyy) and Reason are optional. A topic that is not in the module list is added as an “other” topic.${own ? ' Only employees of your department are accepted.' : ''}`,
+      parse: rows => {
+        const seen = new Set();
+        return rows.map(row => {
+          const v = k => String(row[k] ?? '').trim(), errs = [], code = v('Employee Code').toUpperCase(), typed = v('Training Topic');
+          const emp = emps.find(e => e.plantId === plant && String(e.code).toUpperCase() === code);
+          if (!code) errs.push('Employee Code is required'); else if (!emp) errs.push(`Employee ${code} not found in this plant`);
+          else if ((emp.status || 'Active') !== 'Active') errs.push('Employee is not active'); else if (own && emp.departmentId !== own) errs.push('Employee is not in your department');
+          if (!typed) errs.push('Training Topic is required');
+          const found = mods.find(x => x.name.trim().toLowerCase() === typed.toLowerCase()), moduleId = found?.id || '', topic = found?.name || typed;
+          const pick = (list, k, def) => { if (!v(k)) return def; const x = list.find(y => y.toLowerCase() === v(k).toLowerCase()); if (!x) errs.push(`${k} must be ${list.join(' / ')}`); return x; };
+          const priority = pick(PRIO, 'Priority', 'Medium'), trainingType = pick(TYPES, 'Training Type', 'Internal'), targetDate = sheetDate(row['Needed By'], addDays(today(), 60));
+          if (!targetDate) errs.push('Needed By is not a valid date (use yyyy-mm-dd)');
+          let op = null;
+          if (emp && typed) {
+            const key = keyOf(moduleId, topic), id = `${emp.id}__${key}`.replace(/[\/]/g, '_');
+            const s = state_(emp, key, needs);
+            if (seen.has(id)) errs.push('Repeated in this file'); else if (s) errs.push(`Already ${s.toLowerCase()}`);
+            seen.add(id);
+            op = { col: 'trainingNeeds', id, merge: true, data: { plantId: emp.plantId, departmentId: emp.departmentId, employeeId: emp.id, employeeCode: emp.code, employeeName: emp.name, topicKey: key, moduleId, topic, priority, trainingType, targetDate, reason: v('Reason'), status: 'Identified', identifiedBy: state.user?.uid || '', identifiedByName: state.profile?.name || state.profile?.email || '', identifiedDate: today() } };
+          }
+          return { label: `${code} – ${topic || '?'}${moduleId || !typed ? '' : ' (other topic)'}${targetDate ? ` · by ${fmtDate(targetDate)}` : ''}`, errs, op };
+        });
+      },
+      doneMsg: c => `${c} training need(s) recorded`, onDone: () => { tab = 'list'; reload(); }
+    });
   }
   // ----- topic-wise: choose topic → department employees open for selection
   function byTopic(pane, E, N) {

@@ -1,10 +1,10 @@
 // Training effectiveness: pre/post comparison across competency, defects, rejection, errors, safety, job performance
 import { crudPage, plantField, plantCol } from '../crud.js';
-import { ref, opts, canWrite, activePlant, myPlant, isSuper, nm } from '../state.js';
+import { ref, opts, canWrite, activePlant, myPlant, isSuper, nm, headDept } from '../state.js';
 import { list, getOne, general } from '../data.js';
 import { $, esc, toast, badge, fmtDate, openForm, tableView, btn } from '../ui.js';
 import { save, batchWrite, listBy } from '../data.js';
-import { openExtFeedback, openEffSheet, printExtFeedback, printEffSheet, pendingExternal, feedbackState, feedbackDeadline, dtLabel, sheetDue, sheetState, sheetLate, avgScore, employeeByCode, empFields, addDaysISO, EFF_DAYS } from '../lib/trg.js';
+import { openExtFeedback, openEffSheet, printExtFeedback, printEffSheet, pendingExternal, furtherCell, feedbackState, feedbackDeadline, dtLabel, sheetDue, sheetState, sheetLate, avgScore, employeeByCode, empFields, addDaysISO, EFF_DAYS } from '../lib/trg.js';
 import { state } from '../state.js';
 import { EFF_AREAS, improvement, effectivenessVerdict, today, addDays } from '../calc.js';
 
@@ -51,21 +51,21 @@ async function renderMetrics(root) {
     filters: [{ key: 'verdict', label: 'Verdict', options: ['Effective', 'Partially Effective', 'Not Effective', 'Not Measured'] }],
     beforeSave: async d => {
       const plant = P(d); d.plantId = isSuper() ? d.plantId : myPlant();
-      if (d.employeeCode) { const e = await getOne('employees', `${d.plantId}__${String(d.employeeCode).toUpperCase()}`); if (!e) throw new Error('Employee code not found in this plant.'); Object.assign(d, { employeeId: e.id, employeeName: e.name, departmentId: e.departmentId, employeeCode: e.code }); }
+      if (d.employeeCode) { const e = await getOne('employees', `${d.plantId}__${String(d.employeeCode).toUpperCase()}`); if (!e) throw new Error('Employee code not found in this plant.'); if (headDept() && e.departmentId !== headDept()) throw new Error('This employee is not in your department.'); Object.assign(d, { employeeId: e.id, employeeName: e.name, departmentId: e.departmentId, employeeCode: e.code }); }
       const v = effectivenessVerdict(d, general().effectivenessThresholdPct); d.avgImprovement = v.avg; d.verdict = v.verdict; return d;
     },
     label: r => r.moduleName
   });
 }
 
-// ================= tabs: TRG-F-21 sheets · TRG-F-09 external feedback · metric reviews =================
-let tab = 'sheets';
+// ================= tabs: external training feedback · effectiveness sheets · metric reviews =================
+let tab = 'ext';
 const myDept = () => (state.profile?.role === 'deptHead' && state.profile.departmentId) || '';
 const scoped = rows => (myDept() ? rows.filter(r => !r.departmentId || r.departmentId === myDept()) : rows);
 const kpi = (l, v, c = '') => `<div class="col-6 col-md-3"><div class="kpi ${c}"><div class="v">${v}</div><div class="l">${l}</div></div></div>`;
 
 export async function render(root) {
-  root.innerHTML = `<ul class="nav nav-pills mb-3" id="et-tabs">${[['sheets', 'Effectiveness sheets (TRG-F-21)'], ['ext', 'External training feedback (TRG-F-09)'], ['metrics', 'Metric reviews']].map(([k, l]) => `<li class="nav-item"><a href="#" class="nav-link ${k === tab ? 'active' : ''}" data-t="${k}">${l}</a></li>`).join('')}</ul><div id="et-pane"></div>`;
+  root.innerHTML = `<ul class="nav nav-pills mb-3" id="et-tabs">${[['ext', 'External training feedback'], ['sheets', 'Effectiveness sheets'], ['metrics', 'Metric reviews']].map(([k, l]) => `<li class="nav-item"><a href="#" class="nav-link ${k === tab ? 'active' : ''}" data-t="${k}">${l}</a></li>`).join('')}</ul><div id="et-pane"></div>`;
   const show = async k => { destroy(); tab = k; root.querySelectorAll('#et-tabs .nav-link').forEach(a => a.classList.toggle('active', a.dataset.t === k)); const pane = $('#et-pane', root); pane.innerHTML = '<div class="text-center text-muted py-5">Loading…</div>'; try { await ({ sheets: renderSheets, ext: renderExt, metrics: renderMetrics })[k](pane); } catch (e) { console.error(e); pane.innerHTML = `<div class="alert alert-danger">${esc(e.message)}</div>`; } };
   $('#et-tabs', root).onclick = e => { const a = e.target.closest('[data-t]'); if (a) { e.preventDefault(); show(a.dataset.t); } };
   show(tab);
@@ -85,7 +85,7 @@ async function renderSheets(pane) {
         { label: 'Status', render: r => badge(sheetState(r)) + (sheetLate(r) ? ' <span class="badge text-bg-danger">Late</span>' : '') }, { label: 'Avg', render: r => r.avg == null ? '' : `${r.avg} ${r.adequate ? '' : '<span class="badge text-bg-danger">Inadequate</span>'}` }],
       actions: () => btn('open', 'eye', 'Open') + ' ' + btn('print', 'printer', 'Print'), onAction: (a, r) => a === 'print' ? printEffSheet(r) : openEffSheet({ rec: r, onSaved: () => renderSheets(pane) }) }); };
   $('#sf', pane).onchange = draw; draw();
-  $('#new', pane)?.addEventListener('click', () => openForm({ title: 'New effectiveness sheet (TRG-F-21)', size: 'md', values: { source: 'Internal', trainingDate: today() },
+  $('#new', pane)?.addEventListener('click', () => openForm({ title: 'New effectiveness sheet', size: 'md', values: { source: 'Internal', trainingDate: today() },
     fields: [{ key: 'employeeCode', label: 'Employee code', required: true, col: 6 }, { key: 'source', label: 'Source', type: 'select', options: ['Internal', 'External'], required: true, col: 6 }, { key: 'topic', label: 'Topic', required: true, col: 12 }, { key: 'faculty', label: 'Faculty', col: 6 }, { key: 'trainingDate', label: 'Date of training', type: 'date', required: true, col: 6, help: `Due date = ${EFF_DAYS} days after this date` }],
     onSubmit: async v => { const e = await employeeByCode(v.employeeCode); await save('effectivenessSheets', null, { ...empFields(e), topic: v.topic, faculty: v.faculty || '', trainingDate: v.trainingDate, dueDate: addDaysISO(v.trainingDate, EFF_DAYS), source: v.source, status: 'Pending' }, { label: v.topic }); toast('Sheet created'); renderSheets(pane); } }));
   $('#gen', pane)?.addEventListener('click', async ev => {
@@ -115,7 +115,7 @@ async function renderExt(pane) {
     actions: () => write ? btn('fill', 'pencil-square', 'Fill on behalf', 'outline-primary') : '', onAction: async (a, x) => { try { openExtFeedback({ emp: await employeeByCode(x.a.employeeCode), prefill: x.prefill, onSaved: reload }); } catch (e) { toast(e.message, 'error'); } } });
   tableView($('#ftbl', pane), { rows: fbs, pageSize: 20, empty: 'No external training feedback forms yet.',
     cols: [{ label: 'Employee', render: r => `${esc(r.employeeName)} <small class="text-muted">${esc(r.employeeCode)}</small>` }, { label: 'Topic', render: r => esc(r.topic) }, { label: 'Agency', render: r => esc(r.agency) }, { label: 'Trained on', render: r => fmtDate(r.trainingDate) }, { label: 'Submitted', render: r => esc(dtLabel(new Date(r.submittedAt))) },
-      { label: '24 h', render: r => badge(feedbackState(r) === 'Submitted late' ? 'Late' : 'On time') }, { label: 'HOD / QMS / Exec', render: r => `${signed(r.hodSign)} ${signed(r.qmsSign)} ${signed(r.execSign)}` }],
+      { label: '24 h', render: r => badge(feedbackState(r) === 'Submitted late' ? 'Late' : 'On time') }, { label: 'Further training', render: furtherCell }, { label: 'HOD / QMS / Exec', render: r => `${signed(r.hodSign)} ${signed(r.qmsSign)} ${signed(r.execSign)}` }],
     actions: () => btn('open', 'eye', 'Open / sign') + ' ' + btn('print', 'printer', 'Print'), onAction: (a, r) => a === 'print' ? printExtFeedback(r) : openExtFeedback({ rec: r, onSaved: reload }) });
   $('#nf', pane)?.addEventListener('click', () => openForm({ title: 'External training feedback – employee', size: 'sm', fields: [{ key: 'employeeCode', label: 'Employee code', required: true, col: 12 }],
     onSubmit: async v => { const e = await employeeByCode(v.employeeCode); setTimeout(() => openExtFeedback({ emp: e, onSaved: reload }), 450); } }));

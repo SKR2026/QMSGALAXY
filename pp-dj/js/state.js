@@ -32,21 +32,22 @@ const S = 'superAdmin', P = 'plantAdmin', H = 'deptHead', T = 'trainer', E = 'em
 export const MENU = [
   { id: 'dashboard', label: 'Dashboard', icon: 'speedometer2', view: [S, P, H, T], write: [] },
   { id: 'mytraining', label: 'My Training', icon: 'person-badge', view: [S, P, H, T, E], write: [] },      // everyone is also a learner
-  { id: 'employees', label: 'Employee Management', icon: 'people', view: [S, P, H, T], write: [S, P] },
-  { id: 'newjoiner', label: 'New Joiner Training', icon: 'person-plus', view: [S, P, H, T], write: [S, P, T] },
-  { id: 'existing', label: 'Existing Employee Training', icon: 'person-workspace', view: [S, P, H, T], write: [S, P, T] },
+  { id: 'employees', label: 'Employee Management', icon: 'people', view: [S, P, H], write: [S, P] },
+  { id: 'newjoiner', label: 'New Joiner Training', icon: 'person-plus', view: [S, P, T], write: [S, P, T] },
+  { id: 'existing', label: 'Existing Employee Training', icon: 'person-workspace', view: [S, P, T], write: [S, P, T] },
   { id: 'calendar', label: 'Training Calendar', icon: 'calendar3', view: [S, P, H, T, E], write: [] },
   { id: 'planning', label: 'Training Planning', icon: 'clipboard-check', view: [S, P, H, T], write: [S, P] },
   { id: 'skillmatrix', label: 'Skill Matrix', icon: 'grid-3x3-gap', view: [S, P, H, T, E], write: [S, P, H, T] },
-  { id: 'dignity', label: 'Dignity Skill Matrix', icon: 'trophy', view: [S, P, H, T], write: [S, P, H, T] },
-  { id: 'assessment', label: 'Competency Assessment', icon: 'ui-checks', view: [S, P, H, T], write: [S, P, T] },
-  { id: 'certification', label: 'Certification', icon: 'award', view: [S, P, H, T, E], write: [S, P, H] },
-  { id: 'tni', label: 'Training Need Identification', icon: 'bullseye', view: [S, P, H, T], write: [S, P, H] },
+  { id: 'dignity', label: 'Dignity Skill Matrix', icon: 'trophy', view: [S, P, H, T], write: [S, P, T] },
+  { id: 'assessment', label: 'Competency Assessment', icon: 'ui-checks', view: [S, P, T], write: [S, P, T] },
+  { id: 'certification', label: 'Certification', icon: 'award', view: [S, P, H, E], write: [S, P, H] },
+  { id: 'tni', label: 'Training Need Identification', icon: 'bullseye', view: [S, P, H], write: [S, P, H] },
+  { id: 'trainingrequest', label: 'Training Request', icon: 'send-check', view: [S, P, H], write: [H] },
   { id: 'effectiveness', label: 'Training Effectiveness', icon: 'graph-up-arrow', view: [S, P, H, T], write: [S, P, H, T] },
-  { id: 'library', label: 'DOJO Learning Library', icon: 'journal-bookmark', view: [S, P, H, T, E], write: [S, P, T] },
+  { id: 'library', label: 'DOJO Learning Library', icon: 'journal-bookmark', view: [S, P, T, E], write: [S, P, T] },
   { id: 'defects', label: 'Defect-Based Learning', icon: 'bug', view: [S, P, H, T], write: [S, P, H, T] },
-  { id: 'manpower', label: 'Manpower Planning', icon: 'diagram-3', view: [S, P, H], write: [S, P] },
-  { id: 'reports', label: 'Reports', icon: 'file-earmark-bar-graph', view: [S, P, H, T], write: [] },
+  { id: 'manpower', label: 'Manpower Planning', icon: 'diagram-3', view: [S, P], write: [S, P] },
+  { id: 'reports', label: 'Reports', icon: 'file-earmark-bar-graph', view: [S, P, H], write: [] },
   { id: 'notifications', label: 'Notifications', icon: 'bell', view: [S], write: [S] },
   { id: 'master', label: 'Master Settings', icon: 'sliders', view: [S], write: [S] },
   { id: 'users', label: 'User Management', icon: 'shield-lock', view: [S, P], write: [S, P] },
@@ -54,6 +55,15 @@ export const MENU = [
 ];
 export const canView = id => !!MENU.find(m => m.id === id)?.view.includes(role());
 export const canWrite = id => !!MENU.find(m => m.id === id)?.write.includes(role());
+
+/** a Department Head works with his own department only ('' = no restriction) */
+export const headDept = () => (role() === 'deptHead' && state.profile.departmentId) || '';
+/** drop rows of other departments for a Department Head. Rows without a department, and his own personal records, stay. */
+export function deptScope(rows) {
+  const d = headDept(); if (!d) return rows;
+  const me = state.profile.employeeId;
+  return rows.filter(r => !r.departmentId || r.departmentId === d || (me && (r.employeeId === me || r.id === me)));
+}
 
 // ----- reference helpers -----
 export function indexRef() {
@@ -71,7 +81,7 @@ export const plantOpts = (withAll = false) =>
 /** options for a ref collection, limited to a plant (plus corporate-shared items) */
 export function opts(collection, { plantId, filter } = {}) {
   return ref[collection]
-    .filter(x => x.active !== false && (!plantId || x.plantId === 'ALL' || x.plantId === plantId) && (!filter || filter(x)))
+    .filter(x => (!headDept() || (collection !== 'departments' || x.id === headDept()) && (collection !== 'sections' || x.departmentId === headDept())) && x.active !== false && (!plantId || x.plantId === 'ALL' || x.plantId === plantId) && (!filter || filter(x)))
     .map(x => ({ v: x.id, l: x.name })).sort((a, b) => a.l.localeCompare(b.l));
 }
 const DEFAULT_SCALE = [

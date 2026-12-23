@@ -11,6 +11,12 @@ export async function fetchLogo() {
 }
 export const setCachedLogo = remember;
 
+/** logo + certificate company / signatories (systemSettings/branding is public-read, so the exam and verify pages get it too) */
+export async function fetchBranding() {
+  try { const s = await getDoc(doc(db, 'systemSettings', 'branding')); const v = s.exists() ? s.data() : {}; return { ...v, logo: v.logo || '' }; }
+  catch { return { logo: cachedLogo() }; }
+}
+
 /** Fill every [data-logo] image / holder on the page. Holders keep their fallback icon when there is no logo. */
 export function applyLogo(src) {
   document.querySelectorAll('[data-logo]').forEach(h => {

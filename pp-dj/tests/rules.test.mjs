@@ -74,4 +74,37 @@ await T('other system settings still need sign-in', () => no(getDoc(doc(env.unau
 await T('Gmail credentials are unreadable and unwritable by clients (even Super Admin)', async () => { await no(getDoc(doc(as('sa'), 'mailConfig/gmail'))); await no(setDoc(doc(as('sa'), 'mailConfig/gmail'), { pass: 'x' })); });
 await T('Unknown collections are denied', () => no(getDoc(doc(as('sa'), 'secret/x'))));
 await T('Deactivated plant admin cannot read plants list', () => no(getDocs(collection(as('gone'), 'plants'))));
+// ---------- training requests: Dept Head → Super Admin → Plant Admin ----------
+const REQ = { plantId: 'p1', departmentId: 'd1', title: 'Open house', status: 'Pending Approval', requestedBy: 'hd1', employeeIds: ['p1__E1'] };
+const rq = id => doc(as(id), 'trainingRequests/r1');
+await T('Request: Dept Head cannot create one for another department', () => no(setDoc(rq('hd1'), { ...REQ, departmentId: 'd2' })));
+await T('Request: Dept Head cannot create one already approved', () => no(setDoc(rq('hd1'), { ...REQ, status: 'Approved' })));
+await T('Request: Plant Admin cannot create', () => no(setDoc(rq('pa1'), { ...REQ, requestedBy: 'pa1' })));
+await T('Request: Dept Head creates', () => ok(setDoc(rq('hd1'), REQ)));
+await T('Request: another plant cannot read it', () => no(getDoc(rq('pa2'))));
+await T('Request: trainer cannot read it', () => no(getDoc(rq('tr1'))));
+await T('Request: Dept Head lists own plant', () => ok(getDocs(query(collection(as('hd1'), 'trainingRequests'), where('plantId', '==', 'p1')))));
+await T('Request: Dept Head cannot approve own request', () => no(updateDoc(rq('hd1'), { status: 'Approved' })));
+await T('Request: Plant Admin cannot approve', () => no(updateDoc(rq('pa1'), { status: 'Approved' })));
+await T('Request: Plant Admin cannot plan before approval', () => no(updateDoc(rq('pa1'), { status: 'Planned', planId: 'x' })));
+await T('Request: Dept Head edits while pending', () => ok(updateDoc(rq('hd1'), { title: 'Open house 2' })));
+await T('Request: Super Admin approves', () => ok(updateDoc(rq('sa'), { status: 'Approved', decidedByName: 'SA' })));
+await T('Request: Dept Head cannot edit after approval', () => no(updateDoc(rq('hd1'), { title: 'z' })));
+await T('Request: Dept Head cannot delete after approval', () => no(deleteDoc(rq('hd1'))));
+await T('Request: Super Admin cannot plan (Plant Admin does)', () => no(updateDoc(rq('sa'), { status: 'Planned', planId: 'x' })));
+await T('Request: other plant cannot plan it', () => no(updateDoc(rq('pa2'), { status: 'Planned', planId: 'x' })));
+await T('Request: Plant Admin plans it', () => ok(updateDoc(rq('pa1'), { status: 'Planned', planId: 'tp_tr_r1', plannedDate: '2027-01-10', plannedByName: 'PA' })));
+// ---------- further-training date after HOD signature ----------
+await env.withSecurityRulesDisabled(c => setDoc(doc(c.firestore(), 'externalFeedback/x1'), { plantId: 'p1', employeeId: 'p1__E1', topic: 't', imparted: 'Yes', hodSign: { name: 'h' } }));
+await T('Feedback: employee can record the further-training date after HOD signed', () => ok(updateDoc(doc(as('emp1'), 'externalFeedback/x1'), { furtherDone: '2027-01-01' })));
+await T('Feedback: employee still cannot change anything else after HOD signed', () => no(updateDoc(doc(as('emp1'), 'externalFeedback/x1'), { topic: 'changed' })));
+
+// ---------- role tightening: Trainer / Dept Head ----------
+await env.withSecurityRulesDisabled(async c => { const db = c.firestore(); await setDoc(doc(db, 'certificates/c2'), { plantId: 'p1', departmentId: 'd2', status: 'Pending Approval' }); await setDoc(doc(db, 'certificates/c1'), { plantId: 'p1', departmentId: 'd1', status: 'Pending Approval' }); await setDoc(doc(db, 'trainingAssignments/a9'), { plantId: 'p1', employeeId: 'p1__E1', status: 'Pending' }); });
+await T('Dept Head approves a certificate of his department only', async () => { await ok(updateDoc(doc(as('hd1'), 'certificates/c1'), { status: 'Issued' })); await no(updateDoc(doc(as('hd1'), 'certificates/c2'), { status: 'Issued' })); });
+await T('Dept Head cannot change training progress', () => no(updateDoc(doc(as('hd1'), 'trainingAssignments/a9'), { status: 'In Progress' })));
+await T('Dept Head cannot record attendance', () => no(setDoc(doc(as('hd1'), 'trainingAttendance/x'), { plantId: 'p1', present: true })));
+await T('Trainer cannot raise a training need', () => no(setDoc(doc(as('tr1'), 'trainingNeeds/x'), { plantId: 'p1', departmentId: 'd1' })));
+await T('Dept Head raises a need for his department only', async () => { await ok(setDoc(doc(as('hd1'), 'trainingNeeds/y'), { plantId: 'p1', departmentId: 'd1' })); await no(setDoc(doc(as('hd1'), 'trainingNeeds/z'), { plantId: 'p1', departmentId: 'd2' })); });
+
 console.log(`\n${n} passed, ${fail} failed`); await env.cleanup(); process.exit(fail ? 1 : 0);

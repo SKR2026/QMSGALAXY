@@ -1,7 +1,7 @@
-// External training feedback (TRG-F-09) and Training effectiveness sheet (TRG-F-21): rules, forms, sign-offs and printing.
-//   TRG-F-09 – the trainee submits within 24 hours of an external training; HOD / QMS / Training Exec sign afterwards.
-//   TRG-F-21 – due 90 days after the training: trainee writes 4 sections → HOD rates 8 questions (average < 2.0 = inadequate → re-training decision) → MR reviews.
-import { nm, role, isSuper, state, myPlant, activePlant } from '../state.js';
+// External training feedback and Training effectiveness sheet: rules, forms, sign-offs and printing.
+//   Feedback – the trainee submits within 24 hours of an external training; HOD / QMS / Training Exec sign afterwards.
+//   Sheet    – due 90 days after the training: trainee writes 4 sections → HOD rates 8 questions (average < 2.0 = inadequate → re-training decision) → MR reviews.
+import { nm, role, isSuper, state, myPlant, activePlant, headDept } from '../state.js';
 import { save, batchWrite, getOne } from '../data.js';
 import { esc, openModal, toast, fmtDate, badge } from '../ui.js';
 import { today } from '../calc.js';
@@ -22,6 +22,17 @@ export function feedbackState(f) {
   if (f.submittedAt) return new Date(f.submittedAt) > dl ? 'Submitted late' : 'Submitted';
   return new Date() > dl ? 'Overdue' : 'Due';
 }
+/** further training by the trainee is due one calendar month after the training date */
+export const furtherDue = d => { const [y, m, day] = String(d).slice(0, 10).split('-').map(Number); const x = new Date(Date.UTC(y, m, Math.min(day, new Date(Date.UTC(y, m + 1, 0)).getUTCDate()))); return x.toISOString().slice(0, 10); };
+/** '' when no further training is required | 'Done' | 'Done late' | 'Overdue' | 'Due' */
+export function furtherState(f) {
+  if (f.imparted !== 'Yes' || !f.trainingDate) return '';
+  const due = furtherDue(f.trainingDate);
+  if (f.furtherDone) return f.furtherDone > due ? 'Done late' : 'Done';
+  return today() > due ? 'Overdue' : 'Due';
+}
+export const furtherCell = f => { const s = furtherState(f); return s ? `<span class="badge text-bg-${s === 'Done' ? 'success' : s === 'Due' ? 'warning' : 'danger'}">${s}</span> <small class="text-muted">${fmtDate(s.startsWith('Done') ? f.furtherDone : furtherDue(f.trainingDate))}</small>` : '<span class="text-muted">Not required</span>'; };
+
 export const sheetDue = s => s.dueDate || addDaysISO(s.trainingDate, EFF_DAYS);
 export const avgScore = r => { const v = QUESTIONS.map((_, i) => Number(r[`q${i + 1}`])).filter(x => x >= 1 && x <= 4); return v.length === QUESTIONS.length ? Math.round(100 * v.reduce((a, b) => a + b, 0) / v.length) / 100 : null; };
 /** 'Closed' | 'Overdue' | status */
@@ -45,10 +56,11 @@ const signBox = (label, s) => `<div class="col-6 col-md-3"><div class="border ro
 export const empFields = e => ({ employeeId: e.id, employeeCode: e.code, employeeName: e.name, designation: nm('designations', e.designationId) || '', departmentId: e.departmentId || '', plantId: e.plantId });
 export async function employeeByCode(code) {
   const pid = activePlant() || myPlant(); if (!pid) throw new Error('Select one plant in the plant bar first.');
-  const e = await getOne('employees', `${pid}__${String(code).trim().toUpperCase()}`); if (!e) throw new Error(`Employee code ${String(code).toUpperCase()} not found in this plant.`); return e;
+  const e = await getOne('employees', `${pid}__${String(code).trim().toUpperCase()}`); if (!e) throw new Error(`Employee code ${String(code).toUpperCase()} not found in this plant.`);
+  if (headDept() && e.departmentId !== headDept()) throw new Error(`Employee code ${String(code).toUpperCase()} is not in your department.`); return e;
 }
 
-/** external-training assignments for which no TRG-F-09 form exists yet (training already held) */
+/** external-training assignments for which no feedback form exists yet (training already held) */
 export function pendingExternal(asg, plans, fbs) {
   const ext = new Map(plans.filter(p => p.trainingType === 'External').map(p => [p.id, p])), doneA = new Set(fbs.map(f => f.assignmentId).filter(Boolean)), doneP = new Set(fbs.map(f => `${f.employeeId}|${f.planId}`));
   return asg.filter(a => ext.has(a.planId) && !doneA.has(a.id) && !doneP.has(`${a.employeeId}|${a.planId}`) && ['Completed', 'In Progress', 'Assessment Pending'].includes(a.status))
@@ -56,7 +68,7 @@ export function pendingExternal(asg, plans, fbs) {
     .filter(x => x.trainingDate && x.trainingDate <= today());
 }
 
-// ================= TRG-F-09 External training feedback form =================
+// ================= External training feedback form =================
 /** rec = existing record (or null); prefill = fields for a new one; emp = employee record the form belongs to */
 export function openExtFeedback({ rec = null, emp, prefill = {}, onSaved }) {
   const r = { ...prefill, ...(rec || {}) }, own = state.profile?.employeeId === (rec?.employeeId || emp?.id), locked = !!(rec && rec.hodSign) && role() === 'employee', ro = locked;
@@ -80,16 +92,25 @@ export function openExtFeedback({ rec = null, emp, prefill = {}, onSaved }) {
       <tr><td>Is training material deposited in library</td><td colspan="2">${yn('materialInLibrary', ['Yes', 'No', 'NA'])}</td></tr>
       <tr><td>Is certificate deposited in HR</td><td colspan="2">${yn('certInHR', ['Yes', 'No', 'NA'])}</td></tr>
       <tr><td>Is certificate uploaded in DMS</td><td colspan="2">${yn('certInDMS', ['Yes', 'No', 'NA'])}</td></tr>
+      <tr class="table-light"><td colspan="3" class="small fw-semibold">Further training by the trainee – if required, it must be imparted within one month${r.trainingDate ? ` (by <b>${fmtDate(furtherDue(r.trainingDate))}</b>)` : ''}</td></tr>
       <tr><td>Is training to be imparted further</td><td colspan="2">${yn('imparted')}</td></tr>
       <tr><td>Department / personnel, in case “Yes”</td><td colspan="2">${inp('furtherTo', r.furtherTo, { ro })}</td></tr>
-      <tr><td>Training tentative date <span class="text-muted small">(within one month of the training date)</span></td><td colspan="2"><div class="row g-2"><div class="col-md-4">${inp('furtherDate', r.furtherDate, { type: 'date', ro })}</div><div class="col-md-4">${inp('furtherFrom', r.furtherFrom, { type: 'time', ro })}</div><div class="col-md-4">${inp('furtherTo2', r.furtherTo2, { type: 'time', ro })}</div></div></td></tr>
+      <tr><td>Training tentative date <span class="text-muted small">(within one month)</span></td><td colspan="2"><div class="row g-2"><div class="col-md-4">${inp('furtherDate', r.furtherDate, { type: 'date', ro })}</div><div class="col-md-4">${inp('furtherFrom', r.furtherFrom, { type: 'time', ro })}</div><div class="col-md-4">${inp('furtherTo2', r.furtherTo2, { type: 'time', ro })}</div></div></td></tr>
+      <tr><td>Actual date of further training <span class="text-muted small">(enter after it is done)</span></td><td colspan="2"><div class="row g-2 align-items-center"><div class="col-md-4">${inp('furtherDone', r.furtherDone, { type: 'date' })}</div><div class="col-md-8">${rec && furtherState(rec) ? furtherCell(rec) : ''}</div></div></td></tr>
     </tbody></table>
     <div>${lab('Remarks')}${area('remarks', r.remarks, 2, ro)}</div>
     ${rec ? `<div class="row g-2 mt-2">${signBox('Sign (Trainee)', rec.traineeSign)}${signBox('Sign (HOD)', rec.hodSign)}${signBox('Sign (QMS)', rec.qmsSign)}${signBox('Sign (Training Exec.)', rec.execSign)}</div>` : ''}`;
   const sign = rec ? [['hodSign', 'Sign as HOD', canHod(), 'hod'], ['qmsSign', 'Sign as QMS', canQms(), 'qms'], ['execSign', 'Sign as Training Exec.', canExec(), 'exec']].filter(([k, , ok]) => ok && !rec[k]) : [];
-  const m = openModal('External Training Feedback Form (TRG-F-09)', body, { size: 'xl', footer: `<button class="btn btn-light me-auto" data-bs-dismiss="modal">Close</button>${rec ? '<button class="btn btn-outline-secondary" data-print><i class="bi bi-printer"></i> Print</button>' : ''}${sign.map(([k, l]) => `<button class="btn btn-outline-primary" data-sign="${k}">${l}</button>`).join('')}${ro ? '' : `<button class="btn btn-primary" data-save>${rec ? 'Update' : 'Submit'} feedback</button>`}` });
+  const m = openModal('External Training Feedback Form', body, { size: 'xl', footer: `<button class="btn btn-light me-auto" data-bs-dismiss="modal">Close</button>${rec ? '<button class="btn btn-outline-secondary" data-print><i class="bi bi-printer"></i> Print</button>' : ''}${sign.map(([k, l]) => `<button class="btn btn-outline-primary" data-sign="${k}">${l}</button>`).join('')}${ro ? (rec.imparted === 'Yes' && own ? '<button class="btn btn-primary" data-done>Save further-training date</button>' : '') : `<button class="btn btn-primary" data-save>${rec ? 'Update' : 'Submit'} feedback</button>`}` });
   m.el.querySelector('[data-print]')?.addEventListener('click', () => printExtFeedback({ ...rec, ...d }));
   m.el.querySelectorAll('[data-sign]').forEach(b => b.onclick = async () => { try { await save('externalFeedback', rec.id, { [b.dataset.sign]: stamp() }, { label: rec.topic }); toast('Signed'); m.close(); onSaved?.(); } catch (e) { toast(e.message, 'error'); } });
+  const doneError = (done, from) => done && (done < from || done > today()) ? 'Actual date of further training must be between the training date and today.' : '';
+  m.el.querySelector('[data-done]')?.addEventListener('click', async e => {
+    const done = readForm(m.el).furtherDone, err = !done ? 'Enter the actual date of the further training.' : doneError(done, rec.trainingDate);
+    if (err) return toast(err, 'error');
+    e.target.disabled = true;
+    try { await save('externalFeedback', rec.id, { furtherDone: done }, { label: rec.topic }); toast('Further training recorded'); m.close(); onSaved?.(); } catch (x) { toast(x.message, 'error'); e.target.disabled = false; }
+  });
   m.el.querySelector('[data-save]')?.addEventListener('click', async e => {
     const v = readForm(m.el), errs = [];
     if (!v.topic) errs.push('Training topic'); if (!v.agency) errs.push('Training agency'); if (!v.trainingDate) errs.push('Date of training'); if (!v.briefUp) errs.push('Brief up of training');
@@ -97,11 +118,12 @@ export function openExtFeedback({ rec = null, emp, prefill = {}, onSaved }) {
     if (errs.length) return toast('Please fill: ' + errs.join(', '), 'error');
     if (v.imparted === 'Yes') {
       if (!v.furtherTo || !v.furtherDate) return toast('Training to be imparted further: enter the department / personnel and the tentative date.', 'error');
-      if (v.furtherDate < v.trainingDate || v.furtherDate > addDaysISO(v.trainingDate, 31)) return toast('The further training must be planned within one month from the date of training.', 'error');
-    }
+      if (v.furtherDate < v.trainingDate || v.furtherDate > furtherDue(v.trainingDate)) return toast('The further training must be planned within one month from the date of training.', 'error');
+      const bad = doneError(v.furtherDone, v.trainingDate); if (bad) return toast(bad, 'error');
+    } else v.furtherDone = '';
     e.target.disabled = true;
     try {
-      const keys = ['topic', 'agency', 'trainingDate', 'timeFrom', 'timeTo', 'venue', 'address', 'faculty', 'hiredAgency', 'contact', 'briefUp', 'materialReceived', 'materialFormat', 'certReceived', 'certFormat', 'materialInLibrary', 'certInHR', 'certInDMS', 'imparted', 'furtherTo', 'furtherDate', 'furtherFrom', 'furtherTo2', 'remarks'];
+      const keys = ['topic', 'agency', 'trainingDate', 'timeFrom', 'timeTo', 'venue', 'address', 'faculty', 'hiredAgency', 'contact', 'briefUp', 'materialReceived', 'materialFormat', 'certReceived', 'certFormat', 'materialInLibrary', 'certInHR', 'certInDMS', 'imparted', 'furtherTo', 'furtherDate', 'furtherFrom', 'furtherTo2', 'furtherDone', 'remarks'];
       const data = Object.fromEntries(keys.map(k => [k, v[k] ?? '']));
       if (rec) { await save('externalFeedback', rec.id, data, { label: v.topic }); toast('Feedback updated'); }
       else {
@@ -118,7 +140,7 @@ export function openExtFeedback({ rec = null, emp, prefill = {}, onSaved }) {
   return m;
 }
 
-// ================= TRG-F-21 Training effectiveness sheet =================
+// ================= Training effectiveness sheet =================
 export function openEffSheet({ rec, onSaved }) {
   const s = rec, due = sheetDue(s), trainee = role() === 'employee' || state.profile?.employeeId === s.employeeId;
   const canTrainee = s.status === 'Pending' && (trainee || ['trainer', 'deptHead', 'plantAdmin', 'superAdmin'].includes(role())), canRate = canHod() && ['Trainee Submitted', 'HOD Rated'].includes(s.status), canClose = canMr() && s.status === 'HOD Rated';
@@ -133,7 +155,7 @@ export function openEffSheet({ rec, onSaved }) {
     <div id="retr" class="mt-2 d-none"><div class="row g-2"><div class="col-md-4">${lab('Re-training required? (HOD decision)')}<div class="small">${rg('retrain', ['Yes', 'No'], s.retrain)}</div></div><div class="col-md-8">${lab('Re-training remarks')}${area('retrainRemarks', s.retrainRemarks, 1, !canRate)}</div></div></div>
     <div class="mt-2">${lab('5) Final comments')}${area('finalComments', s.finalComments, 2, !(canRate || canClose))}</div>
     <div class="row g-2 mt-1">${signBox('Filled by (Trainee)', s.traineeSign)}${signBox('Approved by (HOD)', s.hodSign)}${signBox('Reviewed by (MR)', s.mrSign)}</div>`;
-  const m = openModal('Training Effectiveness Report (TRG-F-21)', body, { size: 'xl', footer: `<button class="btn btn-light me-auto" data-bs-dismiss="modal">Close</button><button class="btn btn-outline-secondary" data-print><i class="bi bi-printer"></i> Print</button>${canTrainee ? '<button class="btn btn-outline-primary" data-act="draft">Save draft</button><button class="btn btn-primary" data-act="submit">Submit to HOD</button>' : ''}${canRate ? '<button class="btn btn-primary" data-act="rate">Save rating &amp; approve (HOD)</button>' : ''}${canClose ? '<button class="btn btn-success" data-act="close">Review &amp; close (MR)</button>' : ''}` });
+  const m = openModal('Training Effectiveness Report', body, { size: 'xl', footer: `<button class="btn btn-light me-auto" data-bs-dismiss="modal">Close</button><button class="btn btn-outline-secondary" data-print><i class="bi bi-printer"></i> Print</button>${canTrainee ? '<button class="btn btn-outline-primary" data-act="draft">Save draft</button><button class="btn btn-primary" data-act="submit">Submit to HOD</button>' : ''}${canRate ? '<button class="btn btn-primary" data-act="rate">Save rating &amp; approve (HOD)</button>' : ''}${canClose ? '<button class="btn btn-success" data-act="close">Review &amp; close (MR)</button>' : ''}` });
   const upd = () => { const v = readForm(m.el), a = avgScore(v); m.el.querySelector('#avg').textContent = a ?? '–'; const bad = a != null && a < MIN_AVG; m.el.querySelector('#avgv').innerHTML = a == null ? '' : bad ? '<span class="badge text-bg-danger">Inadequate</span>' : '<span class="badge text-bg-success">Adequate</span>'; m.el.querySelector('#retr').classList.toggle('d-none', !bad); };
   m.el.addEventListener('change', upd); upd();
   m.el.querySelector('[data-print]').onclick = () => printEffSheet({ ...s, ...readForm(m.el) });
@@ -164,7 +186,7 @@ function printDoc(title, html) {
 const yn = (v, o) => o.map(x => `${v === x ? '☑' : '☐'} ${x}`).join(' &nbsp; ');
 const sg = s => s ? `${esc(s.name)}<br><small>${esc(dtLabel(new Date(s.at)))}</small>` : '';
 export function printExtFeedback(f) {
-  printDoc('TRG-F-09', `<h2>POLYPLASTICS</h2><h3>External Training Feedback Form</h3><table style="margin-top:8px"><tr><th>Employee’s name</th><th>Designation</th><th>Department</th><th>Code No.</th></tr><tr><td>${esc(f.employeeName)}</td><td>${esc(f.designation)}</td><td>${esc(nm('departments', f.departmentId))}</td><td>${esc(f.employeeCode)}</td></tr></table>
+  printDoc('External Training Feedback Form', `<h2>POLYPLASTICS</h2><h3>External Training Feedback Form</h3><table style="margin-top:8px"><tr><th>Employee’s name</th><th>Designation</th><th>Department</th><th>Code No.</th></tr><tr><td>${esc(f.employeeName)}</td><td>${esc(f.designation)}</td><td>${esc(nm('departments', f.departmentId))}</td><td>${esc(f.employeeCode)}</td></tr></table>
   <table><tr><td colspan="4"><b>Training Topic:</b> ${esc(f.topic)}</td></tr><tr><td><b>Training Agency:</b> ${esc(f.agency)}</td><td><b>Date:</b> ${esc(fmtDate(f.trainingDate))}</td><td colspan="2" rowspan="3" class="c"><br>Sign (Training Exec.)<br>${sg(f.execSign)}</td></tr>
   <tr><td><b>Venue:</b> ${esc(f.venue)}</td><td><b>Time:</b> ${esc(f.timeFrom)} – ${esc(f.timeTo)}</td></tr><tr><td colspan="2"><b>Address:</b> ${esc(f.address)}</td></tr>
   <tr><td><b>Faculty:</b> ${esc(f.faculty)}</td><td><b>Agency name, if hired:</b> ${esc(f.hiredAgency)}</td><td colspan="2"><b>Contact No / E-mail:</b> ${esc(f.contact)}</td></tr>
@@ -174,19 +196,20 @@ export function printExtFeedback(f) {
   <tr><td>Is Training Material Deposited in Library</td><td colspan="3">${yn(f.materialInLibrary, ['Yes', 'No', 'NA'])}</td></tr><tr><td>Is Certificate Deposited in HR</td><td colspan="3">${yn(f.certInHR, ['Yes', 'No', 'NA'])}</td></tr>
   <tr><td>Is Certificate Uploaded in DMS</td><td colspan="3">${yn(f.certInDMS, ['Yes', 'No', 'NA'])}</td></tr><tr><td>Is Training to be Imparted Further</td><td colspan="3">${yn(f.imparted, ['Yes', 'No'])}</td></tr>
   <tr><td>Department / Personnel, In Case “Yes”</td><td colspan="3">${esc(f.furtherTo)}</td></tr><tr><td>Training Tentative Date:</td><td>${esc(fmtDate(f.furtherDate))}</td><td colspan="2">Time from ${esc(f.furtherFrom)} to ${esc(f.furtherTo2)}</td></tr>
+  <tr><td>To be imparted by (within one month):</td><td>${f.imparted === 'Yes' && f.trainingDate ? esc(fmtDate(furtherDue(f.trainingDate))) : ''}</td><td colspan="2">Actual date imparted: ${esc(fmtDate(f.furtherDone))}</td></tr>
   <tr class="c"><td class="s">${sg(f.traineeSign)}<br>Sign (Trainee)</td><td class="s">${sg(f.hodSign)}<br>Sign (HOD)</td><td class="s">${sg(f.qmsSign)}<br>Sign (QMS)</td><td class="s">${sg(f.execSign)}<br>Sign (Training Exec.)</td></tr>
-  <tr><td colspan="4" class="h"><b>Remarks:</b> ${esc(f.remarks)}</td></tr></table><p><small>Note: Training must be planned within one month from the date of training. · TRG-F-09</small></p>`);
+  <tr><td colspan="4" class="h"><b>Remarks:</b> ${esc(f.remarks)}</td></tr></table><p><small>Note: Training must be planned within one month from the date of training.</small></p>`);
 }
 export function printEffSheet(s) {
   const a = avgScore(s), blk = (t, k) => `<tr><td colspan="9"><b>${t}</b> (To be filled by trainee)<div style="min-height:55px">${esc(s[k]).replace(/\n/g, '<br>')}</div></td></tr>`;
-  printDoc('TRG-F-21', `<h2>POLYPLASTICS</h2><h3>Training Effectiveness Report</h3><table style="margin-top:8px"><tr><td colspan="4"><b>Name:</b> ${esc(s.employeeName)} (${esc(s.employeeCode)})</td><td colspan="5"><b>Topic:</b> ${esc(s.topic)}</td></tr>
+  printDoc('Training Effectiveness Report', `<h2>POLYPLASTICS</h2><h3>Training Effectiveness Report</h3><table style="margin-top:8px"><tr><td colspan="4"><b>Name:</b> ${esc(s.employeeName)} (${esc(s.employeeCode)})</td><td colspan="5"><b>Topic:</b> ${esc(s.topic)}</td></tr>
   <tr><td colspan="4"><b>Faculty:</b> ${esc(s.faculty)}</td><td colspan="3"><b>Date of Training:</b> ${esc(fmtDate(s.trainingDate))}</td><td colspan="2"><b>E. Due Date:</b> ${esc(fmtDate(sheetDue(s)))}</td></tr><tr><td colspan="9"><b>Source (External/Internal):</b> ${esc(s.source)}</td></tr>
   ${blk('1) What you have learnt?', 'learnt')}${blk('2) What you have implemented in day to day working', 'implemented')}${blk('3) Benefit after implementation', 'benefit')}${blk('4) Horizontal Deployment.', 'horizontal')}
   <tr><td colspan="5"><b>Training Effectiveness Questionnaires:</b> To be filled by HOD</td><td colspan="4" class="c"><b>Rating</b> (tick in relevant column)</td></tr><tr class="c"><td colspan="5"></td>${RATING.map(([n, l]) => `<td>${l} (${n})</td>`).join('')}</tr>
   ${QUESTIONS.map((q, i) => `<tr><td colspan="5">${i + 1}) ${esc(q)}</td>${RATING.map(([n]) => `<td class="c">${Number(s[`q${i + 1}`]) === n ? '✔' : ''}</td>`).join('')}</tr>`).join('')}
   <tr><td colspan="7"><small>Note: If average score is &lt;2.0, training will be considered as inadequate. Re-training decision will be taken by Head of Dept.</small>${s.retrain ? `<br>Re-training required: <b>${esc(s.retrain)}</b> ${esc(s.retrainRemarks)}` : ''}</td><td colspan="2"><b>Average Score</b><br>${a ?? ''}</td></tr>
   <tr><td colspan="9"><b>5) Final Comments:</b><div style="min-height:45px">${esc(s.finalComments).replace(/\n/g, '<br>')}</div></td></tr>
-  <tr class="c"><td colspan="3" class="s">${sg(s.traineeSign)}<br>Filled by (Trainee)</td><td colspan="3" class="s">${sg(s.hodSign)}<br>Apprd By (HOD)</td><td colspan="3" class="s">${sg(s.mrSign)}<br>Reviewed by (MR)</td></tr></table><p><small>TRG-F-21/04/220223/11</small></p>`);
+  <tr class="c"><td colspan="3" class="s">${sg(s.traineeSign)}<br>Filled by (Trainee)</td><td colspan="3" class="s">${sg(s.hodSign)}<br>Apprd By (HOD)</td><td colspan="3" class="s">${sg(s.mrSign)}<br>Reviewed by (MR)</td></tr></table>`);
 }
 
 /** TRG-F-04 Training – Attendance and Feedback sheet, filled from the recorded attendance (manual or QR) */

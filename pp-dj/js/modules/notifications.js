@@ -10,7 +10,7 @@ export const TYPES = {
   trainingPending: ['Training pending', ['employee', 'deptHead'], 'weekly'], trainingOverdue: ['Training overdue', ['employee', 'deptHead', 'plantAdmin'], 'daily'], assessmentPending: ['Assessment pending', ['trainer'], 'weekly'],
   assessmentFailed: ['Failed assessment', ['employee', 'trainer', 'plantAdmin'], 'immediate'], certificationCompleted: ['Certification completed', ['employee', 'plantAdmin'], 'immediate'], refresherDue: ['Refresher training due', ['employee', 'deptHead'], 'daily'],
   effectivenessDue: ['Training effectiveness review due', ['trainer', 'deptHead'], 'weekly'], monthlyReportPending: ['Monthly training report pending', ['plantAdmin'], 'monthly'],
-  extFeedbackDue: ['External training feedback (TRG-F-09) – 24 h', ['employee', 'deptHead'], 'daily'], effSheetDue: ['Effectiveness sheet (TRG-F-21) – 90 days', ['employee', 'deptHead', 'plantAdmin'], 'daily']
+  extFeedbackDue: ['External training feedback – 24 h', ['employee', 'deptHead'], 'daily'], effSheetDue: ['Effectiveness sheet – 90 days', ['employee', 'deptHead', 'plantAdmin'], 'daily']
 };
 const FREQ = ['immediate', 'daily', 'weekly', 'monthly', 'off'];
 

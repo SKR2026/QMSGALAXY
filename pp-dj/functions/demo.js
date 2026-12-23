@@ -187,6 +187,12 @@ function build({ today, batch = 'demo', ts = null, perPlant = 26 } = {}) {
     // ----- training need identification -----
     active.slice(8, 20).forEach((e, i) => { const m = pick(EX), st = i < 7 ? 'Identified' : i < 10 ? 'Planned' : 'Rejected'; put('trainingNeeds', `${e.id}__${m}`.replace(/\//g, '_'), { plantId: pid, departmentId: e.departmentId, employeeId: e.id, employeeCode: e.code, employeeName: e.name, topicKey: m, moduleId: m, topic: MOD[m].name, priority: pick(['High', 'Medium', 'Low']), trainingType: pick(['Internal', 'External']), status: st, identifiedBy: 'demo', identifiedByName: 'Demo Dept Head', identifiedDate: addDays(today, -between(3, 60)) }); });
 
+    // ----- training requests (open house programs) -----
+    ['Pending Approval', 'Approved', 'Rejected'].forEach((status, i) => {
+      const team = active.filter(x => x.departmentId === dep.asm).slice(i * 2, i * 2 + 2); if (!team.length) return;
+      put('trainingRequests', `${pid}_tr_${i}`, { plantId: pid, departmentId: dep.asm, title: ['Open house: GD&T basics', 'Open house: Lean manufacturing', 'Open house: Advanced moulding'][i], agency: 'Demo Training Institute', venue: 'Demo Hall', proposedDate: addDays(today, 20 + i * 10), fee: '', justification: 'Demo request', employeeIds: team.map(e => e.id), employees: team.map(e => ({ id: e.id, code: e.code, name: e.name })), status, requestedBy: 'demo', requestedByName: 'Demo Dept Head', requestedDate: addDays(today, -5), ...(status === 'Pending Approval' ? {} : { decidedByName: 'Demo Super Admin', decidedDate: addDays(today, -2), decisionRemarks: status === 'Rejected' ? 'Demo: budget not available' : '' }) });
+    });
+
     // ----- effectiveness: reviews, external feedback and sheets -----
     const verdict = d => { const pairs = [['preLevel', 'postLevel', true], ['preScore', 'postScore', true], ['custDefBefore', 'custDefAfter', false], ['intRejBefore', 'intRejAfter', false]]; const v = []; for (const [b, a, hb] of pairs) { if (d[b] == null || d[a] == null) continue; const B = +d[b], Af = +d[a]; v.push(B === 0 ? (Af === 0 ? 0 : hb ? 100 : -100) : Math.round(1000 * (hb ? Af - B : B - Af) / Math.abs(B)) / 10); } if (!v.length) return { avg: null, verdict: 'Not Measured' }; const avg = Math.round(10 * v.reduce((s, x) => s + x, 0) / v.length) / 10; return { avg, verdict: avg >= 10 ? 'Effective' : avg > 0 ? 'Partially Effective' : 'Not Effective' }; };
     for (let i = 0; i < 12; i++) {
@@ -222,7 +228,7 @@ function build({ today, batch = 'demo', ts = null, perPlant = 26 } = {}) {
 }
 
 /** every collection that can hold plant-scoped records (used when clearing); `users` is deliberately NOT listed – logins are never deleted automatically */
-const CLEAR_COLLECTIONS = ['trainingAssignments', 'trainingAttendance', 'trainingPlans', 'trainingNeeds', 'trainingModules', 'trainingCategories', 'assessments', 'assessmentKeys', 'assessmentResults',
+const CLEAR_COLLECTIONS = ['trainingRequests', 'trainingAssignments', 'trainingAttendance', 'trainingPlans', 'trainingNeeds', 'trainingModules', 'trainingCategories', 'assessments', 'assessmentKeys', 'assessmentResults',
   'certificates', 'competencyRecords', 'skillMatrices', 'workstations', 'theoryTopics', 'theoryAssessments', 'wsAssessments', 'msPlans', 'effectivenessReviews', 'effectivenessSheets', 'externalFeedback',
   'learningMaterials', 'defectLearning', 'productionVolume', 'manpowerPlanning', 'absenteeismRecords', 'attritionRecords', 'examSessions', 'attendanceDaily', 'attendanceKeys', 'empCodeConfig',
   'employees', 'sections', 'departments', 'designations', 'masters', 'notifications', 'activityLogs'];

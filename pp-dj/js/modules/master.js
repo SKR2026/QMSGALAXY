@@ -7,6 +7,7 @@ import { logoFromFile, setCachedLogo, applyLogo } from '../brand.js';
 import { demoPanel } from '../lib/demopanel.js';
 import { db, doc, setDoc, getDoc, serverTimestamp } from '../fb.js';
 import { $, esc, toast, badge, openModal, confirmBox } from '../ui.js';
+import { DEFAULT_COMPANY } from '../certpdf.js';
 
 const A = { v: 'ALL', l: 'All Plants (Corporate)' };
 const plantSel = () => ({ key: 'plantId', label: 'Plant', type: 'select', required: true, options: () => plantOpts(true) });
@@ -135,7 +136,10 @@ export async function render(root) {
 
 // ---------- branding (logo on the login window and above the sidebar) ----------
 async function branding(pane) {
-  let logo = (await getDoc(doc(db, 'systemSettings', 'branding'))).data()?.logo || '', pending = null;
+  const brand = (await getDoc(doc(db, 'systemSettings', 'branding'))).data() || {};
+  let logo = brand.logo || '', pending = null;
+  const CERT = [['company', 'Company name on the certificate', DEFAULT_COMPANY, 12], ['leftName', 'Left signatory – name', 'blank = the trainer’s name', 6], ['leftTitle', 'Left signatory – designation', 'e.g. Head – QMS | Quality Management System', 6],
+    ['rightName', 'Right signatory – name', 'blank = no name printed', 4], ['rightTitle', 'Right signatory – designation', 'e.g. Jt. Managing Director', 4], ['rightOrg', 'Right signatory – company', 'blank = company name', 4]];
   const pub = (await getDoc(doc(db, 'systemSettings', 'public'))).data() || {};
   const draw = () => {
     pane.innerHTML = `<div class="panel"><h6>Branding logo</h6>
@@ -145,10 +149,17 @@ async function branding(pane) {
         <div id="lm" class="small mb-2"></div>
         <button class="btn btn-primary btn-sm" id="lsv" ${pending ? '' : 'disabled'}><i class="bi bi-upload me-1"></i>Save logo</button>
         <button class="btn btn-outline-danger btn-sm ms-1" id="lrm" ${logo ? '' : 'disabled'}><i class="bi bi-trash me-1"></i>Remove logo</button></div></div></div>
+      <div class="panel mt-3"><h6>Certificate</h6><p class="text-muted small">Company name and the two signature blocks printed on every certificate.</p>
+        <div class="row g-2">${CERT.map(([k, l, ph, col]) => `<div class="col-md-${col}"><label class="form-label small fw-semibold">${l}</label><input id="ct-${k}" class="form-control form-control-sm" maxlength="90" value="${esc(brand[k] || '')}" placeholder="${esc(ph)}"></div>`).join('')}</div>
+        <button class="btn btn-primary btn-sm mt-3" id="ctsv">Save certificate details</button></div>
       <div class="panel mt-3"><h6>Public access (no sign-in)</h6><p class="text-muted small">Switch these off to block the screens that open without a user ID and password.</p>
         <div class="form-check form-switch mb-2"><input class="form-check-input" type="checkbox" id="pbx" ${pub.exam !== false ? 'checked' : ''}><label class="form-check-label" for="pbx"><b>Exam by QR / link</b> – employees enter only their employee code</label></div>
         <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pbt" ${pub.topMgmt !== false ? 'checked' : ''}><label class="form-check-label" for="pbt"><b>Top Management tab</b> on the login window – the same dashboard as the Super Admin (all four tabs), employee names/codes hidden, no drill-down lists</label></div></div>`;
     const savePub = async () => { try { await setDoc(doc(db, 'systemSettings', 'public'), { exam: $('#pbx', pane).checked, topMgmt: $('#pbt', pane).checked, updatedAt: serverTimestamp(), updatedBy: state.user.uid }, { merge: true }); log('Update', 'systemSettings', 'public', 'Public access changed'); toast('Saved'); } catch (e) { toast(e.message, 'error'); } };
+    $('#ctsv', pane).onclick = async () => {
+      const v = Object.fromEntries(CERT.map(([k]) => [k, $(`#ct-${k}`, pane).value.trim()]));
+      try { await setDoc(doc(db, 'systemSettings', 'branding'), { ...v, updatedAt: serverTimestamp(), updatedBy: state.user.uid }, { merge: true }); Object.assign(brand, v); log('Update', 'branding', 'certificate', 'Certificate details changed'); toast('Certificate details saved'); } catch (e) { toast(e.message, 'error'); }
+    };
     $('#pbx', pane).onchange = savePub; $('#pbt', pane).onchange = savePub;
     $('#lf', pane).onchange = async e => {
       const m = $('#lm', pane);

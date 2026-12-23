@@ -300,15 +300,16 @@ exports.submitAssessment = onCall(async req => {
   const g = L.gradeMcq(A.questions || [], answers || {}, key.data().answers || {});
   return applyResult({ assignmentId, method: 'MCQ', score: g.got, maxScore: g.max, assessmentId, passPct: A.passPct, assessor: { uid: me.uid, name: 'System (online MCQ)' }, requireEmployee: me.employeeId });
 });
+const TRAINING_STAFF = ['superAdmin', 'plantAdmin', 'trainer'];   // a Department Head does not grade or complete trainings
 exports.recordAssessment = onCall(async req => {
-  const me = await caller(req, STAFF), d = req.data || {}, score = Number(d.score), max = Number(d.maxScore);
+  const me = await caller(req, TRAINING_STAFF), d = req.data || {}, score = Number(d.score), max = Number(d.maxScore);
   if (!(max > 0) || !(score >= 0) || score > max) throw bad('Score must be between 0 and the maximum score');
   const a = await db.doc(`trainingAssignments/${d.assignmentId}`).get(); if (!a.exists) throw bad('Assignment not found'); if (!samePlant(me, a.data().plantId)) throw deny();
   const r = await applyResult({ assignmentId: d.assignmentId, method: d.method || 'Practical Examination', score, maxScore: max, assessor: me, remarks: d.remarks });
   await audit(me, 'ASSESSMENT', 'trainingAssignments', d.assignmentId, `${d.method} ${r.pct}% ${r.result}`, a.data().plantId); return r;
 });
 exports.completeAssignments = onCall(async req => {
-  const me = await caller(req, STAFF), ids = (req.data?.ids || []).slice(0, 400), date = req.data?.completedDate || L.today();
+  const me = await caller(req, TRAINING_STAFF), ids = (req.data?.ids || []).slice(0, 400), date = req.data?.completedDate || L.today();
   if (!ids.length) throw bad('No assignments given'); const mods = await moduleMap(), snaps = await db.getAll(...ids.map(i => db.doc(`trainingAssignments/${i}`))), ops = [], rejected = [], certs = [];
   for (const s of snaps) {
     if (!s.exists) continue; const a = { id: s.id, ...s.data() }; if (!samePlant(me, a.plantId)) { rejected.push({ id: a.id, reason: 'other plant' }); continue; } if (a.status === 'Completed') continue;
@@ -662,7 +663,7 @@ exports.dailyJobs = onSchedule({ schedule: '30 7 * * *', timeZone: L.TZ, timeout
     rows.forEach(a => (byPlant.get(a.plantId) || byPlant.set(a.plantId, []).get(a.plantId)).push(a));
     for (const [plantId, l] of byPlant) await notify(S, 'effectivenessDue', { plantId, subject: `Effectiveness reviews due: ${l.length} completed training(s)`, body: `<ul>${[...new Set(l.map(a => a.moduleName))].slice(0, 50).map(n => `<li>${n}</li>`).join('')}</ul>`, key: `effDue_${plantId}_${t}` });
   });
-  await step('extFeedback', async () => {   // TRG-F-09: external training feedback must be submitted within 24 hours
+  await step('extFeedback', async () => {   // external training feedback must be submitted within 24 hours
     const cfg = noticeCfg(S, 'extFeedbackDue'); if (!cfg.enabled || !L.shouldRun(cfg.frequency, t)) return;
     const plans = (await db.collection('trainingPlans').where('trainingType', '==', 'External').get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(p => { const d = p.actualDate || p.plannedDate; return d && d <= t && d >= L.addDays(t, -60) && ['Completed', 'Planned', 'Scheduled', 'In Progress'].includes(p.status); });
     const byDeptHead = new Map();
@@ -671,18 +672,18 @@ exports.dailyJobs = onSchedule({ schedule: '30 7 * * *', timeZone: L.TZ, timeout
       const asg = (await db.collection('trainingAssignments').where('planId', '==', p.id).get()).docs.map(d => d.data()), fb = new Set((await db.collection('externalFeedback').where('planId', '==', p.id).get()).docs.map(d => d.data().employeeId));
       for (const a of asg) {
         if (fb.has(a.employeeId) || a.status === 'Cancelled') continue; const e = await emp(a.employeeId), em = await empEmail(a.employeeId, e);
-        await notify(S, 'extFeedbackDue', { plantId: p.plantId, employeeEmail: em, onlyRoles: ['employee'], departmentId: a.departmentId, subject: `${over ? 'OVERDUE: ' : ''}External training feedback form – ${p.title}`, body: `<p>Hello ${a.employeeName}, please submit the <b>External Training Feedback Form (TRG-F-09)</b> for <b>${p.title}</b> (${day}). It must be submitted <b>within 24 hours</b> of the training${over ? ' – the deadline has passed, please submit it today' : ''}.</p><p>Open <b>My Training → Feedback &amp; effectiveness</b>.</p>`, key: `extfb_${a.employeeId}_${p.id}_${t}` });
+        await notify(S, 'extFeedbackDue', { plantId: p.plantId, employeeEmail: em, onlyRoles: ['employee'], departmentId: a.departmentId, subject: `${over ? 'OVERDUE: ' : ''}External training feedback form – ${p.title}`, body: `<p>Hello ${a.employeeName}, please submit the <b>External Training Feedback Form</b> for <b>${p.title}</b> (${day}). It must be submitted <b>within 24 hours</b> of the training${over ? ' – the deadline has passed, please submit it today' : ''}.</p><p>Open <b>My Training → Feedback &amp; effectiveness</b>.</p>`, key: `extfb_${a.employeeId}_${p.id}_${t}` });
         if (over) (byDeptHead.get(`${p.plantId}|${a.departmentId || ''}`) || byDeptHead.set(`${p.plantId}|${a.departmentId || ''}`, []).get(`${p.plantId}|${a.departmentId || ''}`)).push(`<li>${a.employeeName} – ${p.title} (${day})</li>`);
       }
     }
-    for (const [k, l] of byDeptHead) { const [plantId, departmentId] = k.split('|'); await notify(S, 'extFeedbackDue', { plantId, departmentId: departmentId || undefined, onlyRoles: ['deptHead'], subject: `External training feedback overdue: ${l.length} employee(s)`, body: `<p>The TRG-F-09 feedback form was not submitted within 24 hours for:</p><ul>${l.slice(0, 100).join('')}</ul>`, key: `extfbhod_${k}_${t}` }); }
+    for (const [k, l] of byDeptHead) { const [plantId, departmentId] = k.split('|'); await notify(S, 'extFeedbackDue', { plantId, departmentId: departmentId || undefined, onlyRoles: ['deptHead'], subject: `External training feedback overdue: ${l.length} employee(s)`, body: `<p>The external training feedback form was not submitted within 24 hours for:</p><ul>${l.slice(0, 100).join('')}</ul>`, key: `extfbhod_${k}_${t}` }); }
   });
-  await step('effSheets', async () => {   // TRG-F-21: effectiveness sheet within 90 days (trainee fills, HOD rates, MR closes)
+  await step('effSheets', async () => {   // effectiveness sheet within 90 days (trainee fills, HOD rates, MR closes)
     const cfg = noticeCfg(S, 'effSheetDue'); if (!cfg.enabled || !L.shouldRun(cfg.frequency, t)) return;
     const sheets = (await db.collection('effectivenessSheets').where('status', 'in', ['Pending', 'Trainee Submitted', 'HOD Rated']).get()).docs.map(d => ({ id: d.id, ...d.data() })), hod = new Map();
     for (const x of sheets) {
       const due = x.dueDate || L.addDays(x.trainingDate, 90), left = Math.round((new Date(due) - new Date(t)) / 864e5), over = left < 0, e = await emp(x.employeeId), em = await empEmail(x.employeeId, e);
-      if (x.status === 'Pending' && (over || [30, 14, 7, 3, 1, 0].includes(left))) await notify(S, 'effSheetDue', { plantId: x.plantId, employeeEmail: em, onlyRoles: ['employee'], subject: `${over ? 'OVERDUE: ' : ''}Training effectiveness sheet – ${x.topic}`, body: `<p>Hello ${x.employeeName}, please complete the <b>Training Effectiveness Report (TRG-F-21)</b> for <b>${x.topic}</b>. Due date: <b>${due}</b> (${over ? Math.abs(left) + ' day(s) overdue' : left + ' day(s) left'}; to be completed within 90 days of training).</p><p>Open <b>My Training → Feedback &amp; effectiveness</b>.</p>`, key: `effsh_${x.id}_${t}` });
+      if (x.status === 'Pending' && (over || [30, 14, 7, 3, 1, 0].includes(left))) await notify(S, 'effSheetDue', { plantId: x.plantId, employeeEmail: em, onlyRoles: ['employee'], subject: `${over ? 'OVERDUE: ' : ''}Training effectiveness sheet – ${x.topic}`, body: `<p>Hello ${x.employeeName}, please complete the <b>Training Effectiveness Report</b> for <b>${x.topic}</b>. Due date: <b>${due}</b> (${over ? Math.abs(left) + ' day(s) overdue' : left + ' day(s) left'}; to be completed within 90 days of training).</p><p>Open <b>My Training → Feedback &amp; effectiveness</b>.</p>`, key: `effsh_${x.id}_${t}` });
       if (x.status === 'Trainee Submitted' || (x.status === 'Pending' && over) || x.status === 'HOD Rated') { const k = `${x.plantId}|${x.departmentId || ''}|${x.status === 'HOD Rated' ? 'MR' : 'HOD'}`; (hod.get(k) || hod.set(k, []).get(k)).push(`<li>${x.employeeName} – ${x.topic} (due ${due}${over ? ', OVERDUE' : ''}) – ${x.status === 'Pending' ? 'trainee has not filled' : x.status}</li>`); }
     }
     for (const [k, l] of hod) { const [plantId, departmentId, who] = k.split('|'); await notify(S, 'effSheetDue', { plantId, departmentId: who === 'HOD' ? departmentId || undefined : undefined, onlyRoles: [who === 'HOD' ? 'deptHead' : 'plantAdmin'], subject: who === 'HOD' ? `Effectiveness sheets needing HOD action: ${l.length}` : `Effectiveness sheets awaiting MR review: ${l.length}`, body: `<ul>${l.slice(0, 100).join('')}</ul>`, key: `effshd_${k}_${t}` }); }

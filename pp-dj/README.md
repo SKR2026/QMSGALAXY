@@ -213,8 +213,8 @@ The in-app PDF reader fetches files from Firebase Storage, so the bucket must al
 
 ## v2.7.13 – Training Need Identification, external feedback (24 h), effectiveness (90 days)
 - **Training Need Identification** (menu): Dept Head picks a topic → department employees open for selection, or picks an employee → topics open. Plant Admin turns identified needs into a training plan.
-- **Training Effectiveness → External feedback (TRG-F-09)**: must be submitted within 24 h of the training end time; late submissions are flagged. Submitting creates the effectiveness sheet.
-- **Training Effectiveness → Sheets (TRG-F-21)**: due 90 days after training; trainee → HOD rating (8 questions, avg < 2.0 = inadequate, re-training decision) → MR review. Print layouts follow the templates.
+- **Training Effectiveness → External training feedback**: must be submitted within 24 h of the training end time; late submissions are flagged. Submitting creates the effectiveness sheet.
+- **Training Effectiveness → Effectiveness sheets**: due 90 days after training; trainee → HOD rating (8 questions, avg < 2.0 = inadequate, re-training decision) → MR review. Print layouts follow the templates.
 - Employees: **My Training → Feedback & effectiveness**.
 - Deploy: `js` folder + `firebase deploy --only firestore:rules` (new collections trainingNeeds, externalFeedback, effectivenessSheets).
 
@@ -233,3 +233,18 @@ The in-app PDF reader fetches files from Firebase Storage, so the bucket must al
 * After pulling this release run `firebase deploy --only functions` (new callables) and upload the front-end files.
 
 **Tests for this release:** `npm run test:tabs` seeds the demo data into an in-memory Firestore and, for every role (Super Admin, Plant Admin, Dept Head, Trainer, Employee), opens every menu page and sub-tab, uses search / filters / Excel / PDF, adds → edits → deletes a record through the real forms (Super Admin and Plant Admin), clicks every button once and finally checks that *Delete demo data* leaves real records untouched. `node functions/test/demo.test.js` runs the real `functions/index.js` against an in-memory database (role protection, isolation of real data, no e-mail for demo plants, idempotent seeding, clean removal).
+
+## v2.11.0
+- **Training Request** (open house programs): Department Head raises it for employees of his department → Super Admin approves / rejects → Plant Admin plans it (creates an External training plan and assigns the employees). New collection `trainingRequests`.
+- **Training Need Identification → Bulk upload** (Excel template; one row per employee and topic).
+- External training feedback tab now comes first; form codes F-09 / F-21 removed.
+- Feedback form: further training is due within one month; actual date can be recorded, with Due / Overdue / Done status.
+- Certificate: Polyplastics Group seal; verification QR at 60 % size.
+- Dropdowns sorted alphabetically (`js/sortselects.js`); months, years, priority and competency levels keep their natural order.
+- Deploy: website files **and** `firebase deploy --only firestore:rules,functions`.
+
+## v2.12.0
+- **Role access** – Trainer: no Employee Management, Certification, Training Need Identification or Reports. Department Head: no New Joiner / Existing Employee Training, Competency Assessment, DOJO Library or Manpower; Dignity Skill Matrix is view-only; sees only his own department. Grading / completing trainings is Super Admin, Plant Admin and Trainer only.
+- **Certificate** – restyled to the approved layout (Bebas Neue, IBM Plex); company name and signatories are set in Master Settings → Branding.
+- Deploy: website files **and** `firebase deploy --only firestore:rules,functions`.
+

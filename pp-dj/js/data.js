@@ -3,7 +3,7 @@ import {
   db, storage, functions, collection, doc, getDoc, getDocs, setDoc, addDoc, deleteDoc, query, where, onSnapshot,
   serverTimestamp, writeBatch, orderBy, limit, httpsCallable, ref as sref, uploadBytes, getDownloadURL
 } from './fb.js';
-import { state, ref, indexRef, isSuper, myPlant, activePlant } from './state.js';
+import { state, ref, indexRef, isSuper, myPlant, activePlant, deptScope } from './state.js';
 
 export const col = n => collection(db, n);
 const withId = d => ({ id: d.id, ...d.data() });
@@ -14,7 +14,7 @@ export async function list(name, cons = [], { shared = false, scoped = true } = 
   const base = p ? [where('plantId', '==', p)] : [];
   const qs = [query(col(name), ...base, ...cons)];
   if (shared && p) qs.push(query(col(name), where('plantId', '==', 'ALL'), ...cons));
-  return (await Promise.all(qs.map(q => getDocs(q)))).flatMap(s => s.docs.map(withId));
+  return deptScope((await Promise.all(qs.map(q => getDocs(q)))).flatMap(s => s.docs.map(withId)));
 }
 /** newest n docs by createdAt. Uses the plantId+createdAt index when it is deployed; otherwise falls back to a client-side sort so the page still works. */
 export async function latest(name, n = 300) {
@@ -28,14 +28,14 @@ export async function latest(name, n = 300) {
 export function subscribe(name, cons, cb, { scoped = true } = {}) {
   const p = scoped ? activePlant() : null;
   const q = query(col(name), ...(p ? [where('plantId', '==', p)] : []), ...cons);
-  const un = onSnapshot(q, s => cb(s.docs.map(withId)), e => console.error('subscribe', name, e));
+  const un = onSnapshot(q, s => cb(deptScope(s.docs.map(withId))), e => console.error('subscribe', name, e));
   state.unsubs.push(un); return un;
 }
 /** all docs of a collection where field == value (e.g. all assignments of one employee) */
 export async function listBy(name, field, value, extra = []) {
   // plantId constraint is required for non-super users: security rules can only prove a query is plant-scoped if the query says so
   const p = activePlant(), base = p ? [where('plantId', '==', p)] : [];
-  return (await getDocs(query(col(name), where(field, '==', value), ...base, ...extra))).docs.map(withId);
+  return deptScope((await getDocs(query(col(name), where(field, '==', value), ...base, ...extra))).docs.map(withId));
 }
 export async function getOne(name, id) { const s = await getDoc(doc(db, name, id)); return s.exists() ? withId(s) : null; }
 
@@ -70,7 +70,8 @@ export async function batchWrite(ops, size = 400) {          // ops: [{col,id?,d
     const b = writeBatch(db);
     for (const o of ops.slice(i, i + size)) {
       const r = o.id ? doc(db, o.col, o.id) : doc(col(o.col));
-      b.set(r, { ...o.data, updatedAt: serverTimestamp(), createdAt: serverTimestamp(), createdBy: state.user.uid, updatedBy: state.user.uid }, { merge: !!o.merge });
+      const born = o.update ? {} : { createdAt: serverTimestamp(), createdBy: state.user.uid };   // update: true keeps the original creation stamp
+      b.set(r, { ...o.data, ...born, updatedAt: serverTimestamp(), updatedBy: state.user.uid }, { merge: !!(o.merge || o.update) });
     }
     await b.commit();
   }

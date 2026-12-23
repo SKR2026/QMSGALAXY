@@ -10,11 +10,13 @@ import { log } from './data.js';
 import { cachedLogo, fetchLogo, applyLogo } from './brand.js';
 import { showLogin, openPublic } from './login.js';
 import { APP_VERSION } from './version.js';
+import { watchSelects } from './sortselects.js';
+watchSelects();
 
 // one colour per menu item (readable on the dark-navy sidebar)
 const ICON_COLORS = {
   dashboard: '#4dabf7', mytraining: '#69db7c', employees: '#ffa94d', newjoiner: '#63e6be', existing: '#74c0fc', calendar: '#ff8787', planning: '#ffd43b',
-  skillmatrix: '#da77f2', dignity: '#f783ac', assessment: '#38d9a9', certification: '#fcc419', effectiveness: '#51cf66', tni: '#ff922b', library: '#a9e34b', defects: '#ff6b6b',
+  skillmatrix: '#da77f2', dignity: '#f783ac', assessment: '#38d9a9', certification: '#fcc419', effectiveness: '#51cf66', tni: '#ff922b', trainingrequest: '#22b8cf', library: '#a9e34b', defects: '#ff6b6b',
   manpower: '#66d9e8', reports: '#e599f7', notifications: '#ffa8a8', master: '#b197fc', users: '#8ce99a', audit: '#ced4da'
 };
 

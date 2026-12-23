@@ -1,85 +1,120 @@
-// PDF certificate (jsPDF): blue header band with company logo, details grid, result band, verification QR, seal and signature lines
+// PDF certificate (jsPDF). Layout, fonts, sizes and colours follow the approved Polyplastics certificate (A4 landscape, measurements in pt):
+// header band with logo, details grid, result band, verification QR, company seal and two signature blocks.
 import { plantName } from './state.js';
 import { getOne } from './data.js';
-import { cachedLogo } from './brand.js';
+import { cachedLogo, fetchBranding } from './brand.js';
 import qrcode from './vendor/qrcode.js';
 import { baseUrl } from './examqr.js';
 
-const BLUE = [6, 104, 160], DARK = [27, 42, 65], GREY = [110, 122, 140], LINE = [205, 214, 226], GREEN = [34, 170, 84];
+const RUST = [154, 52, 18], ORANGE = [249, 115, 22], WHITE = [255, 255, 255], GRID = [224, 224, 224];
+const G22 = [34, 34, 34], G44 = [68, 68, 68], G55 = [85, 85, 85], G66 = [102, 102, 102];
+export const QR_SIZE = 84 * 0.6;                        // verification QR, pt (60 % of the earlier size)
+export const DEFAULT_COMPANY = 'Polyplastics Industries India Pvt. Ltd.';
 export const verifyUrl = c => `${baseUrl()}?verify=${encodeURIComponent(c.id || c.assignmentId || '')}`;
 
-/** builds the jsPDF document (also used by tests) */
-export function certificateDoc(c, { jsPDF = window.jspdf.jsPDF, logo = cachedLogo() } = {}) {
-  const d = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' }), W = d.internal.pageSize.getWidth(), H = d.internal.pageSize.getHeight();
-  const fill = col => d.setFillColor(...col), stroke = col => d.setDrawColor(...col), ink = col => d.setTextColor(...col);
-  const txt = (s, x, y, o = {}) => d.text(Array.isArray(s) ? s.map(String) : String(s ?? ''), x, y, o);
-  const spaced = (s, x, y, cs, o = {}) => {            // letter-spaced text; jsPDF ignores the spacing when aligning, so align by hand
-    s = String(s ?? ''); const w = d.getTextWidth(s) + cs * (s.length - 1);
-    txt(s, o.align === 'right' ? x - w : o.align === 'center' ? x - w / 2 : x, y, { charSpace: cs });
+const longDate = v => { const x = new Date(`${String(v || '').slice(0, 10)}T00:00:00`); return isNaN(x) ? String(v || '') : x.toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' }); };
+const FACES = { bebas: ['Bebas', 'normal'], sans: ['PlexSans', 'normal'], sansI: ['PlexSans', 'italic'], sansB: ['PlexSans', 'bold'], mono: ['PlexMono', 'normal'], monoB: ['PlexMono', 'bold'] };
+
+/** builds the jsPDF document (also used by tests). assets = contents of vendor/certassets.js */
+export function certificateDoc(c, { assets, jsPDF = window.jspdf.jsPDF, logo = cachedLogo(), signatories = {} }) {
+  const d = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4', compress: true }), W = d.internal.pageSize.getWidth(), H = d.internal.pageSize.getHeight();
+  for (const [k, [family, style]] of Object.entries(FACES)) { d.addFileToVFS(`${k}.ttf`, assets.FONTS[k]); d.addFont(`${k}.ttf`, family, style); }
+  const font = (k, size, colour) => { d.setFont(...FACES[k]); d.setFontSize(size); d.setTextColor(...colour); };
+  /** text with letter spacing; align = left | center | right (jsPDF ignores spacing when aligning, so align by hand) */
+  const txt = (s, x, y, { cs = 0, align = 'left' } = {}) => {
+    s = String(s ?? ''); if (!s) return;
+    const w = d.getTextWidth(s) + cs * (s.length - 1);
+    d.text(s, align === 'right' ? x - w : align === 'center' ? x - w / 2 : x, y, { charSpace: cs });
   };
-  const L = 62, R = W - 62, plant = c.plantName || plantName(c.plantId) || '', provisional = !c.certNo;
+  /** same, shrinking the type if it would not fit in max pt */
+  const fit = (s, x, y, max, o = {}) => {
+    s = String(s ?? ''); const size = d.getFontSize(), w = d.getTextWidth(s) + (o.cs || 0) * (s.length - 1);
+    if (w > max) d.setFontSize(size * max / w); txt(s, x, y, o); d.setFontSize(size);
+  };
+  const box = (x, y, w, h, colour) => { d.setFillColor(...colour); d.rect(x, y, w, h, 'F'); };
+  const line = (x1, y1, x2, y2, colour, lw) => { d.setDrawColor(...colour); d.setLineWidth(lw); d.line(x1, y1, x2, y2); };
+  const frame = (x, y, w, h, colour, lw) => { d.setDrawColor(...colour); d.setLineWidth(lw); d.rect(x, y, w, h, 'S'); };
 
-  // frame: thin double line + thick corner brackets
-  stroke(LINE); d.setLineWidth(.8); d.rect(22, 22, W - 44, H - 44); d.rect(27, 27, W - 54, H - 54);
-  stroke(BLUE); d.setLineWidth(4);
-  for (const [x, y, sx, sy] of [[14, 14, 1, 1], [W - 14, 14, -1, 1], [14, H - 14, 1, -1], [W - 14, H - 14, -1, -1]]) { d.line(x, y, x + 36 * sx, y); d.line(x, y, x, y + 36 * sy); }
+  const plant = c.plantName || plantName(c.plantId) || '', company = signatories.company || DEFAULT_COMPANY, date = longDate(c.completedDate);
+  const provisional = !c.certNo, score = c.score != null ? Number(c.score) : null, pass = c.passPct != null ? Number(c.passPct) : null;
+  const year = String(c.completedDate || '').slice(0, 4);
 
-  // header band with logo
-  fill(BLUE); d.rect(40, 40, W - 80, 66, 'F');
-  fill([255, 255, 255]); d.roundedRect(54, 50, 158, 46, 6, 6, 'F');
-  let drew = false;
-  if (logo) { try { const p = d.getImageProperties(logo), r = Math.min(146 / p.width, 38 / p.height), w = p.width * r, h = p.height * r; d.addImage(logo, p.fileType || 'PNG', 54 + (158 - w) / 2, 50 + (46 - h) / 2, w, h); drew = true; } catch { } }
-  if (!drew) { d.setFont('helvetica', 'bold'); d.setFontSize(18); ink(BLUE); txt('DOJO 2.0', 133, 79, { align: 'center' }); }
-  d.setFont('helvetica', 'bold'); d.setFontSize(10.5); ink([255, 255, 255]); spaced('COMPETENCY CERTIFICATE', R + 12, 70, 2.6, { align: 'right' });
-  d.setFont('helvetica', 'normal'); d.setFontSize(8.5); ink([196, 224, 242]); txt(`Code: ${c.employeeCode || ''}   ·   Date: ${c.completedDate || ''}`, R + 12, 86, { align: 'right' });
+  // double frame + corner brackets
+  frame(18, 18, W - 36, H - 36, RUST, 1.5); frame(25.9, 25.9, W - 51.8, H - 51.8, ORANGE, .75);
+  for (const [x, y, sx, sy] of [[8.2, 8.2, 1, 1], [W - 8.2, 8.2, -1, 1], [8.2, H - 8.2, 1, -1], [W - 8.2, H - 8.2, -1, -1]]) {
+    box(Math.min(x, x + 34.6 * sx), Math.min(y, y + 3.8 * sy), 34.6, 3.8, RUST); box(Math.min(x, x + 3.8 * sx), Math.min(y, y + 34.6 * sy), 3.8, 34.6, RUST);
+  }
+
+  // header band
+  box(31.5, 31.5, 779.3, 54, RUST);
+  d.setFillColor(...WHITE); d.roundedRect(59.2, 42.8, 141, 31.4, 5, 5, 'F');
+  const place = img => { const p = d.getImageProperties(img), r = Math.min(129 / p.width, 22 / p.height), w = p.width * r, h = p.height * r; d.addImage(img, p.fileType || 'PNG', 65.2 + (129 - w) / 2, 48.8 + (19.4 - h) / 2, w, h); };
+  try { place(logo || assets.LOGO); } catch { place(assets.LOGO); }
+  font('monoB', 8, WHITE); txt('COMPETENCY CERTIFICATE', 782, 55.5, { cs: 2.2, align: 'right' });
+  font('mono', 6.5, [225, 190, 178]); txt(`Emp ID: ${c.employeeCode || ''}  ·  Date: ${date}`, 782, 67.5, { align: 'right' });
 
   // heading + name
-  d.setFont('helvetica', 'normal'); d.setFontSize(8); ink(GREY); spaced(`${plant ? plant.toUpperCase() + '  —  ' : ''}TRAINING & COMPETENCY`, L, 134, 2.2);
-  d.setFont('helvetica', 'bold'); d.setFontSize(25); ink(BLUE); spaced('CERTIFICATE OF COMPETENCY', L, 164, 3.2);
-  d.setFont('helvetica', 'italic'); d.setFontSize(10); ink(GREY); txt('This is to certify that', L, 188);
-  d.setFont('helvetica', 'bold'); d.setFontSize(32); ink(BLUE); const nm = String(c.employeeName || '').toUpperCase(), nw = d.getTextWidth(nm); if (nw > R - L) d.setFontSize(32 * (R - L) / nw); txt(nm, L, 224);
-  d.setFont('helvetica', 'normal'); d.setFontSize(9); ink(GREY); spaced(`Employee Code: ${c.employeeCode || ''}`, L, 244, 1.2);
-  d.setFontSize(10.5); ink(DARK); txt('has successfully completed the training and has been assessed competent, as detailed below:', L, 266);
+  font('mono', 7, G44); fit(`${company.toUpperCase()} — TRAINING & COMPETENCY ${year}`, 59.5, 104.2, 720, { cs: 2.3 });
+  font('bebas', 20, RUST); txt('CERTIFICATE OF COMPETENCY', 59.5, 125.2, { cs: 3.25 });
+  font('sansI', 8.5, G55); txt('This is to certify that', 59.5, 147);
+  font('bebas', 26, RUST); fit(String(c.employeeName || '').toUpperCase(), 59.5, 171.8, 720, { cs: 1.9 });
+  font('mono', 7.5, G55); txt(`Employee ID: ${c.employeeCode || ''}`, 59.5, 188.2, { cs: 1.5 });
+  font('sansI', 8.5, G44); txt('has successfully completed the training and has been assessed competent, as detailed below:', 59.5, 204.8);
 
   // details grid
-  const cells = [['PLANT / LOCATION', plant || '—'], ['DEPARTMENT', c.departmentName || '—'], ['TRAINING', c.moduleName || '—'], ['COMPLETED ON', c.completedDate || '—']], gw = (R - L) / cells.length, gy = 278;
-  stroke(LINE); d.setLineWidth(.8); d.rect(L, gy, R - L, 46);
-  cells.forEach(([k, v], i) => {
-    const x = L + i * gw; if (i) d.line(x, gy, x, gy + 46);
-    d.setFont('helvetica', 'normal'); d.setFontSize(6.5); ink(GREY); spaced(k, x + 10, gy + 15, 1.4);
-    d.setFont('helvetica', 'bold'); d.setFontSize(10.5); ink(DARK); const lines = d.splitTextToSize(String(v), gw - 20); txt(lines.slice(0, 2), x + 10, gy + 30);
+  frame(59.6, 216.4, 722.3, 34.5, GRID, .75);
+  [['PLANT / LOCATION', plant, 71.6], ['DEPARTMENT', c.departmentName, 252.1], ['TRAINING', c.moduleName, 432.7], ['COMPLETED ON', date, 613.2]].forEach(([k, v, x], i) => {
+    if (i) line(x - 11.7, 216.8, x - 11.7, 250.5, GRID, .75);
+    font('mono', 5.5, G66); txt(k, x, 229.5, { cs: 1.1 });
+    font('sansB', 8.5, G22); fit(v || '—', x, 241.5, 156);
   });
 
   // result band
-  const by = 336, bh = 62, score = c.score != null ? Number(c.score) : null, pass = c.passPct != null ? Number(c.passPct) : null;
-  fill(BLUE); d.rect(L, by, R - L, bh, 'F'); const bw = (R - L) / 3;
-  stroke([60, 140, 190]); d.setLineWidth(.6); d.line(L + bw, by + 10, L + bw, by + bh - 10); d.line(L + 2 * bw, by + 10, L + 2 * bw, by + bh - 10);
-  const stat = (v, k, i) => { const cx = L + bw * i + bw / 2; d.setFont('helvetica', 'bold'); d.setFontSize(22); ink([255, 255, 255]); txt(v, cx, by + 31, { align: 'center' }); d.setFont('helvetica', 'normal'); d.setFontSize(6.5); ink([180, 214, 236]); spaced(k, cx, by + 47, 1.6, { align: 'center' }); };
-  stat(score != null ? `${score}%` : '—', 'SCORE', 0); stat(pass != null ? `${pass}%` : '—', 'PASS MARK', 1);
-  const cx3 = L + bw * 2.5; fill(GREEN); d.roundedRect(cx3 - 52, by + 14, 104, 24, 2, 2, 'F'); d.setFont('helvetica', 'bold'); d.setFontSize(10); ink([255, 255, 255]); spaced('COMPETENT', cx3, by + 30, 2, { align: 'center' });
-  d.setFont('helvetica', 'normal'); d.setFontSize(6.5); ink([180, 214, 236]); spaced(provisional ? 'PROVISIONAL – PENDING APPROVAL' : 'RESULT', cx3, by + 50, 1.4, { align: 'center' });
+  box(59.2, 260.2, 723, 49.6, RUST);
+  for (const x of [224.6, 390.4, 556.2]) line(x, 260.6, x, 309.4, [190, 122, 100], .8);
+  [[score != null ? String(score) : '—', 'SCORE', 141.7], [pass != null ? String(pass) : '—', 'PASS MARK', 307.3], [score != null ? `${score.toFixed(1)}%` : '—', 'PERCENTAGE', 473.2]].forEach(([v, k, x]) => {
+    font('bebas', 20, WHITE); txt(v, x, 284.2, { align: 'center' });
+    font('mono', 5.5, [235, 215, 208]); txt(k, x, 297.8, { cs: 1.5, align: 'center' });
+  });
+  box(635.8, 268.5, 67, 21.7, ORANGE); font('bebas', 10, WHITE); txt('COMPETENT', 669.3, 282.8, { cs: 1.2, align: 'center' });
+  font('mono', 5.5, [235, 215, 208]); txt(provisional ? 'Provisional – pending approval' : 'Result', 669.3, 299.2, { align: 'center' });
 
   // verification QR (opens a public page that confirms the certificate)
-  const q = qrcode(0, 'M'); q.addData(verifyUrl(c)); q.make(); const n = q.getModuleCount(), qs = 84, cell = qs / n, qx = R - qs, qy = 418;
-  stroke(LINE); d.setLineWidth(.8); fill([255, 255, 255]); d.rect(qx - 6, qy - 6, qs + 12, qs + 12, 'FD'); fill(DARK);
-  for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (q.isDark(r, k)) d.rect(qx + k * cell, qy + r * cell, cell + .15, cell + .15, 'F');
-  d.setFont('helvetica', 'normal'); d.setFontSize(6.5); ink(GREY); spaced('SCAN TO VERIFY', qx + qs / 2, qy + qs + 17, 1.6, { align: 'center' });
-  d.setFontSize(6.5); txt(c.certNo || 'Certificate number pending', qx + qs / 2, qy + qs + 26, { align: 'center' });
+  const q = qrcode(0, 'M'); q.addData(verifyUrl(c)); q.make(); const n = q.getModuleCount(), cell = QR_SIZE / n, qx = 722.2 - QR_SIZE / 2, qy = 354.7 - QR_SIZE / 2;
+  d.setFillColor(...WHITE); d.setDrawColor(221, 221, 221); d.setLineWidth(.75); d.rect(694.1, 326.6, 56.3, 56.3, 'FD'); d.setFillColor(0, 0, 0);
+  for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (q.isDark(r, k)) d.rect(qx + k * cell, qy + r * cell, cell + .08, cell + .08, 'F');
+  font('mono', 5, G55); txt('SCAN TO VERIFY', 722.2, 393, { cs: 1.4, align: 'center' });
+  font('mono', 4, G55); txt(c.certNo || 'Certificate number pending', 722.2, 399.8, { cs: .38, align: 'center' });
 
-  // seal
-  const sx = W / 2, sy = 470; stroke(BLUE); d.setLineWidth(1.6); d.circle(sx, sy, 38); d.setLineWidth(.7); d.circle(sx, sy, 33); d.circle(sx, sy, 23);
-  d.setFont('helvetica', 'bold'); d.setFontSize(11); ink(BLUE); txt('DOJO', sx, sy + 1, { align: 'center' }); d.setFontSize(8); txt('2.0', sx, sy + 12, { align: 'center' });
-  d.setFont('helvetica', 'normal'); d.setFontSize(6); spaced('OFFICIAL SEAL', sx, sy + 51, 1.6, { align: 'center' }); d.setFontSize(6.5); ink(GREY); txt(c.completedDate || '', sx, sy + 60, { align: 'center' });
+  drawSeal(d, assets.MARK, 420.8, 493.8, c.completedDate);
 
-  // signatures
-  stroke(DARK); d.setLineWidth(.8); d.line(L, 532, L + 190, 532); d.line(R - 190 - 100, 532, R - 100, 532);
-  d.setFont('helvetica', 'bold'); d.setFontSize(9); ink(DARK); txt(c.trainerName || ' ', L + 95, 545, { align: 'center' });
-  d.setFont('helvetica', 'normal'); d.setFontSize(7); ink(GREY); txt(c.trainerName ? 'Trainer' : 'Trainer / Assessor', L + 95, 556, { align: 'center' }); txt(plant ? `${plant} · Authorised signatory` : 'Authorised signatory', R - 195, 556, { align: 'center' });
+  // signature blocks: names / designations come from Master Settings → Branding
+  const s = signatories, leftName = s.leftName || c.trainerName || '', leftTitle = s.leftName ? s.leftTitle : 'Trainer';
+  const rightTitle = s.rightName ? s.rightTitle : 'Authorised signatory', rightOrg = s.rightName ? s.rightOrg || company : plant;
+  line(76.5, 532.2, 240.8, 532.2, G55, .75); line(600.8, 523.2, 765.8, 523.2, G55, .75);
+  font('sansB', 7.5, G22); fit(leftName, 158.6, 544.5, 164, { align: 'center' }); fit(s.rightName || '', 683.3, 535.5, 165, { align: 'center' });
+  font('mono', 6, G44); for (const [v, x, y] of [[leftTitle, 158.6, 554.2], [rightTitle, 683.3, 545.2], [rightOrg, 683.3, 554.2]]) fit(v || '', x, y, 200, { cs: .36, align: 'center' });
   return d;
 }
 
-export function makeCertificate(c) {
-  certificateDoc(c).save(`Certificate_${c.employeeCode || 'employee'}_${(c.certNo || 'draft').replace(/[^A-Za-z0-9]+/g, '_')}.pdf`);
+/** Polyplastics Group official seal; (sx, sy) = centre, outer radius 39 pt */
+export function drawSeal(d, mark, sx, sy, date) {
+  d.setDrawColor(...RUST); d.setLineWidth(1.5); d.circle(sx, sy, 39, 'S'); d.setLineWidth(.75); d.circle(sx, sy, 28, 'S');
+  // group name arched over the top, one rotated letter at a time
+  const name = 'POLYPLASTICS GROUP', from = 182, to = -2, rad = 31;
+  d.setFont(...FACES.mono); d.setFontSize(6.11); d.setTextColor(...RUST);
+  [...name].forEach((ch, i) => {
+    const a = (from + (to - from) * i / (name.length - 1)) * Math.PI / 180, rot = a - Math.PI / 2, half = d.getTextWidth(ch) / 2;
+    d.text(ch, sx + rad * Math.cos(a) - half * Math.cos(rot), sy - rad * Math.sin(a) + half * Math.sin(rot), { angle: rot * 180 / Math.PI });
+  });
+  d.addImage(mark, 'PNG', sx - 15.8, sy - 18.3, 32.2, 36.7);
+  d.setFontSize(5.5); const label = 'OFFICIAL SEAL', cs = 1.5; d.text(label, sx - (d.getTextWidth(label) + cs * (label.length - 1)) / 2, 543.8, { charSpace: cs });
+  d.setFontSize(6); d.setTextColor(...G55); d.text(longDate(date), sx, 554.2, { align: 'center' });
+}
+
+export async function makeCertificate(c) {
+  const [assets, branding] = await Promise.all([import('./vendor/certassets.js'), fetchBranding()]);
+  certificateDoc(c, { assets, logo: branding.logo, signatories: branding }).save(`Certificate_${c.employeeCode || 'employee'}_${(c.certNo || 'draft').replace(/[^A-Za-z0-9]+/g, '_')}.pdf`);
 }
 
 /** Trainer for a certificate: stored name, else the assignment's trainer, the training plan's trainer, or the employee's assigned trainer */

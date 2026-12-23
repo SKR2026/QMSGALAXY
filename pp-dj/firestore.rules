@@ -41,6 +41,12 @@ service cloud.firestore {
       return isSuper() || ((isPA() || isTrainer() || isHead()) &&
         resource.data.plantId == myPlant() && request.resource.data.plantId == myPlant());
     }
+    // training execution (assessments, attendance, scores) – not for Department Heads
+    function trCreate() { return isSuper() || ((isPA() || isTrainer()) && request.resource.data.plantId == myPlant()); }
+    function trUpdate() {
+      return isSuper() || ((isPA() || isTrainer()) && resource.data.plantId == myPlant() && request.resource.data.plantId == myPlant());
+    }
+    function headOwnDept(d) { return d.get('departmentId', '') == me().get('departmentId', '#'); }
     function onlyKeys(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
     function notCompleting() {
       return !(request.resource.data.get('status', '') == 'Completed' && resource.data.get('status', '') != 'Completed');
@@ -99,14 +105,15 @@ service cloud.firestore {
     match /trainingAssignments/{id} {
       allow read: if staffRead(resource.data) || ownRead(resource.data);
       allow create: if opCreate() && request.resource.data.status != 'Completed';
-      allow update: if (opUpdate() && notCompleting()) ||
-        (ownRead(resource.data) && onlyKeys(['ackAt', 'updatedAt', 'updatedBy']));
+      allow update: if (trUpdate() && notCompleting()) ||
+        ((ownRead(resource.data) || (isHead() && resource.data.get('employeeId', '') == me().get('employeeId', '#')))
+          && onlyKeys(['ackAt', 'updatedAt', 'updatedBy']));
       allow delete: if paDelete();
     }
     match /trainingAttendance/{id} {
       allow read: if staffRead(resource.data) || ownRead(resource.data);
-      allow create: if opCreate();
-      allow update: if opUpdate();
+      allow create: if trCreate();
+      allow update: if trUpdate();
       allow delete: if paDelete();
     }
 
@@ -130,7 +137,7 @@ service cloud.firestore {
     match /certificates/{id} {
       allow read: if staffRead(resource.data) || ownRead(resource.data);
       allow create: if false;                      // issued by Cloud Functions on completion
-      allow update: if (isSuper() || ((isPA() || isHead()) && resource.data.plantId == myPlant()))
+      allow update: if (isSuper() || ((isPA() || (isHead() && headOwnDept(resource.data))) && resource.data.plantId == myPlant()))
         && onlyKeys(['status', 'certNo', 'approvedBy', 'approvedByName', 'approvedAt', 'issuedAt', 'updatedAt', 'updatedBy']);
       allow delete: if false;
     }
@@ -152,19 +159,37 @@ service cloud.firestore {
     // Training need identification (Dept Head / PA / Super) – TNI
     match /trainingNeeds/{id} {
       allow read: if staffRead(resource.data);
-      allow create: if opCreate();
-      allow update: if opUpdate();
+      allow create: if isSuper() || ((isPA() || (isHead() && headOwnDept(request.resource.data))) && request.resource.data.plantId == myPlant());
+      allow update: if isSuper() || ((isPA() || (isHead() && headOwnDept(resource.data))) && resource.data.plantId == myPlant() && request.resource.data.plantId == myPlant());
       allow delete: if paDelete();
     }
-    // TRG-F-09 External training feedback – trainee submits within 24 h; HOD / QMS / Training Exec. sign afterwards
+    // Training request for open house programs: Dept Head raises → Super Admin approves → Plant Admin plans
+    match /trainingRequests/{id} {
+      allow read: if isSuper() || ((isPA() || isHead()) && resource.data.plantId == myPlant());
+      allow create: if isHead() && request.resource.data.plantId == myPlant()
+        && request.resource.data.departmentId == me().get('departmentId', '#')
+        && request.resource.data.status == 'Pending Approval' && request.resource.data.requestedBy == request.auth.uid;
+      allow update: if
+        (isSuper() && resource.data.status == 'Pending Approval' && request.resource.data.status in ['Approved', 'Rejected']
+          && onlyKeys(['status', 'decisionRemarks', 'decidedBy', 'decidedByName', 'decidedDate', 'updatedAt', 'updatedBy'])) ||
+        (isHead() && resource.data.plantId == myPlant() && resource.data.departmentId == me().get('departmentId', '#')
+          && resource.data.status == 'Pending Approval' && request.resource.data.status == 'Pending Approval'
+          && onlyKeys(['title', 'agency', 'venue', 'proposedDate', 'fee', 'justification', 'employeeIds', 'employees', 'updatedAt', 'updatedBy'])) ||
+        (isPA() && resource.data.plantId == myPlant() && resource.data.status == 'Approved' && request.resource.data.status == 'Planned'
+          && onlyKeys(['status', 'planId', 'plannedDate', 'plannedBy', 'plannedByName', 'updatedAt', 'updatedBy']));
+      allow delete: if isHead() && resource.data.plantId == myPlant() && resource.data.departmentId == me().get('departmentId', '#')
+        && resource.data.status == 'Pending Approval';
+    }
+    // External training feedback – trainee submits within 24 h; HOD / QMS / Training Exec. sign afterwards
     match /externalFeedback/{id} {
       allow read: if staffRead(resource.data) || ownRead(resource.data);
       allow create: if opCreate() || (isActive() && role() == 'employee' && ownRead(request.resource.data) && request.resource.data.plantId == myPlant());
       allow update: if opUpdate() || (ownRead(resource.data) && !resource.data.keys().hasAny(['hodSign']) &&
-        onlyKeys(['topic','agency','trainingDate','timeFrom','timeTo','venue','address','faculty','hiredAgency','contact','briefUp','materialReceived','materialFormat','certReceived','certFormat','materialInLibrary','certInHR','certInDMS','imparted','furtherTo','furtherDate','furtherFrom','furtherTo2','remarks','updatedAt','updatedBy']));
+        onlyKeys(['topic','agency','trainingDate','timeFrom','timeTo','venue','address','faculty','hiredAgency','contact','briefUp','materialReceived','materialFormat','certReceived','certFormat','materialInLibrary','certInHR','certInDMS','imparted','furtherTo','furtherDate','furtherFrom','furtherTo2','furtherDone','remarks','updatedAt','updatedBy'])) ||
+        (ownRead(resource.data) && onlyKeys(['furtherDone','updatedAt','updatedBy']));       // actual date of onward training, also after the HOD has signed
       allow delete: if paDelete();
     }
-    // TRG-F-21 Training effectiveness sheet – due 90 days after training
+    // Training effectiveness sheet – due 90 days after training
     match /effectivenessSheets/{id} {
       allow read: if staffRead(resource.data) || ownRead(resource.data);
       allow create: if opCreate() || (isActive() && role() == 'employee' && ownRead(request.resource.data) && request.resource.data.plantId == myPlant() && request.resource.data.status == 'Pending');
@@ -194,21 +219,21 @@ service cloud.firestore {
     }
     match /wsAssessments/{id} {
       allow read: if staffRead(resource.data);
-      allow create: if opCreate();
-      allow update: if opUpdate();
+      allow create: if trCreate();
+      allow update: if trUpdate();
       allow delete: if paDelete();
     }
     match /theoryAssessments/{id} {
       allow read: if staffRead(resource.data);
-      allow create: if opCreate();
-      allow update: if opUpdate();
+      allow create: if trCreate();
+      allow update: if trUpdate();
       allow delete: if paDelete();
     }
     match /msPlans/{id} {
       allow read: if staffRead(resource.data);
-      allow create: if opCreate();
-      allow update: if opUpdate();
-      allow delete: if isSuper() || ((isPA() || isTrainer() || isHead()) && resource.data.plantId == myPlant());
+      allow create: if trCreate();
+      allow update: if trUpdate();
+      allow delete: if isSuper() || ((isPA() || isTrainer()) && resource.data.plantId == myPlant());
     }
 
     // ---------- learning ----------

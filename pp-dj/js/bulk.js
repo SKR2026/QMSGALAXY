@@ -21,7 +21,13 @@ export function downloadTemplate(name, head, sample) {
 }
 export async function readRows(file) {
   const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
-  return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '', raw: false, dateNF: 'yyyy-mm-dd' });
+  const sheet = wb.Sheets[wb.SheetNames[0]];
+  for (const [k, c] of Object.entries(sheet)) {        // real Excel date cells → yyyy-mm-dd, whatever format the cell shows
+    if (k[0] === '!' || c.t !== 'd') continue;
+    const d = new Date(new Date(c.v).getTime() + 12 * 3600e3); if (d.getFullYear() < 1901) continue;     // + 12 h: Excel midnights can read a few seconds early; times are left alone
+    Object.assign(c, { t: 's', v: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }); delete c.w; delete c.z;
+  }
+  return XLSX.utils.sheet_to_json(sheet, { defval: '', raw: false, dateNF: 'yyyy-mm-dd' });
 }
 
 /**
