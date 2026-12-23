@@ -13,7 +13,7 @@ export async function render(root) {
   const exams = (await list('assessments', [], { shared: true })).filter(a => a.active !== false && a.method === 'MCQ (online)' && a.questions?.length);
   const write = canWrite('library'), emp = isEmployee() ? await getOne('employees', state.profile.employeeId) : null;
   crudPage(root, {
-    collection: 'learningMaterials', title: 'DOJO Learning Library', single: 'learning material', write, shared: true, exportName: 'learning_library', formSize: 'lg',
+    collection: 'learningMaterials', title: 'DOJO Learning Library', single: 'learning material', write, canDelete: isSuper(), shared: true, exportName: 'learning_library', formSize: 'lg',
     defaults: { status: 'Active', version: '1.0', plantId: isSuper() ? 'ALL' : undefined },
     fields: [plantField(true), { key: 'title', label: 'Title', required: true }, { key: 'category', label: 'Category', type: 'select', required: true, options: CATS, col: 4 },
       { key: 'departmentId', label: 'Department (blank = all)', type: 'select', dependsOn: 'plantId', options: v => opts('departments', { plantId: v.plantId || activePlant() }), col: 4 },

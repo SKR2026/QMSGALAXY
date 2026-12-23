@@ -48,25 +48,30 @@ const isDemoDoc = d => d.isDemo === true || DEMO.isDemoPlant(d.plantId);
     assert.ok(count(isDemoDoc) >= seeded.written, 'every written record is demo-tagged');
     assert.ok(Object.entries(DB).filter(([k]) => k.startsWith('employees/demo_p')).every(([k, d]) => d.isDemo && d.createdAt), 'timestamps and flags present');
   });
-  await T('real data is untouched by seeding', async () => { assert.strictEqual(JSON.stringify(Object.entries(DB).filter(([k]) => !k.startsWith('activityLogs') && !isDemoDoc(DB[k]) && !k.startsWith('plants/demo_'))), real); });
+  await T('real data is untouched by seeding', async () => { assert.strictEqual(JSON.stringify(Object.entries(DB).filter(([k]) => !k.startsWith('activityLogs') && !k.startsWith('masters/seed_') && !isDemoDoc(DB[k]) && !k.startsWith('plants/demo_'))), real); });
+  await T('demo log entries carry no address and are never queued; a refresh drops stale demo records but keeps what was typed in', async () => {
+    assert.ok(Object.entries(DB).filter(([k]) => k.startsWith('notifications/')).every(([, d]) => d.status === 'Skipped' && !d.to.length));
+    DB['trainingPlans/demo_stale'] = { plantId: 'demo_p1', isDemo: true }; DB['trainingPlans/typed'] = { plantId: 'demo_p1' };
+    await fn.seedDemoData(asUser('sa')); assert.ok(!DB['trainingPlans/demo_stale']); assert.ok(DB['trainingPlans/typed']); delete DB['trainingPlans/typed'];
+  });
   await T('status reports the records per collection', async () => { const s = await fn.demoDataStatus(asUser('sa')); assert.ok(s.total >= seeded.written); assert.strictEqual(s.plants, 2); assert.strictEqual(s.byCollection.employees, 52); });
   await T('seeding again is idempotent (same document ids, no growth)', async () => { const before = Object.keys(DB).length; await fn.seedDemoData(asUser('sa')); assert.strictEqual(Object.keys(DB).length, before + 1 /* one more audit log */); });
   await T('no e-mail can be queued for a demo plant (trigger + notify guard)', async () => {
-    const before = count((d, k) => k.startsWith('notifications/'));
+    const before = count((d, k) => k.startsWith('notifications/') && d.status !== 'Skipped');
     await fn.onEmployeeCreated({ params: { id: 'demo_p1__DP1001' }, data: { data: () => DB['employees/demo_p1__DP1001'] } });
     await fn.onAssignmentCreated({ params: { id: 'x' }, data: { data: () => ({ ...DB['trainingAssignments/demo_p1_pl_001__DP1001'] || Object.values(DB).find(d => d.moduleId && d.type === 'existing'), isDemo: false, plantId: 'demo_p1', type: 'existing' }) } });
     DB['employees/demo_p1__MANUAL'] = { plantId: 'demo_p1', code: 'MANUAL', name: 'Added by hand', status: 'Active', doj: new Date().toISOString().slice(0, 10), email: 'real@person.com' };
     await fn.onEmployeeCreated({ params: { id: 'demo_p1__MANUAL' }, data: { data: () => DB['employees/demo_p1__MANUAL'] } });
-    assert.strictEqual(count((d, k) => k.startsWith('notifications/')), before, 'no notifications queued'); assert.strictEqual(SENT.length, 0);
+    assert.strictEqual(count((d, k) => k.startsWith('notifications/') && d.status !== 'Skipped'), before, 'no notifications queued'); assert.strictEqual(SENT.length, 0);
   });
   await T('daily job skips demo plants (no refresher assignments, no mail)', async () => {
     const beforeA = count((d, k) => k.startsWith('trainingAssignments/'));
-    await fn.dailyJobs(); assert.strictEqual(count((d, k) => k.startsWith('notifications/')), 0); assert.strictEqual(count((d, k) => k.startsWith('trainingAssignments/')), beforeA);
+    await fn.dailyJobs(); assert.strictEqual(count((d, k) => k.startsWith('notifications/') && d.status !== 'Skipped'), 0); assert.strictEqual(count((d, k) => k.startsWith('trainingAssignments/')), beforeA);
   });
   await T('clear removes every demo record and anything created inside a demo plant – and nothing else', async () => {
     const c = await fn.clearDemoData(asUser('sa')); assert.ok(c.deleted > seeded.written);
     assert.strictEqual(count((d, k) => isDemoDoc(d) || k.startsWith('plants/demo_')), 0, 'no demo record remains');
-    assert.strictEqual(JSON.stringify(Object.entries(DB).filter(([k]) => !k.startsWith('activityLogs'))), real, 'real records identical');
+    assert.strictEqual(JSON.stringify(Object.entries(DB).filter(([k]) => !k.startsWith('activityLogs') && !k.startsWith('masters/seed_'))), real, 'real records identical');
     const s = await fn.demoDataStatus(asUser('sa')); assert.strictEqual(s.total, 0);
   });
   await T('logins are never deleted: a user in a demo plant is reported, not removed', async () => {

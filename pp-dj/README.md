@@ -253,3 +253,7 @@ The in-app PDF reader fetches files from Firebase Storage, so the bucket must al
 - **Demo data**: *Add / refresh* now rebuilds the demo records cleanly and adds notification log, audit trail, a planned training request, further-training dates, readable library files, and a certificate for every active demo employee.
 - Deploy: website files **and** `firebase deploy --only firestore:rules,functions`.
 
+## v2.14.0
+- **DOJO Learning Library** – Trainer and Employee: view only. Plant Admin: add, edit and assign for own plant. Delete: Super Admin only.
+- Deploy: website files **and** `firebase deploy --only firestore:rules,storage`.
+

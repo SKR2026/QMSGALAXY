@@ -107,4 +107,10 @@ await T('Dept Head cannot record attendance', () => no(setDoc(doc(as('hd1'), 'tr
 await T('Trainer cannot raise a training need', () => no(setDoc(doc(as('tr1'), 'trainingNeeds/x'), { plantId: 'p1', departmentId: 'd1' })));
 await T('Dept Head raises a need for his department only', async () => { await ok(setDoc(doc(as('hd1'), 'trainingNeeds/y'), { plantId: 'p1', departmentId: 'd1' })); await no(setDoc(doc(as('hd1'), 'trainingNeeds/z'), { plantId: 'p1', departmentId: 'd2' })); });
 
+// ---------- learning library: trainer view only, Plant Admin adds, only Super Admin deletes ----------
+await env.withSecurityRulesDisabled(async c => { await setDoc(doc(c.firestore(), 'learningMaterials/lm1'), { plantId: 'p1', title: 'SOP', revisions: [{ version: '1' }] }); });
+await T('Trainer can read but not add, edit or delete library material', async () => { await ok(getDoc(doc(as('tr1'), 'learningMaterials/lm1'))); await no(setDoc(doc(as('tr1'), 'learningMaterials/lm2'), { plantId: 'p1' })); await no(updateDoc(doc(as('tr1'), 'learningMaterials/lm1'), { title: 'x' })); await no(deleteDoc(doc(as('tr1'), 'learningMaterials/lm1'))); });
+await T('Plant Admin adds and edits, cannot delete or drop revisions', async () => { await ok(setDoc(doc(as('pa1'), 'learningMaterials/lm3'), { plantId: 'p1' })); await ok(updateDoc(doc(as('pa1'), 'learningMaterials/lm1'), { title: 'SOP 2' })); await no(updateDoc(doc(as('pa1'), 'learningMaterials/lm1'), { revisions: [] })); await no(deleteDoc(doc(as('pa1'), 'learningMaterials/lm1'))); });
+await T('Super Admin deletes library material', () => ok(deleteDoc(doc(as('sa'), 'learningMaterials/lm1'))));
+
 console.log(`\n${n} passed, ${fail} failed`); await env.cleanup(); process.exit(fail ? 1 : 0);
