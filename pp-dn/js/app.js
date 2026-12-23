@@ -45,7 +45,7 @@ let currentPage     = 1;
 const PAGE_SIZE     = 20;
 let sortCol         = "submissionDate";
 let sortDir         = "desc";
-let selectedDocIds  = new Set();
+let pendingDeleteIds = [];   // exactly the rows ticked when "Delete Selected" was pressed
 let activeDocModalId = null;
 let assignModalDocId = null;
 let returnModalDocId = null;
@@ -623,6 +623,7 @@ function buildSidebar() {
   if (isSuperadmin()) {
     document.querySelectorAll(".superadmin-only").forEach(el => el.classList.remove("d-none"));
     document.getElementById("bulkActions").classList.remove("d-none");
+    document.querySelectorAll(".role-badge-readonly").forEach(el => el.classList.add("d-none"));
   }
 
   // Corporate MR — explicitly block all delete access (belt-and-suspenders)
@@ -792,27 +793,11 @@ function setupNavigation() {
     renderDocTable(allDocuments);
   });
 
-  // Master checkbox
-  document.getElementById("masterCheckbox")?.addEventListener("change", e => {
-    document.querySelectorAll(".row-checkbox").forEach(cb => {
-      cb.checked = e.target.checked;
-      e.target.checked ? selectedDocIds.add(cb.dataset.id) : selectedDocIds.delete(cb.dataset.id);
-    });
-    updateSelectionUI();
-  });
-
   // Export Excel
   document.getElementById("exportExcelBtn").addEventListener("click", exportToExcel);
 
-  // Delete selected
-  document.getElementById("deleteSelectedBtn")?.addEventListener("click", () => {
-    if (!selectedDocIds.size) return showToast("Select at least one record.", "warning");
-    document.getElementById("deleteCount").textContent = selectedDocIds.size;
-    new bootstrap.Modal(document.getElementById("deleteModal")).show();
-  });
-
-  // Confirm delete
-  document.getElementById("confirmDeleteBtn").addEventListener("click", handleDeleteRecords);
+  // Row selection + delete (one handler set for all three tables)
+  setupBulkDelete();
 
   // MR filters — dropdowns & search filter in-memory instantly (no re-fetch)
   ["mrFilterPlant","mrFilterDept","mrFilterCat","mrFilterStatus"].forEach(id => {
@@ -825,27 +810,70 @@ function setupNavigation() {
 const SIDEBAR_FULL = 260;   // matches --sidebar-width in styles.css
 const SIDEBAR_MINI = 56;    // icon-strip width
 
-function updateSelectionUI() {
-  const count = selectedDocIds.size;
-  const badge = document.getElementById("selectedCountBadge");
-  const deleteBtn = document.getElementById("deleteSelectedBtn");
+// ── Bulk selection ──────────────────────────────────────────────────────────
+// The ticked boxes on screen are the only record of what is selected.
+const BULK_TABLES = [
+  { body: "docTableBody",       master: "masterCheckbox",    selectAll: "selectAllBtn",          del: "deleteSelectedBtn",  badge: "selectedCountBadge" },
+  { body: "mrAllTableBody",     master: "mrAllMasterCb",     selectAll: "mrAllSelectAllBtn",     del: "mrAllDeleteBtn",     badge: "mrAllSelectedBadge" },
+  { body: "mrAllViewTableBody", master: "mrAllViewMasterCb", selectAll: "mrAllViewSelectAllBtn", del: "mrAllViewDeleteBtn", badge: "mrAllViewSelectedBadge" },
+];
+
+const rowBoxes = t => [...document.querySelectorAll(`#${t.body} .row-select`)];
+
+function refreshSelectionUI(t) {
+  const boxes = rowBoxes(t);
+  const count = boxes.filter(cb => cb.checked).length;
+  const all   = count > 0 && count === boxes.length;
+  const master = document.getElementById(t.master);
+  if (master) { master.checked = all; master.indeterminate = count > 0 && !all; }
+  const del = document.getElementById(t.del);
+  if (del) del.disabled = count === 0;
+  const badge = document.getElementById(t.badge);
   if (badge) {
-    if (count > 0) {
-      badge.textContent = count;
-      badge.style.setProperty("display", "inline-block", "important");
-    } else {
-      badge.style.setProperty("display", "none", "important");
-    }
+    badge.textContent = count;
+    badge.style.setProperty("display", count ? "inline-block" : "none", "important");
   }
-  // Also update Select All button label
-  const selectAllBtn = document.getElementById("selectAllBtn");
-  if (selectAllBtn) {
-    const total = document.querySelectorAll(".row-checkbox").length;
-    const allSelected = count > 0 && count === total;
-    selectAllBtn.innerHTML = allSelected
-      ? `<i class="bi bi-x-square"></i> Deselect All`
-      : `<i class="bi bi-check-all"></i> Select All <span style="font-size:11px;opacity:0.7;">${count > 0 ? "("+count+" selected)" : ""}</span>`;
-  }
+  const selectAll = document.getElementById(t.selectAll);
+  if (selectAll) selectAll.innerHTML = all
+    ? `<i class="bi bi-x-square"></i> Deselect All`
+    : `<i class="bi bi-check-all"></i> Select All`;
+}
+
+function setAllRows(t, checked) {
+  rowBoxes(t).forEach(cb => { cb.checked = checked; });
+  refreshSelectionUI(t);
+}
+
+function setupBulkDelete() {
+  BULK_TABLES.forEach(t => {
+    const body = document.getElementById(t.body);
+    if (!body) return;
+    body.addEventListener("change", e => { if (e.target.matches(".row-select")) refreshSelectionUI(t); });
+    // A re-render (filter, page change, reload) starts with whatever the new rows show
+    new MutationObserver(() => refreshSelectionUI(t)).observe(body, { childList: true });
+    document.getElementById(t.master)?.addEventListener("change", e => setAllRows(t, e.target.checked));
+    document.getElementById(t.selectAll)?.addEventListener("click", () =>
+      setAllRows(t, !rowBoxes(t).every(cb => cb.checked)));
+    document.getElementById(t.del)?.addEventListener("click", () => openDeleteModal(t));
+    refreshSelectionUI(t);
+  });
+  document.getElementById("confirmDeleteBtn").addEventListener("click", handleDeleteRecords);
+}
+
+function openDeleteModal(t) {
+  const picked = rowBoxes(t).filter(cb => cb.checked);
+  if (!picked.length) return showToast("Select at least one record.", "warning");
+  pendingDeleteIds = picked.map(cb => cb.dataset.id);
+  document.getElementById("deleteCount").textContent = picked.length;
+  document.getElementById("deleteList").innerHTML = picked.map(cb => {
+    const row = cb.closest("tr");
+    const refNo = row.querySelector(".doc-col-ref")?.textContent.trim() || "";
+    const title = row.querySelector(".doc-col-title")?.getAttribute("title") || "";
+    return `<li>${escHtml(refNo)}${title ? " · " + escHtml(title) : ""}</li>`;
+  }).join("");
+  document.getElementById("deleteReason").value = "";
+  hideError("deleteError");
+  bootstrap.Modal.getOrCreateInstance(document.getElementById("deleteModal")).show();
 }
 
 function applySidebarLayout(collapsed) {
@@ -1373,7 +1401,7 @@ function renderDocTable(docs) {
 
   tbody.innerHTML = pageDocs.map(d => buildUnifiedRow(d, {
     checkboxHtml: isSuperadmin()
-      ? `<td><input type="checkbox" class="row-checkbox" data-id="${d.id}" ${selectedDocIds.has(d.id) ? "checked" : ""}></td>`
+      ? `<td><input type="checkbox" class="row-select" data-id="${d.id}"></td>`
       : "",
     showAssignReturn: isCorporateMR() || isSuperadmin(),
   })).join("");
@@ -1385,11 +1413,6 @@ function renderDocTable(docs) {
     btn.addEventListener("click", () => openAssignModal(btn.dataset.id)));
   tbody.querySelectorAll(".return-btn").forEach(btn =>
     btn.addEventListener("click", () => openReturnModal(btn.dataset.id)));
-  tbody.querySelectorAll(".row-checkbox").forEach(cb =>
-    cb.addEventListener("change", e => {
-      e.target.checked ? selectedDocIds.add(cb.dataset.id) : selectedDocIds.delete(cb.dataset.id);
-      updateSelectionUI();
-    }));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -2296,27 +2319,6 @@ function renderMRAllDocs() {
   // Wire view buttons + superadmin checkboxes
   tbody.querySelectorAll(".view-doc-btn").forEach(b =>
     b.addEventListener("click", () => openDocModal(b.dataset.id)));
-  if (isSuperadmin()) {
-    const delBtn = document.getElementById("mrAllDeleteBtn");
-    const badge  = document.getElementById("mrAllSelectedBadge");
-    const sel    = new Set();
-    tbody.querySelectorAll(".row-cb-mrall").forEach(cb => {
-      cb.addEventListener("change", () => {
-        cb.checked ? sel.add(cb.dataset.id) : sel.delete(cb.dataset.id);
-        if (delBtn) { delBtn.disabled = sel.size === 0; }
-        if (badge)  { badge.textContent = sel.size; badge.style.display = sel.size ? "" : "none"; }
-      });
-    });
-    document.getElementById("mrAllMasterCb")?.addEventListener("change", e => {
-      tbody.querySelectorAll(".row-cb-mrall").forEach(cb => {
-        cb.checked = e.target.checked;
-        e.target.checked ? sel.add(cb.dataset.id) : sel.delete(cb.dataset.id);
-      });
-      if (delBtn) delBtn.disabled = sel.size === 0;
-      if (badge)  { badge.textContent = sel.size; badge.style.display = sel.size ? "" : "none"; }
-    });
-  }
-
   // Info + pagination
   const info = document.getElementById("mrAllTableInfo");
   if (info) info.textContent = `Showing ${(_mrAllTabPage-1)*MR_ALL_PAGE+1}–${Math.min(_mrAllTabPage*MR_ALL_PAGE,total)} of ${total} record(s)`;
@@ -2336,7 +2338,7 @@ function renderMRAllDocs() {
 function buildMRAllRow(d) {
   // Read-only tab — no assign/return, no delete; uses unified layout
   const cbHtml = isSuperadmin()
-    ? `<td style="width:36px"><input type="checkbox" class="row-cb-mrall" data-id="${d.id}"></td>`
+    ? `<td style="width:36px"><input type="checkbox" class="row-select" data-id="${d.id}"></td>`
     : "";
   return buildUnifiedRow(d, { checkboxHtml: cbHtml });
 }
@@ -2395,26 +2397,6 @@ function renderMRAllDocsView() {
 
   tbody.querySelectorAll(".view-doc-btn").forEach(b =>
     b.addEventListener("click", () => openDocModal(b.dataset.id)));
-  if (isSuperadmin()) {
-    const delBtn = document.getElementById("mrAllViewDeleteBtn");
-    const badge  = document.getElementById("mrAllViewSelectedBadge");
-    const sel    = new Set();
-    tbody.querySelectorAll(".row-cb-mrall").forEach(cb => {
-      cb.addEventListener("change", () => {
-        cb.checked ? sel.add(cb.dataset.id) : sel.delete(cb.dataset.id);
-        if (delBtn) delBtn.disabled = sel.size === 0;
-        if (badge)  { badge.textContent = sel.size; badge.style.display = sel.size ? "" : "none"; }
-      });
-    });
-    document.getElementById("mrAllViewMasterCb")?.addEventListener("change", e => {
-      tbody.querySelectorAll(".row-cb-mrall").forEach(cb => {
-        cb.checked = e.target.checked;
-        e.target.checked ? sel.add(cb.dataset.id) : sel.delete(cb.dataset.id);
-      });
-      if (delBtn) delBtn.disabled = sel.size === 0;
-      if (badge)  { badge.textContent = sel.size; badge.style.display = sel.size ? "" : "none"; }
-    });
-  }
 
   const info = document.getElementById("mrAllViewTableInfo");
   if (info) info.textContent = `Showing ${(_mrAllTabPage-1)*MR_ALL_PAGE+1}–${Math.min(_mrAllTabPage*MR_ALL_PAGE,total)} of ${total}`;
@@ -2879,22 +2861,26 @@ async function handleDeleteRecords() {
   hideError("deleteError");
 
   if (!reason) { showError("deleteError", "Deletion reason is required."); return; }
-  if (!selectedDocIds.size) { showError("deleteError", "No records selected."); return; }
+  if (!pendingDeleteIds.length) { showError("deleteError", "No records selected."); return; }
 
+  const btn = document.getElementById("confirmDeleteBtn");
+  btn.disabled = true;
   spin.classList.remove("d-none");
   const deleteFn = httpsCallable(functions, "deleteRecords");
   try {
-    const result = await deleteFn({ documentIds: [...selectedDocIds], reason });
+    const result = await deleteFn({ documentIds: pendingDeleteIds, reason });
     bootstrap.Modal.getInstance(document.getElementById("deleteModal")).hide();
     showToast(`${result.data.count} record(s) archived successfully.`, "success");
-    selectedDocIds.clear();
-    document.getElementById("masterCheckbox").checked = false;
-    updateSelectionUI();
-    loadDashboard();
+    pendingDeleteIds = [];
+    // Reload whichever list is on screen
+    const view = document.querySelector(".view.active")?.id;
+    if (view === "view-mr-all" || view === "view-mr") loadMRAllDocs();
+    else loadDashboard();
   } catch (e) {
     showError("deleteError", e.message);
   } finally {
     spin.classList.add("d-none");
+    btn.disabled = false;
   }
 }
 
