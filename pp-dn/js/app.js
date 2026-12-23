@@ -158,6 +158,47 @@ async function uploadAttachments(files, pathId, onProgress) {
   }
   return out;
 }
+/** Markup that shows one file on screen. Browsers can render PDFs and images, not Office files. */
+function previewHtml(file) {
+  const ext = (file.name || "").split(".").pop().toLowerCase();
+  if (ext === "pdf") return `<iframe src="${escHtml(file.url)}" title="${escHtml(file.name)}" class="w-100 border rounded" style="height:65vh"></iframe>`;
+  if (["png","jpg","jpeg","gif","webp"].includes(ext)) return `<img src="${escHtml(file.url)}" alt="${escHtml(file.name)}" class="img-fluid border rounded">`;
+  return `<div class="alert alert-info mb-0">The browser cannot show .${escHtml(ext)} files on screen. Use Download to open it on your computer.</div>`;
+}
+/** Saves a file to the computer. Needs CORS on the Storage bucket (cors.json); otherwise opens it in a new tab. */
+async function downloadFile(url, name) {
+  const link = document.createElement("a");
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    link.href = URL.createObjectURL(await res.blob());
+    link.download = name;
+  } catch (e) {
+    console.warn("Direct download not possible:", e.message);
+    showToast("Direct download is blocked, so the file was opened in a new tab.", "warning");
+    link.href = url;
+    link.target = "_blank";
+    link.rel = "noopener";
+  }
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  if (link.href.startsWith("blob:")) setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+}
+
+document.addEventListener("click", async e => {
+  // File name under a title: show that file
+  const name = e.target.closest(".doc-att");
+  if (name) { e.preventDefault(); openDocModal(name.dataset.id, +name.dataset.file); return; }
+  // Download button in a row or in the details window
+  const dl = e.target.closest(".dl-doc-btn");
+  if (!dl) return;
+  dl.disabled = true;
+  const scope = dl.dataset.url ? [dl] : [...dl.closest("tr").querySelectorAll(".doc-att")];
+  for (const el of scope) await downloadFile(el.dataset.url, el.dataset.name);
+  dl.disabled = false;
+});
+
 function isCorporateMR() { return currentUserData?.role === "corporate_mr"; }
 function isUser() { return currentUserData?.role === "user"; }
 function isTopManagement() { return currentUserData?.role === "top_management"; }
@@ -1518,13 +1559,11 @@ function buildActionCell(d, { showAssignReturn = false, showEdit = false } = {})
   const canAR = showAssignReturn && ["submitted","pending_with_mr","under_process","resubmitted"].includes(d.status);
   return `<td class="doc-col-actions" style="padding:4px 6px">
     <div class="action-btns">
-      <button class="btn-act-view view-doc-btn" data-id="${d.id}" title="View Details"><i class="bi bi-eye"></i></button>
+      <button class="btn-act-view view-doc-btn" data-id="${d.id}" title="View on screen"><i class="bi bi-eye"></i></button>
       ${(() => {
-        const files = getAttachments(d);
-        if (!files.length) return `<span class="btn-act-view" style="opacity:0.25;cursor:default;" title="No attachment"><i class="bi bi-paperclip"></i></span>`;
-        if (files.length > 1) return `<button class="btn-act-open view-doc-btn" data-id="${d.id}" title="${files.length} attachments"><i class="bi bi-paperclip"></i>${files.length}</button>`;
-        return `<a class="btn-act-open" href="${escHtml(files[0].url)}" target="_blank" title="Open Document"><i class="bi bi-paperclip"></i></a>
-           <a class="btn-act-dl" href="${escHtml(files[0].url)}" download title="Download"><i class="bi bi-download"></i></a>`;
+        const n = getAttachments(d).length;
+        if (!n) return `<span class="btn-act-view" style="opacity:0.25;cursor:default;" title="No attachment"><i class="bi bi-paperclip"></i></span>`;
+        return `<button class="btn-act-dl dl-doc-btn" title="Download ${n > 1 ? n + " files" : "file"}"><i class="bi bi-download"></i>${n > 1 ? n : ""}</button>`;
       })()}
       ${canAR ? `<button class="btn-act-assign assign-btn" data-id="${d.id}" title="Assign DMS Number"><i class="bi bi-hash"></i></button>
                  <button class="btn-act-return return-btn" data-id="${d.id}" title="Return for Correction"><i class="bi bi-arrow-return-left"></i></button>` : ""}
@@ -1554,8 +1593,8 @@ function buildUnifiedRow(d, opts = {}) {
     <td class="doc-col-ref fw-semibold text-primary" style="white-space:nowrap">${d.submissionRefNo || "—"}</td>
     <td class="doc-col-docno" style="white-space:nowrap">${d.documentNo || d.existingDocNo || "—"}</td>
     <td class="doc-col-rev" style="white-space:nowrap">${d.assignedRevNo || (d.isExistingDocument ? (d.existingRevNo || d.revisionNo || d.documentRevision || d.revision || "—") : (d.documentRevision && d.documentRevision !== "Rev 00" ? d.documentRevision : "—"))}</td>
-    <td class="doc-col-title" title="${(d.documentTitle||"").replace(/"/g,"&quot;")}">${d.documentTitle || "—"}${getAttachments(d).map(a =>
-      `<a class="doc-att" href="${escHtml(a.url)}" target="_blank" rel="noopener" title="${escHtml(a.name)}"><i class="bi bi-paperclip"></i> ${escHtml(a.name)}</a>`).join("")}</td>
+    <td class="doc-col-title" title="${(d.documentTitle||"").replace(/"/g,"&quot;")}">${d.documentTitle || "—"}${getAttachments(d).map((a, i) =>
+      `<a class="doc-att" href="#" data-id="${d.id}" data-file="${i}" data-url="${escHtml(a.url)}" data-name="${escHtml(a.name)}" title="View ${escHtml(a.name)}"><i class="bi bi-paperclip"></i> ${escHtml(a.name)}</a>`).join("")}</td>
     <td class="doc-col-cat"><span class="text-muted small">${d.categoryName || "—"}</span></td>
     <td class="doc-col-plant"><span class="small">${d.plantName || "—"}<br><span class="text-muted" style="font-size:0.75em">${d.departmentName || ""}</span></span></td>
     <td class="doc-col-by"><span class="doc-col-by-cell" title="${(d.submittedByName||d.submittedByEmail||"").replace(/"/g,"&quot;")}">${d.submittedByName || d.submittedByEmail || "—"}</span></td>
@@ -1724,9 +1763,9 @@ function showDocTimeline(d) {
 // ═══════════════════════════════════════════════════════════════════════════
 // DOCUMENT MODAL (view details)
 // ═══════════════════════════════════════════════════════════════════════════
-async function openDocModal(docId) {
+async function openDocModal(docId, fileIndex = 0) {
   activeDocModalId = docId;
-  const modal = new bootstrap.Modal(document.getElementById("docModal"));
+  const modal = bootstrap.Modal.getOrCreateInstance(document.getElementById("docModal"));
   document.getElementById("docModalBody").innerHTML = "<div class='text-center py-4'><div class='spinner-border'></div></div>";
   document.getElementById("docModalFooter").innerHTML = "";
   modal.show();
@@ -1749,7 +1788,19 @@ async function openDocModal(docId) {
     </li>
   `).join("");
 
+  const files = getAttachments(d);
+  const viewer = files.length ? `<div class="mb-3">
+      <div class="d-flex flex-wrap gap-2 mb-2">
+        ${files.map((a, i) => `<div class="btn-group btn-group-sm">
+          <button type="button" class="btn btn-outline-primary file-tab text-break" data-file="${i}">${escHtml(a.name)}</button>
+          <button type="button" class="btn btn-outline-success dl-doc-btn" data-url="${escHtml(a.url)}" data-name="${escHtml(a.name)}" title="Download"><i class="bi bi-download"></i></button>
+        </div>`).join("")}
+      </div>
+      <div id="docPreview"></div>
+    </div>` : "";
+
   document.getElementById("docModalBody").innerHTML = `
+    ${viewer}
     <div class="row g-3">
       <div class="col-sm-6">
         <div class="detail-row"><div class="detail-label">Submission Ref. No.</div>
@@ -1789,13 +1840,6 @@ async function openDocModal(docId) {
       ${d.documentRevision ? `<div class="col-sm-6">
         <div class="detail-row"><div class="detail-label">Revision</div>
           <div class="detail-value">${d.documentRevision}</div></div></div>` : ""}
-      ${getAttachments(d).length ? `<div class="col-12">
-        <div class="detail-row"><div class="detail-label">Attachments (${getAttachments(d).length})</div>
-          <div class="detail-value d-flex flex-column align-items-start gap-1">
-            ${getAttachments(d).map(a => `<a href="${escHtml(a.url)}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-primary text-start text-break">
-              <i class="bi bi-download me-1"></i>${escHtml(a.name)}</a>`).join("")}
-          </div></div></div>` : ""}
-
       ${d.officialDocNumber ? `
       <div class="col-12"><hr class="my-2"></div>
       <div class="col-sm-6">
@@ -1828,7 +1872,6 @@ async function openDocModal(docId) {
 
   // Footer buttons
   let footer = `<button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>`;
-  if (getAttachments(d).length === 1) footer += `<a href="${d.fileUrl}" target="_blank" class="btn btn-primary"><i class="bi bi-download me-1"></i>Download</a>`;
   if ((isCorporateMR() || isSuperadmin()) && ["submitted","pending_with_mr","under_process","resubmitted"].includes(d.status)) {
     footer += `
       <button class="btn btn-success" id="modalAssignBtn"><i class="bi bi-hash me-1"></i>Assign Number</button>
@@ -1853,8 +1896,16 @@ async function openDocModal(docId) {
     openReuploadModal(docId, d);
   });
 
-  // Log download attempt
-  if (d.fileUrl) {
+  const tabs = document.querySelectorAll("#docModalBody .file-tab");
+  const showFile = i => {
+    document.getElementById("docPreview").innerHTML = previewHtml(files[i]);
+    tabs.forEach((tab, n) => tab.classList.toggle("active", n === i));
+  };
+  tabs.forEach(tab => tab.addEventListener("click", () => showFile(+tab.dataset.file)));
+  if (files.length) showFile(Math.min(fileIndex, files.length - 1));
+
+  // Log view
+  if (files.length) {
     logActivity({ activity: "document_viewed", documentId: docId, submissionRefNo: d.submissionRefNo });
   }
 }
