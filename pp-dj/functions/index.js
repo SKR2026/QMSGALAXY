@@ -3,7 +3,7 @@
  *
  *  Callable : manageUser, transferEmployee, generateNewJoinerTraining, submitAssessment,
  *             recordAssessment, completeAssignments, sendTestNotification, getGmailConfig, saveGmailConfig,
- *             demoDataStatus, seedDemoData, clearDemoData (Super Admin – demo plants & records, never e-mailed)
+ *             demoDataStatus, seedDemoData, clearDemoData (Super Admin – demo plants & records, never e-mailed), resetAppStatus, resetAppData
  *  Triggers : employee created → new-joiner training, assignment/certificate events → notifications,
  *             notifications/{id} created → Gmail delivery
  *  Schedule : daily 07:30 IST – overdue / pending / upcoming / refresher / effectiveness / monthly-report notices
@@ -17,6 +17,7 @@ const nodemailer = require('nodemailer');
 const L = require('./logic');
 const DEMO = require('./demo');
 const TR = require('./translate');
+const RESET = require('./reset');
 
 admin.initializeApp();
 const db = admin.firestore(), FV = admin.firestore.FieldValue;
@@ -348,9 +349,9 @@ exports.onCertificateUpdated = onDocumentUpdated('certificates/{id}', async ev =
 async function demoRefs() {
   const refs = new Map(), plants = DEMO.DEMO_PLANTS;
   await Promise.all(DEMO.CLEAR_COLLECTIONS.flatMap(c => [
-    db.collection(c).where('isDemo', '==', true).select().get(),
-    db.collection(c).where('plantId', 'in', plants).select().get()
-  ].map(q => q.then(s => s.docs.forEach(d => refs.set(d.ref.path, { ref: d.ref, col: c }))))));
+    db.collection(c).where('isDemo', '==', true).select().get().then(s => s.docs.forEach(d => refs.set(d.ref.path, { ref: d.ref, col: c, isDemo: true }))),
+    db.collection(c).where('plantId', 'in', plants).select().get().then(s => s.docs.forEach(d => { if (!refs.has(d.ref.path)) refs.set(d.ref.path, { ref: d.ref, col: c }); }))
+  ]));
   const pl = await db.getAll(...plants.map(id => db.doc(`plants/${id}`)));
   pl.forEach(s => { if (s.exists) refs.set(s.ref.path, { ref: s.ref, col: 'plants' }); });
   return [...refs.values()];
@@ -364,6 +365,9 @@ exports.demoDataStatus = onCall(async req => {
 exports.seedDemoData = onCall({ timeoutSeconds: 300, memory: '512MiB' }, async req => {
   const me = await caller(req, ['superAdmin']), batch = `demo_${Date.now().toString(36)}`;
   const docs = DEMO.build({ today: L.today(), batch, ts: FV.serverTimestamp() });
+  const old = (await demoRefs()).filter(x => x.isDemo);                          // a refresh starts clean: earlier demo records go, anything typed into the demo plants stays
+  for (let i = 0; i < old.length; i += 400) { const b = db.batch(); old.slice(i, i + 400).forEach(x => b.delete(x.ref)); await b.commit(); }
+  for (const [id, data] of DEMO.DEFAULT_MASTERS) { const r = db.doc(`masters/${id}`); if (!(await r.get()).exists) await r.set({ ...data, plantId: 'ALL', active: true, createdAt: FV.serverTimestamp(), createdBy: me.uid }); }   // drop-down lists, added only if missing
   for (let i = 0; i < docs.length; i += 400) { const b = db.batch(); docs.slice(i, i + 400).forEach(d => b.set(db.doc(`${d.col}/${d.id}`), d.data)); await b.commit(); }
   await audit(me, 'DEMO', 'demoData', batch, `demo data added: ${docs.length} records in ${DEMO.DEMO_PLANTS.length} demo plants`, 'ALL');
   return { written: docs.length, byCollection: tally(docs), plants: DEMO.PLANTS.map(p => p.name) };
@@ -373,6 +377,17 @@ exports.clearDemoData = onCall({ timeoutSeconds: 300, memory: '512MiB' }, async 
   for (let i = 0; i < list.length; i += 400) { const b = db.batch(); list.slice(i, i + 400).forEach(x => b.delete(x.ref)); await b.commit(); }
   await audit(me, 'DEMO', 'demoData', '', `demo data deleted: ${list.length} records`, 'ALL');
   return { deleted: list.length, byCollection: tally(list) };
+});
+
+// ---------------------------------------------------------------- start afresh (Super Admin only) – see reset.js
+exports.resetAppStatus = onCall({ timeoutSeconds: 120 }, async req => { await caller(req, ['superAdmin']); return RESET.status(db); });
+exports.resetAppData = onCall({ timeoutSeconds: 540, memory: '512MiB' }, async req => {
+  const me = await caller(req, ['superAdmin']), { mode, logins, confirm } = req.data || {};
+  if (confirm !== 'DELETE') throw bad('Type DELETE to confirm');
+  if (!['records', 'all'].includes(mode)) throw bad('Choose what to delete');
+  const r = await RESET.run({ db, auth: admin.auth(), bucket: admin.storage().bucket(), mode, logins: logins === true });
+  await audit(me, 'DELETE', 'appData', mode, `app reset (${mode}): ${r.deleted} records, ${r.logins} logins, ${r.files} files`, 'ALL');
+  return r;
 });
 
 // ---------------------------------------------------------------- daily scheduled job

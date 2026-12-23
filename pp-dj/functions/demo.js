@@ -161,6 +161,15 @@ function build({ today, batch = 'demo', ts = null, perPlant = 26 } = {}) {
     // learning-material reads
     active.slice(0, 4).forEach((e, i) => addAsg(`${pid}_rd_${i}__${e.id.split('__')[1]}`, asgBase(e, M.s5, { type: 'learning', stage: '', status: i < 2 ? 'Completed' : 'Pending', dueDate: addDays(today, 10), completedDate: i < 2 ? addDays(today, -3) : undefined, planId: '', source: 'library' })));
 
+    // every active employee gets at least one certificate, so that any demo employee login has something to open
+    for (const e of active) {
+      if (out.some(x => x.col === 'certificates' && x.data.employeeId === e.id && x.data.status === 'Issued')) continue;
+      const id = `${e.id}__cert`, when = addDays(e.doj > addDays(today, -40) ? e.doj : addDays(today, -40), 1), pct = between(75, 96), md = MOD[M.machine];
+      const a = asgBase(e, M.machine, { type: 'existing', stage: '', status: 'Completed', dueDate: when, completedDate: when, planId: '', source: 'demo', attempts: 1, lastScore: pct, lastResult: 'Pass' });
+      addAsg(id, a); result(id, a, pct, true, 1, when);
+      put('certificates', id, { plantId: pid, employeeId: e.id, employeeCode: e.code, employeeName: e.name, departmentId: e.departmentId, assignmentId: id, moduleId: M.machine, moduleName: md.name, trainerName: e.trainerName, score: pct, passPct: md.passPct, completedDate: when, status: 'Issued', certNo: `${P.code}/${when.slice(0, 4)}/${e.code.slice(-3)}M`, approvedByName: 'Demo Plant Admin' });
+    }
+
     // ----- skills, competency records, skill matrix -----
     const SK = [['Press operation', 'asm', 'Process', 3], ['Spot welding', 'wld', 'Process', 3], ['MIG welding', 'wld', 'Process', 2], ['Injection moulding set-up', 'mld', 'Process', 3], ['Visual inspection', 'qa', 'Quality', 2], ['Gauge handling', 'qa', 'Quality', 2], ['Preventive maintenance', 'mnt', 'Maintenance', 3], ['Safety & PPE', '', 'Safety', 2], ['Assembly torque tools', 'asm', 'Process', 2]];
     const skillIds = SK.map(([n, dk, c, lv], i) => ({ id: put('skillMatrices', `${pid}_sk_${i}`, { plantId: pid, name: n, skillCategory: c, departmentId: dk ? dep[dk] : '', sectionId: '', requiredLevel: lv, reassessMonths: 12, moduleId: i === 7 ? M.machine : '', active: true }), dk, lv, name: n }));
@@ -193,21 +202,31 @@ function build({ today, batch = 'demo', ts = null, perPlant = 26 } = {}) {
       put('trainingRequests', `${pid}_tr_${i}`, { plantId: pid, departmentId: dep.asm, title: ['Open house: GD&T basics', 'Open house: Lean manufacturing', 'Open house: Advanced moulding'][i], agency: 'Demo Training Institute', venue: 'Demo Hall', proposedDate: addDays(today, 20 + i * 10), fee: '', justification: 'Demo request', employeeIds: team.map(e => e.id), employees: team.map(e => ({ id: e.id, code: e.code, name: e.name })), status, requestedBy: 'demo', requestedByName: 'Demo Dept Head', requestedDate: addDays(today, -5), ...(status === 'Pending Approval' ? {} : { decidedByName: 'Demo Super Admin', decidedDate: addDays(today, -2), decisionRemarks: status === 'Rejected' ? 'Demo: budget not available' : '' }) });
     });
 
+    { const team = active.filter(x => x.departmentId === dep.asm).slice(0, 2), when = addDays(today, 15);                    // one request already planned by the Plant Admin
+      put('trainingPlans', `${pid}_pl_trq`, { plantId: pid, trainingId: `TR-${P.code}-OH1`, title: 'External: Open house – Kaizen workshop', categoryId: cat.quality, moduleId: '', departmentId: dep.asm, sectionId: '', trainingType: 'External', objective: 'Demo open house programme', plannedDate: when, plannedDuration: 6, actualDate: '', actualDuration: '', trainerName: 'Demo Training Institute', targetCount: team.length, numTrained: 0, method: 'Lecture', material: '', assessmentRequired: false, status: 'Planned', remarks: '' });
+      put('trainingRequests', `${pid}_tr_3`, { plantId: pid, departmentId: dep.asm, title: 'Open house: Kaizen workshop', agency: 'Demo Training Institute', venue: 'Demo Hall', proposedDate: when, fee: '', justification: 'Demo request', employeeIds: team.map(e => e.id), employees: team.map(e => ({ id: e.id, code: e.code, name: e.name })), status: 'Planned', planId: `${pid}_pl_trq`, plannedDate: when, requestedBy: 'demo', requestedByName: 'Demo Dept Head', requestedDate: addDays(today, -12), decidedByName: 'Demo Super Admin', decidedDate: addDays(today, -9), decisionRemarks: '', plannedByName: 'Demo Plant Admin' }); }
+
+    // ----- notification log (status Skipped, no addresses: nothing is ever sent) and audit trail -----
+    [['trainingAssigned', 'New training assigned: Poka-Yoke Awareness'], ['trainingOverdue', 'Training overdue: Machine Safety'], ['assessmentFailed', 'Failed assessment: Quality Basics'], ['certificationCompleted', 'Certificate issued: Machine Safety'], ['effectivenessDue', 'Effectiveness review due'], ['refresherDue', 'Refresher training due: Fire Safety Awareness']]
+      .forEach(([type, subject], i) => put('notifications', `${pid}_nt_${i}`, { plantId: pid, type, subject: `${subject} (demo)`, to: [], status: 'Skipped', error: 'Demo record – no e-mail is sent' }));
+    [['CREATE', 'employees', 'Employee added'], ['CREATE', 'trainingPlans', 'Training planned'], ['UPDATE', 'trainingPlans', 'Actual date entered'], ['ASSESSMENT', 'trainingAssignments', 'Result recorded'], ['COMPLETE', 'trainingAssignments', 'Trainings completed'], ['UPDATE', 'certificates', 'Certificate approved'], ['CREATE', 'defectLearning', 'Defect recorded'], ['UPDATE', 'competencyRecords', 'Skill level approved']]
+      .forEach(([action, entity, detail], i) => put('activityLogs', `${pid}_al_${i}`, { plantId: pid, userId: 'demo-data', userName: 'Demo Plant Admin', role: 'plantAdmin', action, entity, entityId: '', detail: `${detail} (demo)` }));
+
     // ----- effectiveness: reviews, external feedback and sheets -----
     const verdict = d => { const pairs = [['preLevel', 'postLevel', true], ['preScore', 'postScore', true], ['custDefBefore', 'custDefAfter', false], ['intRejBefore', 'intRejAfter', false]]; const v = []; for (const [b, a, hb] of pairs) { if (d[b] == null || d[a] == null) continue; const B = +d[b], Af = +d[a]; v.push(B === 0 ? (Af === 0 ? 0 : hb ? 100 : -100) : Math.round(1000 * (hb ? Af - B : B - Af) / Math.abs(B)) / 10); } if (!v.length) return { avg: null, verdict: 'Not Measured' }; const avg = Math.round(10 * v.reduce((s, x) => s + x, 0) / v.length) / 10; return { avg, verdict: avg >= 10 ? 'Effective' : avg > 0 ? 'Partially Effective' : 'Not Effective' }; };
     for (let i = 0; i < 12; i++) {
       const e = active[i + 2], m = pick(EX), pre = between(40, 70), d = { plantId: pid, planId: '', moduleName: MOD[m].name, employeeCode: e.code, employeeId: e.id, employeeName: e.name, departmentId: e.departmentId, reviewDate: addDays(today, -between(10, 250)), improvementArea: pick(['Quality', 'Safety', 'Productivity']), preLevel: between(1, 2), postLevel: between(2, 4), preScore: pre, postScore: Math.min(100, pre + between(-5, 35)), custDefBefore: between(2, 6), custDefAfter: between(0, 6), trainerRemarks: 'Demo review', deptHeadRemarks: '' };
       const v = verdict(d); put('effectivenessReviews', `${pid}_er_${i}`, { ...d, avgImprovement: v.avg, verdict: v.verdict });
     }
-    for (let i = 0; i < 6; i++) {
-      const e = active[i + 12], td = addDays(today, -between(5, 100)), status = ['Pending', 'Pending', 'Trainee Submitted', 'HOD Rated', 'Closed', 'Pending'][i], b = base(e);
+    for (let i = 0; i < 12; i++) {
+      const e = active[i], td = addDays(today, -between(5, 100)), status = ['Pending', 'Pending', 'Trainee Submitted', 'HOD Rated', 'Closed', 'Pending'][i % 6], b = base(e);
       const fbId = `${pid}_xf_${i}`;
-      put('externalFeedback', fbId, { ...b, topic: `External seminar ${i + 1}`, agency: 'Demo Training Institute', trainingDate: td, timeFrom: '09:00', timeTo: '17:00', venue: 'Demo Hall', address: 'Demo address', faculty: 'Demo Faculty', hiredAgency: '', contact: '', briefUp: 'Demo brief-up of the training.', materialReceived: 'Yes', materialFormat: 'Soft copy', certReceived: 'Yes', certFormat: 'Soft copy', materialInLibrary: 'Yes', certInHR: 'Yes', certInDMS: 'Yes', imparted: 'No', remarks: '', status: 'Submitted', submittedAt: new Date(`${td}T17:30:00Z`).toISOString(), late: false, assignmentId: '', planId: '', traineeSign: { name: e.name, at: `${td}T17:30:00.000Z` } });
+      put('externalFeedback', fbId, { ...b, topic: `External seminar ${i + 1}`, agency: 'Demo Training Institute', trainingDate: td, timeFrom: '09:00', timeTo: '17:00', venue: 'Demo Hall', address: 'Demo address', faculty: 'Demo Faculty', hiredAgency: '', contact: '', briefUp: 'Demo brief-up of the training.', materialReceived: 'Yes', materialFormat: 'Soft copy', certReceived: 'Yes', certFormat: 'Soft copy', materialInLibrary: 'Yes', certInHR: 'Yes', certInDMS: 'Yes', ...(i < 3 ? { imparted: 'Yes', furtherTo: 'Own department', furtherDate: addDays(td, 14), furtherFrom: '10:00', furtherTo2: '11:00', furtherDone: i === 0 ? addDays(today, -1) < addDays(td, 14) ? addDays(today, -1) : addDays(td, 14) : '' } : { imparted: 'No' }), remarks: '', status: 'Submitted', submittedAt: new Date(`${td}T17:30:00Z`).toISOString(), late: false, assignmentId: '', planId: '', traineeSign: { name: e.name, at: `${td}T17:30:00.000Z` } });
       put('effectivenessSheets', `${pid}_es_${i}`, { ...b, topic: `External seminar ${i + 1}`, faculty: 'Demo Faculty', trainingDate: td, dueDate: addDays(td, 90), source: 'External', status, feedbackId: fbId });
     }
 
     // ----- learning library -----
-    [['Fire safety SOP', 'SOP'], ['Press operation work instruction', 'Work Instruction'], ['Customer quality alert – burr', 'Quality Alert'], ['Safety induction video', 'Training Video'], ['Poka-yoke examples', 'PowerPoint Presentation']].forEach(([t, c], i) => put('learningMaterials', `${pid}_lm_${i}`, { plantId: pid, title: `${t} (demo)`, category: c, scope: 'Plant', departmentId: '', version: '1.0', status: 'Active', moduleId: i === 0 ? M.fire : '', examId: '', revisionNote: '', description: 'Demo learning material – no file attached.', file: { name: `${t.replace(/\W+/g, '_')}.pdf`, url: '', path: '', size: 0, type: 'application/pdf' } }));
+    [['Fire safety SOP', 'SOP'], ['Press operation work instruction', 'Work Instruction'], ['Customer quality alert – burr', 'Quality Alert'], ['Safety induction video', 'Training Video'], ['Poka-yoke examples', 'PowerPoint Presentation']].forEach(([t, c], i) => put('learningMaterials', `${pid}_lm_${i}`, { plantId: pid, title: `${t} (demo)`, category: c, scope: 'Plant', departmentId: '', version: '1.0', status: 'Active', moduleId: i === 0 ? M.fire : '', examId: '', revisionNote: '', description: 'Demo learning material – no file attached.', file: { name: `${t.replace(/\W+/g, '_')}.pdf`, url: samplePdf(`${t} (demo)`), path: '', size: 0, type: 'application/pdf' } }));
 
     // ----- defect-based learning -----
     let dn = 0;
@@ -227,10 +246,27 @@ function build({ today, batch = 'demo', ts = null, perPlant = 26 } = {}) {
   return out;
 }
 
+/** standard drop-down lists (same ids as Master Settings → Defaults), added with the demo data when they are missing */
+const DEFAULT_MASTERS = [
+  ...['Operator', 'Supervisor', 'Engineer', 'Staff', 'Trainee'].map(n => [`seed_cat_${n.toLowerCase()}`, { type: 'employeeCategory', name: n }]),
+  ...['Process', 'Quality', 'Safety', 'Maintenance'].map(n => [`seed_skill_${n.toLowerCase()}`, { type: 'skillCategory', name: n }]),
+  ...[['Monthly', 30], ['Quarterly', 90], ['Half-yearly', 180], ['Yearly', 365]].map(([n, days]) => [`seed_freq_${n.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`, { type: 'trainingFrequency', name: n, days }])
+];
+
+/** a one-page PDF with the title, so that "View" opens something for every demo library item */
+function samplePdf(title) {
+  const t = title.replace(/[^\x20-\x7e]/g, '-').replace(/[\\()]/g, ' ');
+  const text = `BT /F1 20 Tf 60 760 Td (${t}) Tj /F1 12 Tf 0 -36 Td (Demo learning material for testing. Replace it with your own file.) Tj ET`;
+  const obj = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>', '<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</Font<</F1 4 0 R>>>>/Contents 5 0 R>>', '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>', `<</Length ${text.length}>>stream\n${text}\nendstream`];
+  let pdf = '%PDF-1.4\n'; const at = obj.map((o, i) => { const n = pdf.length; pdf += `${i + 1} 0 obj\n${o}\nendobj\n`; return n; });
+  const x = pdf.length; pdf += `xref\n0 ${obj.length + 1}\n0000000000 65535 f \n${at.map(n => `${String(n).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<</Size ${obj.length + 1}/Root 1 0 R>>\nstartxref\n${x}\n%%EOF`;
+  return `data:application/pdf;base64,${Buffer.from(pdf, 'latin1').toString('base64')}`;
+}
+
 /** every collection that can hold plant-scoped records (used when clearing); `users` is deliberately NOT listed – logins are never deleted automatically */
 const CLEAR_COLLECTIONS = ['trainingRequests', 'trainingAssignments', 'trainingAttendance', 'trainingPlans', 'trainingNeeds', 'trainingModules', 'trainingCategories', 'assessments', 'assessmentKeys', 'assessmentResults',
   'certificates', 'competencyRecords', 'skillMatrices', 'workstations', 'theoryTopics', 'theoryAssessments', 'wsAssessments', 'msPlans', 'effectivenessReviews', 'effectivenessSheets', 'externalFeedback',
   'learningMaterials', 'defectLearning', 'productionVolume', 'manpowerPlanning', 'absenteeismRecords', 'attritionRecords', 'examSessions', 'attendanceDaily', 'attendanceKeys', 'empCodeConfig',
   'employees', 'sections', 'departments', 'designations', 'masters', 'notifications', 'activityLogs'];
 
-module.exports = { build, DEMO_PREFIX, DEMO_PLANTS, isDemoPlant, CLEAR_COLLECTIONS, PLANTS };
+module.exports = { build, DEFAULT_MASTERS, DEMO_PREFIX, DEMO_PLANTS, isDemoPlant, CLEAR_COLLECTIONS, PLANTS };

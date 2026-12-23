@@ -9,5 +9,6 @@ import * as m9 from '../../public/js/modules/assessment.js'; import * as m10 fro
 import * as m12 from '../../public/js/modules/effectiveness.js'; import * as m13 from '../../public/js/modules/library.js'; import * as m14 from '../../public/js/modules/defects.js';
 import * as m15 from '../../public/js/modules/manpower.js'; import * as m16 from '../../public/js/modules/reports.js'; import * as m17 from '../../public/js/modules/notifications.js';
 import * as m18 from '../../public/js/modules/master.js'; import * as m19 from '../../public/js/modules/users.js'; import * as m20 from '../../public/js/modules/audit.js';
-export const MODS = { dashboard: m0, mytraining: m1, employees: m2, newjoiner: m3, existing: m4, calendar: m5, planning: m6, skillmatrix: m7, dignity: m8, assessment: m9, certification: m10, tni: m11, effectiveness: m12, library: m13, defects: m14, manpower: m15, reports: m16, notifications: m17, master: m18, users: m19, audit: m20 };
+import * as m21 from '../../public/js/modules/trainingrequest.js';
+export const MODS = { trainingrequest: m21, dashboard: m0, mytraining: m1, employees: m2, newjoiner: m3, existing: m4, calendar: m5, planning: m6, skillmatrix: m7, dignity: m8, assessment: m9, certification: m10, tni: m11, effectiveness: m12, library: m13, defects: m14, manpower: m15, reports: m16, notifications: m17, master: m18, users: m19, audit: m20 };
 export { demoPanel } from '../../public/js/lib/demopanel.js';

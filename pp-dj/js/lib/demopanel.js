@@ -5,12 +5,12 @@ import { state, ref, isSuper } from '../state.js';
 import { renderFilterBar } from '../filterbar.js';
 import { $, esc, toast, confirmBox } from '../ui.js';
 
-const LABELS = {
+export const LABELS = {
   plants: 'Plants', departments: 'Departments', sections: 'Sections', designations: 'Designations', trainingCategories: 'Training categories', trainingModules: 'Training modules', employees: 'Employees',
   trainingPlans: 'Training plans', trainingAssignments: 'Training assignments', trainingAttendance: 'Attendance rows', assessments: 'Assessments (MCQ)', assessmentKeys: 'Answer keys', assessmentResults: 'Assessment results',
   certificates: 'Certificates', skillMatrices: 'Skills', competencyRecords: 'Competency records', workstations: 'Workstations', theoryTopics: 'Theory topics', wsAssessments: 'Workstation observations',
   theoryAssessments: 'Theory scores', msPlans: 'Multi-skill plans', trainingNeeds: 'Training needs', effectivenessReviews: 'Effectiveness reviews', effectivenessSheets: 'Effectiveness sheets', externalFeedback: 'External feedback forms',
-  learningMaterials: 'Library materials', defectLearning: 'Defect learning', productionVolume: 'Production volume', manpowerPlanning: 'Manpower rows', absenteeismRecords: 'Absenteeism', attritionRecords: 'Attrition',
+  trainingRequests: 'Training requests', examTranslations: 'Exam translations', learningMaterials: 'Library materials', defectLearning: 'Defect learning', productionVolume: 'Production volume', manpowerPlanning: 'Manpower rows', absenteeismRecords: 'Absenteeism', attritionRecords: 'Attrition',
   activityLogs: 'Audit entries', notifications: 'Notifications', masters: 'Masters', examSessions: 'Exam sessions', attendanceDaily: 'Daily attendance', attendanceKeys: 'Attendance keys', empCodeConfig: 'Code numbering'
 };
 
@@ -34,7 +34,7 @@ export function demoPanel(pane) {
       Dignity matrices, defects, effectiveness reviews and manpower inputs – so every tab can be tried out. Pick a demo plant in the plant bar to work only with demo records.</p>
     <ul class="small text-muted mb-3"><li>Demo records are tagged and live only in the two demo plants – <b>real plants and users are never touched</b>.</li>
       <li>No e-mail is ever sent for demo plants, and no login accounts are created. Create demo logins yourself in <i>User Management</i> if you want to test other roles.</li>
-      <li><b>Add / refresh</b> can be pressed again at any time; it restores the demo records to their original values (anything you added to the demo plants is kept).</li>
+      <li><b>Add / refresh</b> can be pressed again at any time; it rebuilds the demo records with up-to-date dates (anything you typed into the demo plants is kept).</li>
       <li><b>Delete</b> removes every demo record, including anything you created inside the demo plants.</li></ul>
     <div class="d-flex flex-wrap gap-2 mb-3"><button class="btn btn-primary" id="dd-add"><i class="bi bi-plus-circle me-1"></i>Add / refresh demo data</button>
       <button class="btn btn-outline-danger" id="dd-del"><i class="bi bi-trash me-1"></i>Delete all demo data</button><button class="btn btn-light" id="dd-ref"><i class="bi bi-arrow-clockwise"></i> Check status</button></div>

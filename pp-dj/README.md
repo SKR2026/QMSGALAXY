@@ -248,3 +248,8 @@ The in-app PDF reader fetches files from Firebase Storage, so the bucket must al
 - **Certificate** – restyled to the approved layout (Bebas Neue, IBM Plex); company name and signatories are set in Master Settings → Branding.
 - Deploy: website files **and** `firebase deploy --only firestore:rules,functions`.
 
+## v2.13.0
+- **Master Settings → Start afresh** (Super Admin): delete test data in all plants – *Records only* or *Everything*, optionally also the logins. Excel backup button; needs the word DELETE. Super Admin logins and system settings are kept.
+- **Demo data**: *Add / refresh* now rebuilds the demo records cleanly and adds notification log, audit trail, a planned training request, further-training dates, readable library files, and a certificate for every active demo employee.
+- Deploy: website files **and** `firebase deploy --only firestore:rules,functions`.
+
