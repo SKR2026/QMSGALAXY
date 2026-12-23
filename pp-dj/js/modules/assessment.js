@@ -70,7 +70,7 @@ const QB_CODES = LANGS.map(l => l[0]).filter(c => c !== 'en');
 const QB_BASE = ['Question', 'Option 1', 'Option 2', 'Option 3', 'Option 4', 'Correct Option (1-4)', 'Marks'];
 const qbTr = cs => cs.flatMap(c => [`Question [${c}]`, ...[1, 2, 3, 4].map(j => `Option ${j} [${c}]`)]);
 const QB_SAMPLE = [['Which colour means STOP on a safety sign?', 'Green', 'Red', 'Blue', 'Yellow', 2, 1]];
-const QB_HELP = 'One row per question with 2–4 options. <b>Correct Option</b> is 1–4. Translation columns (e.g. <code>Question [hi]</code>, <code>Option 2 [gu]</code>) are optional for local-language exams – keep the same option order as English. Delete the sample row first.';
+const QB_HELP = 'One row per question with 2–4 options. <b>Correct Option</b> is 1–4. Translation columns (e.g. <code>Question [hi]</code>, <code>Option 2 [gu]</code>) are optional – leave them out and trainees get an automatic translation. If used, keep the same option order as English. Delete the sample row first.';
 
 /** "Question bank upload" button on the assessments list: pick an MCQ assessment, upload the Excel, it is saved straight away */
 async function bankUpload(reload) {
@@ -134,8 +134,8 @@ async function questionEditor(a, reload) {
   const draw = () => {
     const en = lang === 'en';
     $('#addq', m.el).disabled = !en;
-    $('#qlnote', m.el).textContent = en ? 'Type the questions in English. Pick another language to add translations – the order of options and the correct answer stay the same.'
-      : `Translating to ${langName(lang)} – ${qs.filter(q => tr(q).text).length}/${qs.length} questions done. Untranslated questions are shown in English.`;
+    $('#qlnote', m.el).textContent = en ? 'Type the questions in English only – trainees can switch language during the exam and they are translated automatically. To correct a translation, pick that language and type your own.'
+      : `Translating to ${langName(lang)} – ${qs.filter(q => tr(q).text).length}/${qs.length} questions done. The rest are translated automatically.`;
     $('#qs', m.el).innerHTML = qs.map((q, i) => `<div class="border rounded p-2 mb-2" data-i="${i}">${en ? '' : `<div class="small text-muted mb-1">${esc(q.text)}</div>`}<div class="d-flex gap-2 mb-2"><b>Q${i + 1}</b><input class="form-control form-control-sm" data-k="text" lang="${lang}" placeholder="${en ? 'Question text' : 'Question in ' + esc(langName(lang))}" value="${esc(en ? q.text : tr(q).text || '')}"><input class="form-control form-control-sm" style="width:80px" type="number" min="1" data-k="marks" value="${q.marks || 1}" title="Marks" ${en ? '' : 'disabled'}><button class="btn btn-sm btn-outline-danger" data-del="${i}" ${en ? '' : 'disabled'}>✕</button></div>
       <div class="row g-2">${[0, 1, 2, 3].filter(j => en || q.options?.[j]).map(j => `<div class="col-md-6"><div class="input-group input-group-sm"><div class="input-group-text"><input type="radio" name="c${i}" data-c="${j}" ${q.correct === j ? 'checked' : ''} ${en ? '' : 'disabled'} title="Correct answer"></div><input class="form-control" data-o="${j}" lang="${lang}" placeholder="${en ? 'Option ' + (j + 1) : esc(q.options[j])}" value="${esc(en ? q.options?.[j] || '' : tr(q).options?.[j] || '')}"></div></div>`).join('')}</div></div>`).join('') || '<p class="text-muted">No questions yet.</p>';
   };

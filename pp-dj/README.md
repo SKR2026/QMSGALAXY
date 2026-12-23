@@ -153,6 +153,14 @@ Bulk upload: Competency Assessment → Assessments & Question Bank → **Questio
 ## Plant / Year / Month pills
 A pill bar under the top bar replaces the plant drop-down. Super Admin sees *All Plants* plus one pill per plant; other roles see their own plant. On dated pages (Planning, Existing Employee Training, Competency Assessment, Effectiveness, Defect Learning) the Year and Month pills filter the rows. Dashboard, Reports and Calendar keep their own period controls.
 
+## Automatic exam translation (v2.10.0)
+Type questions in **English only**. During a QR / link exam (and in My Training) the trainee picks हिन्दी, ગુજરાતી, मराठी, தமிழ், తెలుగు or ಕನ್ನಡ at the top of the exam; `examTranslate` translates the questions with Google Cloud Translation and caches them (`examTranslations`, server-only). Answers are option numbers, so marks, results and certificates are exactly as for an English attempt. A translation typed in the question editor replaces the automatic one.
+
+**One-time setup**
+1. Google Cloud console → select the Firebase project → *APIs & Services* → enable **Cloud Translation API** (billing must be on; it is on the Blaze plan).
+2. Deploy the functions (`firebase deploy --only functions`, or push to `main`), then publish the website files.
+3. If the exam shows "Translation is not available", open the `examTranslate` log. For a permission error, give the functions' service account the **Cloud Translation API User** role (IAM).
+
 ## Exam QR code
 Competency Assessment → Assessments & Question Bank → QR icon on an MCQ assessment: shows the QR, copy link, print poster, download PNG. A worker scans it, signs in, and the exam opens directly (only if it is pending for them). The link is `https://<your-site>/pp-dj/?exam=<assessmentId>`; the address bar is cleaned right after it is read. `npm run test:period` covers this.
 

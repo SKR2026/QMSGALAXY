@@ -15,6 +15,7 @@ const err = m => `<div class="alert alert-danger py-2">${esc(m)}</div>`;
  */
 export function examFlow(root, { examId, code = '', onFinish }) {
   let info = null, ses = null, ql = 'en', timer = null, offset = 0, picked = {}, busy = false, grab = () => {};
+  let redraw = () => {}, translated = new Set(), loading = '', failed = '';
   const t = (k, v) => tx(ql, k, v);
   const done = () => { clearInterval(timer); onFinish?.(); };
   const codeStep = (msg = '') => {
@@ -42,21 +43,35 @@ export function examFlow(root, { examId, code = '', onFinish }) {
   async function start() {
     root.innerHTML = '<div class="text-center py-5"><div class="spinner-border text-primary"></div></div>';
     try { ses = await callFn('examStart', { examId, code }); } catch (e) { return codeStep(e.message); }
-    offset = ses.now - Date.now(); picked = {};
-    const avail = ['en', ...LANGS.map(l => l[0]).filter(c => c !== 'en' && ses.questions.some(q => q.tr?.[c]?.text))];
-    ql = avail.includes(examLang(code)) ? examLang(code) : 'en';
+    offset = ses.now - Date.now(); picked = {}; translated = new Set(); loading = failed = '';
+    ql = LANGS.some(l => l[0] === examLang(code)) ? examLang(code) : 'en';
     const view = q => { const v = ql !== 'en' ? q.tr?.[ql] : null; return { text: v?.text || q.text, opts: q.options.map((o, j) => v?.options?.[j] || o) }; };
     const body = () => ses.questions.map((q, i) => { const v = view(q); return `<div class="mb-3 pb-2 border-bottom"><b>${i + 1}. ${esc(v.text)}</b> <small class="text-muted">${t('({n} mark)', { n: q.marks })}</small>${v.opts.map((o, j) => `<div class="form-check py-1"><input class="form-check-input" type="radio" name="${q.id}" value="${j}" id="${q.id}_${j}" ${picked[q.id] === j ? 'checked' : ''}><label class="form-check-label" for="${q.id}_${j}">${esc(o)}</label></div>`).join('')}</div>`; }).join('');
     const x = info.exam, draw = () => {
       root.innerHTML = `<div class="exam-head"><div><b>${esc(x.title)}</b><div class="small text-muted">${esc(info.employee.name)} · ${esc(info.employee.code)}</div></div>
-        <div class="ms-auto d-flex align-items-center gap-3">${avail.length > 1 ? `<i class="bi bi-translate text-info" title="Language / भाषा"></i><select id="xl" class="form-select form-select-sm w-auto" title="${t('Exam language')}" aria-label="Exam language">${avail.map(c => `<option value="${c}" ${c === ql ? 'selected' : ''}>${langName(c)}</option>`).join('')}</select>` : ''}${ses.expiresAt ? '<div class="exam-timer" id="xt">--:--</div>' : ''}</div></div>
+        <div class="ms-auto d-flex align-items-center gap-3">${loading === ql ? '<div class="spinner-border spinner-border-sm text-info" role="status" aria-label="Translating"></div>' : ''}<i class="bi bi-translate text-info" title="Language / भाषा"></i><select id="xl" class="form-select form-select-sm w-auto" title="${t('Exam language')}" aria-label="Exam language">${LANGS.map(([c, n]) => `<option value="${c}" ${c === ql ? 'selected' : ''}>${n}</option>`).join('')}</select>${ses.expiresAt ? '<div class="exam-timer" id="xt">--:--</div>' : ''}</div></div>
+        ${failed === ql ? `<div class="alert alert-warning py-2 mt-3 mb-0">${t('Translation is not available right now – showing English.')}${ql !== 'en' ? ' (Translation is not available right now.)' : ''}</div>` : ''}
         <div id="xb" lang="${ql}" class="mt-3">${body()}</div><div class="text-end mb-4"><button class="btn btn-primary btn-lg" id="xsub">${t('Submit answers')}</button></div>`;
-      root.querySelector('#xl')?.addEventListener('change', e => { grab(); ql = e.target.value; setExamLang(ql, code); draw(); });
+      root.querySelector('#xl').addEventListener('change', e => { grab(); ql = e.target.value; setExamLang(ql, code); failed = ''; draw(); translate(); });
       root.querySelector('#xsub').onclick = () => submit(false);
     };
     grab = () => ses.questions.forEach(q => { const c = root.querySelector(`[name="${q.id}"]:checked`); if (c) picked[q.id] = Number(c.value); });
-    draw(); tick();
+    redraw = () => { grab(); draw(); tick(); };
+    draw(); tick(); translate();
     clearInterval(timer); if (ses.expiresAt) timer = setInterval(tick, 500);
+  }
+  /** questions are written in English: fetch the chosen language once (skipped when the administrator typed all of it) */
+  async function translate() {
+    const lang = ql, s = ses;
+    const typed = q => q.tr?.[lang]?.text && q.options.every((o, j) => q.tr[lang].options?.[j]);
+    if (lang === 'en' || translated.has(lang) || loading === lang || s.questions.every(typed)) return;
+    loading = lang; redraw();
+    try {
+      const { tr } = await callFn('examTranslate', { sessionId: s.sessionId, lang });
+      s.questions.forEach(q => { if (tr[q.id]) q.tr = { ...q.tr, [lang]: tr[q.id] }; }); translated.add(lang);
+    } catch { failed = lang; }
+    if (loading === lang) loading = '';
+    if (s === ses && !busy && root.querySelector('#xb')) redraw();      // never paint over a submitted exam
   }
   function tick() {
     const el = root.querySelector('#xt'); if (!el || !ses.expiresAt) return;
@@ -74,14 +89,14 @@ export function examFlow(root, { examId, code = '', onFinish }) {
   }
   function resultStep(r, auto) {
     const view = q => { const v = ql !== 'en' ? q.tr?.[ql] : null; return { text: v?.text || q.text, opts: q.options.map((o, j) => v?.options?.[j] || o) }; };
-    const head = !r.showResult ? `<div class="text-center py-4"><i class="bi bi-check-circle display-3 text-success"></i><h4 class="mt-2">Your answers have been submitted</h4><p class="text-muted">The result will be shared by your trainer.</p></div>`
-      : `<div class="text-center py-3"><div class="display-3 ${r.result === 'Pass' ? 'text-success' : 'text-danger'}">${r.pct}%</div><div class="text-muted">${r.score} / ${r.maxScore} marks</div>
-         <h4 class="mt-2">${r.result === 'Pass' ? t('Passed 🎉') : t('Not passed')}</h4><p class="text-muted">${r.result === 'Pass' ? t('Training completed.') : r.status === 'Failed' ? t('Maximum attempts reached – your Plant Admin has been informed.') : t('You can attempt the reassessment.')}</p>${auto ? '<p class="small text-warning">Time ended – answers were submitted automatically.</p>' : ''}</div>`;
-    const rev = r.review ? `<h6 class="mt-3">Your answers</h6>${r.review.map((x, i) => { const q = ses.questions.find(z => z.id === x.id), v = view(q), ok = x.picked === x.correct;
+    const head = !r.showResult ? `<div class="text-center py-4"><i class="bi bi-check-circle display-3 text-success"></i><h4 class="mt-2">${t('Your answers have been submitted')}</h4><p class="text-muted">${t('The result will be shared by your trainer.')}</p></div>`
+      : `<div class="text-center py-3"><div class="display-3 ${r.result === 'Pass' ? 'text-success' : 'text-danger'}">${r.pct}%</div><div class="text-muted">${t('{s} / {m} marks', { s: r.score, m: r.maxScore })}</div>
+         <h4 class="mt-2">${r.result === 'Pass' ? t('Passed 🎉') : t('Not passed')}</h4><p class="text-muted">${r.result === 'Pass' ? t('Training completed.') : r.status === 'Failed' ? t('Maximum attempts reached – your Plant Admin has been informed.') : t('You can attempt the reassessment.')}</p>${auto ? `<p class="small text-warning">${t('Time ended – answers were submitted automatically.')}</p>` : ''}</div>`;
+    const rev = r.review ? `<h6 class="mt-3">${t('Your answers')}</h6>${r.review.map((x, i) => { const q = ses.questions.find(z => z.id === x.id), v = view(q), ok = x.picked === x.correct;
       return `<div class="border rounded p-2 mb-2 ${ok ? 'border-success' : 'border-danger'}"><div class="fw-semibold">${i + 1}. ${esc(v.text)} <i class="bi bi-${ok ? 'check-circle-fill text-success' : 'x-circle-fill text-danger'}"></i></div>
-        <div class="small">Your answer: <b>${x.picked == null ? '— not answered —' : esc(v.opts[x.picked])}</b></div>${ok ? '' : `<div class="small text-success">Correct answer: <b>${esc(v.opts[x.correct])}</b></div>`}</div>`; }).join('')}` : '';
+        <div class="small">${t('Your answer')}: <b>${x.picked == null ? t('— not answered —') : esc(v.opts[x.picked])}</b></div>${ok ? '' : `<div class="small text-success">${t('Correct answer')}: <b>${esc(v.opts[x.correct])}</b></div>`}</div>`; }).join('')}` : '';
     root.innerHTML = `<div class="mx-auto" style="max-width:640px">${head}${rev}
-      <div class="d-flex gap-2 justify-content-center mt-3 flex-wrap">${r.certificate ? '<button class="btn btn-outline-primary" id="xcert"><i class="bi bi-award"></i> Download certificate</button>' : ''}<button class="btn btn-primary" id="xdone">Finish</button></div>
+      <div class="d-flex gap-2 justify-content-center mt-3 flex-wrap">${r.certificate ? `<button class="btn btn-outline-primary" id="xcert"><i class="bi bi-award"></i> ${t('Download certificate')}</button>` : ''}<button class="btn btn-primary" id="xdone">${t('Finish')}</button></div>
       ${r.certificate?.provisional ? '<div class="small text-muted text-center mt-2">The certificate is provisional until your Plant Admin approves it.</div>' : ''}</div>`;
     root.querySelector('#xcert')?.addEventListener('click', () => makeCertificate(r.certificate)); root.querySelector('#xdone').onclick = done;
   }

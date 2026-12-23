@@ -1,10 +1,21 @@
 // Languages for the EXAM only (question-bank translations). The rest of the app stays in English.
-// Questions/options come from each question's `tr` field; the few labels inside the exam window come from EXAM_UI below.
+// Questions are written in English; the server translates them (functions/translate.js), and a typed `tr` field wins; the few labels inside the exam window come from EXAM_UI below.
 export const LANGS = [['en', 'English'], ['hi', 'हिन्दी'], ['gu', 'ગુજરાતી'], ['mr', 'मराठी'], ['ta', 'தமிழ்'], ['te', 'తెలుగు'], ['kn', 'ಕನ್ನಡ']];
 export const langName = c => LANGS.find(l => l[0] === c)?.[1] || c;
 
 const EXAM_UI = {
  "hi": {
+  "Translation is not available right now – showing English.": "अभी अनुवाद उपलब्ध नहीं है – अंग्रेज़ी में दिखाया जा रहा है।",
+  "Your answers have been submitted": "आपके उत्तर जमा हो गए हैं",
+  "The result will be shared by your trainer.": "परिणाम आपके प्रशिक्षक द्वारा बताया जाएगा।",
+  "{s} / {m} marks": "{m} में से {s} अंक",
+  "Time ended – answers were submitted automatically.": "समय समाप्त – उत्तर अपने-आप जमा कर दिए गए।",
+  "Your answers": "आपके उत्तर",
+  "Your answer": "आपका उत्तर",
+  "— not answered —": "— उत्तर नहीं दिया —",
+  "Correct answer": "सही उत्तर",
+  "Download certificate": "प्रमाणपत्र डाउनलोड करें",
+  "Finish": "समाप्त",
   "Exam language": "परीक्षा की भाषा",
   "Submit answers": "उत्तर जमा करें",
   "Cancel": "रद्द करें",
@@ -19,6 +30,17 @@ const EXAM_UI = {
   "({n} mark)": "({n} अंक)"
  },
  "gu": {
+  "Translation is not available right now – showing English.": "હમણાં અનુવાદ ઉપલબ્ધ નથી – અંગ્રેજીમાં બતાવ્યું છે.",
+  "Your answers have been submitted": "તમારા જવાબો સબમિટ થઈ ગયા છે",
+  "The result will be shared by your trainer.": "પરિણામ તમારા ટ્રેનર જણાવશે.",
+  "{s} / {m} marks": "{m} માંથી {s} ગુણ",
+  "Time ended – answers were submitted automatically.": "સમય પૂરો – જવાબો આપમેળે સબમિટ થયા.",
+  "Your answers": "તમારા જવાબો",
+  "Your answer": "તમારો જવાબ",
+  "— not answered —": "— જવાબ આપ્યો નથી —",
+  "Correct answer": "સાચો જવાબ",
+  "Download certificate": "પ્રમાણપત્ર ડાઉનલોડ કરો",
+  "Finish": "પૂર્ણ",
   "Exam language": "પરીક્ષાની ભાષા",
   "Submit answers": "જવાબો સબમિટ કરો",
   "Cancel": "રદ કરો",
@@ -33,6 +55,17 @@ const EXAM_UI = {
   "({n} mark)": "({n} ગુણ)"
  },
  "mr": {
+  "Translation is not available right now – showing English.": "सध्या भाषांतर उपलब्ध नाही – इंग्रजीत दाखवत आहोत.",
+  "Your answers have been submitted": "तुमची उत्तरे सादर झाली आहेत",
+  "The result will be shared by your trainer.": "निकाल तुमचे प्रशिक्षक कळवतील.",
+  "{s} / {m} marks": "{m} पैकी {s} गुण",
+  "Time ended – answers were submitted automatically.": "वेळ संपली – उत्तरे आपोआप सादर झाली.",
+  "Your answers": "तुमची उत्तरे",
+  "Your answer": "तुमचे उत्तर",
+  "— not answered —": "— उत्तर दिले नाही —",
+  "Correct answer": "बरोबर उत्तर",
+  "Download certificate": "प्रमाणपत्र डाउनलोड करा",
+  "Finish": "समाप्त",
   "Exam language": "परीक्षेची भाषा",
   "Submit answers": "उत्तरे सादर करा",
   "Cancel": "रद्द करा",
@@ -47,6 +80,17 @@ const EXAM_UI = {
   "({n} mark)": "({n} गुण)"
  },
  "ta": {
+  "Translation is not available right now – showing English.": "மொழிபெயர்ப்பு இப்போது கிடைக்கவில்லை – ஆங்கிலத்தில் காட்டப்படுகிறது.",
+  "Your answers have been submitted": "உங்கள் பதில்கள் சமர்ப்பிக்கப்பட்டன",
+  "The result will be shared by your trainer.": "முடிவை உங்கள் பயிற்சியாளர் தெரிவிப்பார்.",
+  "{s} / {m} marks": "{m} இல் {s} மதிப்பெண்கள்",
+  "Time ended – answers were submitted automatically.": "நேரம் முடிந்தது – பதில்கள் தானாகச் சமர்ப்பிக்கப்பட்டன.",
+  "Your answers": "உங்கள் பதில்கள்",
+  "Your answer": "உங்கள் பதில்",
+  "— not answered —": "— பதிலளிக்கவில்லை —",
+  "Correct answer": "சரியான பதில்",
+  "Download certificate": "சான்றிதழைப் பதிவிறக்கு",
+  "Finish": "முடி",
   "Exam language": "தேர்வு மொழி",
   "Submit answers": "பதில்களைச் சமர்ப்பி",
   "Cancel": "ரத்து செய்",
@@ -61,6 +105,17 @@ const EXAM_UI = {
   "({n} mark)": "({n} மதிப்பெண்)"
  },
  "te": {
+  "Translation is not available right now – showing English.": "అనువాదం ప్రస్తుతం అందుబాటులో లేదు – ఇంగ్లీష్‌లో చూపుతున్నాం.",
+  "Your answers have been submitted": "మీ సమాధానాలు సమర్పించబడ్డాయి",
+  "The result will be shared by your trainer.": "ఫలితాన్ని మీ ట్రైనర్ తెలియజేస్తారు.",
+  "{s} / {m} marks": "{m} కి {s} మార్కులు",
+  "Time ended – answers were submitted automatically.": "సమయం ముగిసింది – సమాధానాలు ఆటోమేటిక్‌గా సమర్పించబడ్డాయి.",
+  "Your answers": "మీ సమాధానాలు",
+  "Your answer": "మీ సమాధానం",
+  "— not answered —": "— సమాధానం ఇవ్వలేదు —",
+  "Correct answer": "సరైన సమాధానం",
+  "Download certificate": "సర్టిఫికెట్ డౌన్‌లోడ్ చేయండి",
+  "Finish": "ముగించు",
   "Exam language": "పరీక్ష భాష",
   "Submit answers": "సమాధానాలు సమర్పించండి",
   "Cancel": "రద్దు",
@@ -75,6 +130,17 @@ const EXAM_UI = {
   "({n} mark)": "({n} మార్కు)"
  },
  "kn": {
+  "Translation is not available right now – showing English.": "ಅನುವಾದ ಈಗ ಲಭ್ಯವಿಲ್ಲ – ಇಂಗ್ಲಿಷ್‌ನಲ್ಲಿ ತೋರಿಸಲಾಗುತ್ತಿದೆ.",
+  "Your answers have been submitted": "ನಿಮ್ಮ ಉತ್ತರಗಳನ್ನು ಸಲ್ಲಿಸಲಾಗಿದೆ",
+  "The result will be shared by your trainer.": "ಫಲಿತಾಂಶವನ್ನು ನಿಮ್ಮ ತರಬೇತುದಾರರು ತಿಳಿಸುತ್ತಾರೆ.",
+  "{s} / {m} marks": "{m} ರಲ್ಲಿ {s} ಅಂಕಗಳು",
+  "Time ended – answers were submitted automatically.": "ಸಮಯ ಮುಗಿದಿದೆ – ಉತ್ತರಗಳು ತಾನಾಗಿಯೇ ಸಲ್ಲಿಕೆಯಾದವು.",
+  "Your answers": "ನಿಮ್ಮ ಉತ್ತರಗಳು",
+  "Your answer": "ನಿಮ್ಮ ಉತ್ತರ",
+  "— not answered —": "— ಉತ್ತರಿಸಿಲ್ಲ —",
+  "Correct answer": "ಸರಿಯಾದ ಉತ್ತರ",
+  "Download certificate": "ಪ್ರಮಾಣಪತ್ರ ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ",
+  "Finish": "ಮುಗಿಸಿ",
   "Exam language": "ಪರೀಕ್ಷೆಯ ಭಾಷೆ",
   "Submit answers": "ಉತ್ತರಗಳನ್ನು ಸಲ್ಲಿಸಿ",
   "Cancel": "ರದ್ದುಮಾಡಿ",

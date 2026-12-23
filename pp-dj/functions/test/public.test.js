@@ -47,6 +47,22 @@ const rej = (p, re) => assert.rejects(p, e => re.test(e.message));
     set('assessments/X1', { ...store.get('assessments/X1'), startAt: '', endAt: '' });
   });
   let ses;
+  await T('translate: English master is translated once, typed text wins, cached, no answers leak', async () => {
+    const sent = []; const realFetch = global.fetch;
+    mocks['firebase-admin'].credential = { applicationDefault: () => ({ getAccessToken: async () => ({ access_token: 't' }) }) };
+    global.fetch = async (url, o) => { const b = JSON.parse(o.body); sent.push(...b.contents); return { ok: true, json: async () => ({ translations: b.contents.map(c => ({ translatedText: 'HI ' + c })) }) }; };
+    set('examSessions/t1', { assessmentId: 'X1', assignmentId: 'A1', submitted: false, expiresAt: 0 });
+    const r = await F.examTranslate({ data: { sessionId: 't1', lang: 'hi' } });
+    assert.deepStrictEqual(r.tr.q1, { text: 'HI Red means?', options: ['HI Go', 'HI Stop'] });
+    assert.deepStrictEqual(r.tr.q2, { text: 'पीपीई?', options: ['वैकल्पिक', 'अनिवार्य'] });
+    assert.deepStrictEqual(sent, ['Red means?', 'Go', 'Stop']);
+    await F.examTranslate({ data: { sessionId: 't1', lang: 'hi' } }); assert.strictEqual(sent.length, 3, 'second time comes from the cache');
+    await rej(F.examTranslate({ data: { sessionId: 't1', lang: 'xx' } }), /not available/); await rej(F.examTranslate({ data: { sessionId: 'nope', lang: 'hi' } }), /not found/);
+    global.fetch = async () => ({ ok: false, status: 403, text: async () => 'API disabled' });
+    await rej(F.examTranslate({ data: { sessionId: 't1', lang: 'ta' } }), /Translation is not available/);
+    set('examSessions/t1', { ...store.get('examSessions/t1'), submitted: true }); await rej(F.examTranslate({ data: { sessionId: 't1', lang: 'hi' } }), /closed/);
+    store.delete('examSessions/t1'); global.fetch = realFetch;
+  });
   await T('start: questions without answers, server timer; refresh resumes the same session', async () => {
     const r = await F.examStart({ data: { examId: 'X1', code: 'E001' } }); ses = r;
     assert.strictEqual(r.questions.length, 2); assert.ok(!JSON.stringify(r.questions).includes('correct')); assert.ok(r.expiresAt - r.now >= 599000 && r.expiresAt - r.now <= 601000);

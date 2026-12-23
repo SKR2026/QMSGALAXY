@@ -16,6 +16,7 @@ const admin = require('firebase-admin');
 const nodemailer = require('nodemailer');
 const L = require('./logic');
 const DEMO = require('./demo');
+const TR = require('./translate');
 
 admin.initializeApp();
 const db = admin.firestore(), FV = admin.firestore.FieldValue;
@@ -421,6 +422,18 @@ exports.examStart = onCall(async req => {
   const ses = open || { id: db.collection('examSessions').doc().id, assessmentId: A.id, assignmentId: asg.id, employeeId: emp.id, plantId: asg.plantId, startedAt: now, expiresAt: limit ? now + limit : 0, submitted: false };
   if (!open) { const { id, ...rest } = ses; await db.doc(`examSessions/${id}`).set({ ...rest, createdAt: FV.serverTimestamp() }); }
   return { sessionId: ses.id, now, expiresAt: ses.expiresAt || 0, questions: A.questions.map(q => ({ id: q.id, text: q.text, options: q.options, marks: q.marks || 1, tr: q.tr || {} })) };
+});
+
+/** the trainee picked a local language during the exam: questions in that language (grading and results stay on the English master) */
+exports.examTranslate = onCall(async req => {
+  const { sessionId, lang } = req.data || {}; if (!sessionId || String(sessionId).includes('/')) throw bad('Exam session missing');
+  if (!TR.LANGS.includes(lang)) throw bad('This language is not available');
+  const ss = await db.doc(`examSessions/${sessionId}`).get(); if (!ss.exists) throw bad('Exam session not found');
+  const ses = ss.data(); if (ses.submitted || (ses.expiresAt && Date.now() > ses.expiresAt + GRACE_MS)) throw bad('This exam is already closed');
+  if (!req.auth && !(await pubOn('exam'))) throw deny('Exams without sign-in are switched off by the administrator');
+  const as = await db.doc(`assessments/${ses.assessmentId}`).get(); if (!as.exists) throw bad('Exam not available');
+  try { return { tr: await TR.translateQuestions({ admin, db, assessmentId: ses.assessmentId, questions: as.data().questions || [], lang }) }; }
+  catch (e) { console.error('examTranslate', e.message); throw new HttpsError('unavailable', 'Translation is not available right now'); }
 });
 
 exports.examSubmit = onCall(async req => {
