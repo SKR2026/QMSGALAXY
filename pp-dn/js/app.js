@@ -134,6 +134,30 @@ function roleName(r) {
 }
 
 function isSuperadmin() { return currentUserData?.role === "superadmin"; }
+/** All files of a record. Older/single-file records only have the flat fileUrl fields. */
+function getAttachments(d) {
+  if (Array.isArray(d.attachments) && d.attachments.length) return d.attachments;
+  return d.fileUrl ? [{ name: d.fileName || "Document", url: d.fileUrl, size: d.fileSize }] : [];
+}
+function escHtml(s) {
+  return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+/** Uploads each file into its own folder, so equal file names cannot overwrite each other. */
+async function uploadAttachments(files, pathId, onProgress) {
+  const out = [];
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    const storageRef = ref(storage, `documents/${currentUser.uid}/${pathId}_${i}/${file.name}`);
+    const task = uploadBytesResumable(storageRef, file);
+    await new Promise((resolve, reject) => {
+      task.on("state_changed",
+        snap => onProgress?.(Math.round(((i + snap.bytesTransferred / (snap.totalBytes || 1)) / files.length) * 100)),
+        reject, resolve);
+    });
+    out.push({ name: file.name, url: await getDownloadURL(storageRef), size: file.size });
+  }
+  return out;
+}
 function isCorporateMR() { return currentUserData?.role === "corporate_mr"; }
 function isUser() { return currentUserData?.role === "user"; }
 function isTopManagement() { return currentUserData?.role === "top_management"; }
@@ -1472,10 +1496,13 @@ function buildActionCell(d, { showAssignReturn = false, showEdit = false } = {})
   return `<td class="doc-col-actions" style="padding:4px 6px">
     <div class="action-btns">
       <button class="btn-act-view view-doc-btn" data-id="${d.id}" title="View Details"><i class="bi bi-eye"></i></button>
-      ${d.fileUrl
-        ? `<a class="btn-act-open" href="${d.fileUrl}" target="_blank" title="Open Document"><i class="bi bi-paperclip"></i></a>
-           <a class="btn-act-dl" href="${d.fileUrl}" download title="Download"><i class="bi bi-download"></i></a>`
-        : `<span class="btn-act-view" style="opacity:0.25;cursor:default;" title="No attachment"><i class="bi bi-paperclip"></i></span>`}
+      ${(() => {
+        const files = getAttachments(d);
+        if (!files.length) return `<span class="btn-act-view" style="opacity:0.25;cursor:default;" title="No attachment"><i class="bi bi-paperclip"></i></span>`;
+        if (files.length > 1) return `<button class="btn-act-open view-doc-btn" data-id="${d.id}" title="${files.length} attachments"><i class="bi bi-paperclip"></i>${files.length}</button>`;
+        return `<a class="btn-act-open" href="${escHtml(files[0].url)}" target="_blank" title="Open Document"><i class="bi bi-paperclip"></i></a>
+           <a class="btn-act-dl" href="${escHtml(files[0].url)}" download title="Download"><i class="bi bi-download"></i></a>`;
+      })()}
       ${canAR ? `<button class="btn-act-assign assign-btn" data-id="${d.id}" title="Assign DMS Number"><i class="bi bi-hash"></i></button>
                  <button class="btn-act-return return-btn" data-id="${d.id}" title="Return for Correction"><i class="bi bi-arrow-return-left"></i></button>` : ""}
       ${showEdit && ["draft","returned_for_correction"].includes(d.status)
@@ -1504,7 +1531,8 @@ function buildUnifiedRow(d, opts = {}) {
     <td class="doc-col-ref fw-semibold text-primary" style="white-space:nowrap">${d.submissionRefNo || "—"}</td>
     <td class="doc-col-docno" style="white-space:nowrap">${d.documentNo || d.existingDocNo || "—"}</td>
     <td class="doc-col-rev" style="white-space:nowrap">${d.assignedRevNo || (d.isExistingDocument ? (d.existingRevNo || d.revisionNo || d.documentRevision || d.revision || "—") : (d.documentRevision && d.documentRevision !== "Rev 00" ? d.documentRevision : "—"))}</td>
-    <td class="doc-col-title" title="${(d.documentTitle||"").replace(/"/g,"&quot;")}">${d.documentTitle || "—"}</td>
+    <td class="doc-col-title" title="${(d.documentTitle||"").replace(/"/g,"&quot;")}">${d.documentTitle || "—"}${getAttachments(d).map(a =>
+      `<a class="doc-att" href="${escHtml(a.url)}" target="_blank" rel="noopener" title="${escHtml(a.name)}"><i class="bi bi-paperclip"></i> ${escHtml(a.name)}</a>`).join("")}</td>
     <td class="doc-col-cat"><span class="text-muted small">${d.categoryName || "—"}</span></td>
     <td class="doc-col-plant"><span class="small">${d.plantName || "—"}<br><span class="text-muted" style="font-size:0.75em">${d.departmentName || ""}</span></span></td>
     <td class="doc-col-by"><span class="doc-col-by-cell" title="${(d.submittedByName||d.submittedByEmail||"").replace(/"/g,"&quot;")}">${d.submittedByName || d.submittedByEmail || "—"}</span></td>
@@ -1738,12 +1766,11 @@ async function openDocModal(docId) {
       ${d.documentRevision ? `<div class="col-sm-6">
         <div class="detail-row"><div class="detail-label">Revision</div>
           <div class="detail-value">${d.documentRevision}</div></div></div>` : ""}
-      ${d.fileUrl ? `<div class="col-12">
-        <div class="detail-row"><div class="detail-label">Attachment</div>
-          <div class="detail-value">
-            <a href="${d.fileUrl}" target="_blank" class="btn btn-sm btn-outline-primary">
-              <i class="bi bi-download me-1"></i>Download Document
-            </a>
+      ${getAttachments(d).length ? `<div class="col-12">
+        <div class="detail-row"><div class="detail-label">Attachments (${getAttachments(d).length})</div>
+          <div class="detail-value d-flex flex-column align-items-start gap-1">
+            ${getAttachments(d).map(a => `<a href="${escHtml(a.url)}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-primary text-start text-break">
+              <i class="bi bi-download me-1"></i>${escHtml(a.name)}</a>`).join("")}
           </div></div></div>` : ""}
 
       ${d.officialDocNumber ? `
@@ -1778,7 +1805,7 @@ async function openDocModal(docId) {
 
   // Footer buttons
   let footer = `<button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>`;
-  if (d.fileUrl) footer += `<a href="${d.fileUrl}" target="_blank" class="btn btn-primary"><i class="bi bi-download me-1"></i>Download</a>`;
+  if (getAttachments(d).length === 1) footer += `<a href="${d.fileUrl}" target="_blank" class="btn btn-primary"><i class="bi bi-download me-1"></i>Download</a>`;
   if ((isCorporateMR() || isSuperadmin()) && ["submitted","pending_with_mr","under_process","resubmitted"].includes(d.status)) {
     footer += `
       <button class="btn btn-success" id="modalAssignBtn"><i class="bi bi-hash me-1"></i>Assign Number</button>
@@ -1836,17 +1863,18 @@ function openAssignModal(docId) {
   const infoRow = document.getElementById("assignDocInfoRow");
   const docNoEl = document.getElementById("assignDocNo");
   const revNoEl = document.getElementById("assignRevNo");
-  // Doc No. / Rev No. are always visible and editable (MR may assign or correct them)
-  if (infoRow) infoRow.classList.remove("d-none");
-  [docNoEl, revNoEl].forEach(el => { if (el) { el.readOnly = false; el.removeAttribute("readonly"); el.classList.remove("bg-light"); } });
-  if (cached && cached.isExistingDocument) {
-    if (docNoEl) docNoEl.value = cached.existingDocNo || cached.documentNo || "";
-    if (revNoEl) revNoEl.value = cached.existingRevNo || cached.revisionNo || "";
-    // Pre-fill assigned Rev No from existing rev
-    if (dmsRevNoEl) dmsRevNoEl.value = cached.existingRevNo || cached.revisionNo || "";
-  } else {
-    if (docNoEl) docNoEl.value = (cached && cached.documentNo) || "";
-    if (revNoEl) revNoEl.value = (cached && cached.documentRevision && cached.documentRevision !== "Rev 00") ? cached.documentRevision : "";
+  if (infoRow) {
+    if (cached && cached.isExistingDocument) {
+      infoRow.classList.remove("d-none");
+      if (docNoEl) docNoEl.value = cached.existingDocNo || cached.documentNo || "—";
+      if (revNoEl) revNoEl.value = cached.existingRevNo || cached.revisionNo || "";
+      // Pre-fill assigned Rev No from existing rev
+      if (dmsRevNoEl) dmsRevNoEl.value = cached.existingRevNo || cached.revisionNo || "";
+    } else {
+      infoRow.classList.add("d-none");
+      if (docNoEl) docNoEl.value = "";
+      if (revNoEl) revNoEl.value = "";
+    }
   }
   hideError("assignNumError");
   new bootstrap.Modal(document.getElementById("assignNumModal")).show();
@@ -1886,8 +1914,6 @@ document.getElementById("confirmAssignBtn").addEventListener("click", async () =
   btn.disabled = true;
 
   const assignedRevNo = (document.getElementById("dmsRevNo")?.value || "").trim();
-  const editedDocNo   = (document.getElementById("assignDocNo")?.value || "").trim().toUpperCase();
-  const editedRevNo   = (document.getElementById("assignRevNo")?.value || "").trim();
   const payload = {
     documentId:        assignModalDocId,
     officialDocNumber: num,
@@ -1897,8 +1923,6 @@ document.getElementById("confirmAssignBtn").addEventListener("click", async () =
     notificationTime:  document.getElementById("dmsNotifTime")?.value || "", // auto
     remarks:           document.getElementById("dmsRemarks").value,
     dmsAssignedAt:     new Date().toISOString(),   // ISO string for accurate time-taken calc
-    docNo:             editedDocNo || null,
-    revNo:             editedRevNo || null,
   };
 
   // Close modal right away so user isn't blocked
@@ -1908,26 +1932,6 @@ document.getElementById("confirmAssignBtn").addEventListener("click", async () =
   const assignFn = httpsCallable(functions, "assignDocumentNumber", { timeout: 30000 });
   try {
     await assignFn(payload);
-
-    // Persist the (re)assigned Doc No. / Rev No. directly — the Cloud Function may ignore them
-    try {
-      const cachedDoc = (_mrAllDocs || []).find(d => d.id === payload.documentId)
-                     || (_mrAllTabDocs || []).find(d => d.id === payload.documentId);
-      const upd = {};
-      if (editedDocNo) {
-        upd.documentNo = editedDocNo;
-        if (cachedDoc?.isExistingDocument) upd.existingDocNo = editedDocNo;
-      }
-      if (editedRevNo) {
-        if (cachedDoc?.isExistingDocument) upd.existingRevNo = editedRevNo;
-        else upd.documentRevision = editedRevNo;
-      }
-      if (Object.keys(upd).length) {
-        upd.updatedAt = serverTimestamp();
-        await updateDoc(doc(db, "documents", payload.documentId), upd);
-      }
-    } catch (ue) { console.warn("Doc No./Rev No. update failed:", ue); }
-
     showToast(`DMS Number "${num}" assigned & document completed.`, "success");
     loadDashboard();
     if (isCorporateMR() || isSuperadmin()) loadMRQueue();
@@ -1978,11 +1982,11 @@ document.getElementById("confirmReturnBtn").addEventListener("click", async () =
 // RE-UPLOAD CORRECTED DOCUMENT (Submitter, returned docs only)
 // ═══════════════════════════════════════════════════════════════════════════
 let _reuploadDocId   = null;
-let _reuploadFileRef = null;
+let _reuploadFiles   = [];
 
 function openReuploadModal(docId, docData) {
   _reuploadDocId   = docId;
-  _reuploadFileRef = null;
+  _reuploadFiles   = [];
   document.getElementById("reuploadFileName").textContent = "";
   document.getElementById("reuploadFileInput").value = "";
   document.getElementById("reuploadProgress").classList.add("d-none");
@@ -1997,15 +2001,22 @@ function openReuploadModal(docId, docData) {
 }
 
 document.getElementById("reuploadFileInput")?.addEventListener("change", (e) => {
-  _reuploadFileRef = e.target.files[0] || null;
-  document.getElementById("reuploadFileName").textContent = _reuploadFileRef
-    ? `Selected: ${_reuploadFileRef.name}`
+  let picked = Array.from(e.target.files);
+  hideError("reuploadError");
+  if (picked.length > 5 || picked.some(f => f.size >= 50 * 1024 * 1024)) {
+    showError("reuploadError", "Select up to 5 files, each under 50 MB.");
+    picked = [];
+    e.target.value = "";
+  }
+  _reuploadFiles = picked;
+  document.getElementById("reuploadFileName").textContent = picked.length
+    ? `Selected: ${picked.map(f => f.name).join(", ")}`
     : "";
 });
 
 document.getElementById("confirmReuploadBtn")?.addEventListener("click", async () => {
   if (!_reuploadDocId) return;
-  if (!_reuploadFileRef) { showError("reuploadError", "Please select a file to upload."); return; }
+  if (!_reuploadFiles.length) { showError("reuploadError", "Please select a file to upload."); return; }
 
   const btn  = document.getElementById("confirmReuploadBtn");
   const spin = document.getElementById("reuploadSpinner");
@@ -2017,19 +2028,8 @@ document.getElementById("confirmReuploadBtn")?.addEventListener("click", async (
   prog.classList.remove("d-none");
 
   try {
-    // Upload new file to same document path
-    const storageRef = ref(storage, `documents/${currentUser.uid}/${_reuploadDocId}/${_reuploadFileRef.name}`);
-    const uploadTask = uploadBytesResumable(storageRef, _reuploadFileRef);
-
-    await new Promise((resolve, reject) => {
-      uploadTask.on("state_changed",
-        snap => { bar.style.width = Math.round((snap.bytesTransferred / snap.totalBytes) * 100) + "%"; },
-        reject,
-        resolve
-      );
-    });
-
-    const newFileUrl    = await getDownloadURL(storageRef);
+    const attachments = await uploadAttachments(_reuploadFiles, _reuploadDocId,
+      pct => { bar.style.width = pct + "%"; });
     const submitterName = currentUserData?.displayName || currentUser.email;
 
     // Read existing history first, then update in one write
@@ -2044,9 +2044,10 @@ document.getElementById("confirmReuploadBtn")?.addEventListener("click", async (
     };
 
     await updateDoc(doc(db, "documents", _reuploadDocId), {
-      fileUrl:       newFileUrl,
-      fileName:      _reuploadFileRef.name,
-      fileSize:      _reuploadFileRef.size,
+      attachments,
+      fileUrl:       attachments[0].url,
+      fileName:      attachments[0].name,
+      fileSize:      attachments[0].size,
       status:        "resubmitted",
       updatedAt:     serverTimestamp(),
       resubmittedAt: serverTimestamp(),
@@ -2453,10 +2454,11 @@ function exportMRAllDocs() {
 // SUBMIT DOCUMENT FORM
 // ═══════════════════════════════════════════════════════════════════════════
 let editingDocId = null;
-let uploadedFileRef = null;
 
 function prepareSubmitForm(docId = null) {
   editingDocId = docId;
+  document.getElementById("submitDocForm").dataset.editingId = docId || "";
+  window.multiSubmit?.clearFiles();
 
   // Auto-fill submitter info (Plant MR = current user)
   document.getElementById("subByDisplay").value = currentUserData?.displayName || currentUser.email;
@@ -2498,7 +2500,6 @@ function prepareSubmitForm(docId = null) {
     document.getElementById("subByDisplay").value = currentUserData?.displayName || currentUser.email;
     document.getElementById("subEmailDisplay").value = currentUser.email;
     document.getElementById("filePreview").classList.add("d-none");
-    uploadedFileRef = null;
     if (currentUserData?.departmentId) document.getElementById("docDept").value = currentUserData.departmentId;
   } else {
     // Load existing doc for editing
@@ -2522,21 +2523,6 @@ let _submitFormInitialized = false;
 function setupSubmitForm() {
   if (_submitFormInitialized) return;
   _submitFormInitialized = true;
-  const uploadZone = document.getElementById("uploadZone");
-  const fileInput = document.getElementById("docFile");
-
-  uploadZone.addEventListener("click", () => fileInput.click());
-  uploadZone.addEventListener("dragover", e => { e.preventDefault(); uploadZone.classList.add("drag-over"); });
-  uploadZone.addEventListener("dragleave", () => uploadZone.classList.remove("drag-over"));
-  uploadZone.addEventListener("drop", e => {
-    e.preventDefault();
-    uploadZone.classList.remove("drag-over");
-    if (e.dataTransfer.files[0]) handleFileSelect(e.dataTransfer.files[0]);
-  });
-  fileInput.addEventListener("change", e => {
-    if (e.target.files[0]) handleFileSelect(e.target.files[0]);
-  });
-
   document.getElementById("saveDraftBtn").addEventListener("click", () => saveDocument(true));
   document.getElementById("submitDocForm").addEventListener("submit", async e => {
     e.preventDefault();
@@ -2639,27 +2625,6 @@ async function loadRecentSubmissions() {
   }
 }
 
-function handleFileSelect(file) {
-  const allowed = ["pdf","doc","docx","xls","xlsx","ppt","pptx"];
-  const ext = file.name.split(".").pop().toLowerCase();
-  if (!allowed.includes(ext)) {
-    showToast("File type not allowed.", "error");
-    return;
-  }
-  if (file.size > 50 * 1024 * 1024) {
-    showToast("File size must be under 50MB.", "error");
-    return;
-  }
-  const preview = document.getElementById("filePreview");
-  preview.classList.remove("d-none");
-  preview.innerHTML = `
-    <i class="bi ${fileIcon(file.name)} file-icon"></i>
-    <span class="file-name">${file.name}</span>
-    <span class="file-size">${formatFileSize(file.size)}</span>
-  `;
-  uploadedFileRef = file;
-}
-
 async function saveDocument(isDraft) {
   const title      = document.getElementById("docTitle").value.trim();
   const catSel     = document.getElementById("docCategory");
@@ -2691,7 +2656,8 @@ async function saveDocument(isDraft) {
     msgEl.classList.remove("d-none");
     return;
   }
-  if (!isDraft && !uploadedFileRef && !editingDocId) {
+  const files = window.multiSubmit?.getFiles() || [];
+  if (!isDraft && !files.length && !editingDocId) {
     msgEl.className = "mt-2 alert alert-danger";
     msgEl.textContent = "Please attach a document file before submitting.";
     msgEl.classList.remove("d-none");
@@ -2705,32 +2671,18 @@ async function saveDocument(isDraft) {
   try {
     let fileUrl = null, fileName = null, fileSize = null;
 
-    // ── Upload file if selected ──────────────────────────────────────────────
-    if (uploadedFileRef) {
-      const docIdForPath = editingDocId || ("new_" + Date.now());
-      const storageRef = ref(storage, `documents/${currentUser.uid}/${docIdForPath}/${uploadedFileRef.name}`);
-      const uploadTask = uploadBytesResumable(storageRef, uploadedFileRef);
-
+    // ── Upload all selected files ────────────────────────────────────────────
+    let attachments = [];
+    if (files.length) {
       const progDiv = document.getElementById("uploadProgress");
       const progBar = document.getElementById("uploadBar");
       const progPct = document.getElementById("uploadPct");
       if (progDiv) progDiv.classList.remove("d-none");
-
-      await new Promise((resolve, reject) => {
-        uploadTask.on("state_changed",
-          snap => {
-            const pct = Math.round((snap.bytesTransferred / snap.totalBytes) * 100);
-            if (progBar) progBar.style.width = pct + "%";
-            if (progPct) progPct.textContent = pct + "%";
-          },
-          reject,
-          resolve
-        );
+      attachments = await uploadAttachments(files, editingDocId || ("new_" + Date.now()), pct => {
+        if (progBar) progBar.style.width = pct + "%";
+        if (progPct) progPct.textContent = pct + "%";
       });
-
-      fileUrl  = await getDownloadURL(storageRef);
-      fileName = uploadedFileRef.name;
-      fileSize = uploadedFileRef.size;
+      ({ url: fileUrl, name: fileName, size: fileSize } = attachments[0]);
       if (progDiv) progDiv.classList.add("d-none");
     }
 
@@ -2756,7 +2708,7 @@ async function saveDocument(isDraft) {
       status:             isDraft ? "draft" : "submitted",
       updatedAt:          serverTimestamp(),
     };
-    if (fileUrl)  { docData.fileUrl = fileUrl; docData.fileName = fileName; docData.fileSize = fileSize; }
+    if (fileUrl)  { docData.fileUrl = fileUrl; docData.fileName = fileName; docData.fileSize = fileSize; docData.attachments = attachments; }
 
     // ── Save or update Firestore document ───────────────────────────────────
     if (editingDocId) {
@@ -2773,6 +2725,7 @@ async function saveDocument(isDraft) {
         }],
       });
       editingDocId = newRef.id;
+      document.getElementById("submitDocForm").dataset.editingId = newRef.id;
     }
 
     if (!isDraft) {
@@ -2808,7 +2761,8 @@ async function saveDocument(isDraft) {
       successPanel.classList.remove("d-none");
       document.getElementById("submitSuccessRef").textContent = `Reference: ${refNo}`;
       editingDocId = null;
-      uploadedFileRef = null;
+      document.getElementById("submitDocForm").dataset.editingId = "";
+      window.multiSubmit?.clearFiles();
       if (window._submitClock) { clearInterval(window._submitClock); window._submitClock = null; }
 
       // Refresh recent submissions
