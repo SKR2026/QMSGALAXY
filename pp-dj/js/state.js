@@ -44,7 +44,7 @@ export const MENU = [
   { id: 'tni', label: 'Training Need Identification', icon: 'bullseye', view: [S, P, H], write: [S, P, H] },
   { id: 'trainingrequest', label: 'Training Request', icon: 'send-check', view: [S, P, H], write: [H] },
   { id: 'effectiveness', label: 'Training Effectiveness', icon: 'graph-up-arrow', view: [S, P, H, T], write: [S, P, H, T] },
-  { id: 'library', label: 'DOJO Learning Library', icon: 'journal-bookmark', view: [S, P, T, E], write: [S, P, T] },
+  { id: 'library', label: 'DOJO Learning Library', icon: 'journal-bookmark', view: [S, P, T, E], write: [S, P] },
   { id: 'defects', label: 'Defect-Based Learning', icon: 'bug', view: [S, P, H, T], write: [S, P, H, T] },
   { id: 'manpower', label: 'Manpower Planning', icon: 'diagram-3', view: [S, P], write: [S, P] },
   { id: 'reports', label: 'Reports', icon: 'file-earmark-bar-graph', view: [S, P, H], write: [] },
