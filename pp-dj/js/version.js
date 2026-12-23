@@ -1,1 +1,1 @@
-export const APP_VERSION = 'v2.9.0 · 22 Dec 2026 · Top Management sees the full Super Admin dashboard (no sign-in, no personal data)';
+export const APP_VERSION = 'v2.10.0 · 23 Dec 2026 · Exam questions translated automatically into the trainee’s language';
