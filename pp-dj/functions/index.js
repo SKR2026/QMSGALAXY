@@ -71,13 +71,17 @@ const style = html => String(html)
   .replace(/<b>/g, '<b style="color:#0b3c6f">');
 const escHtml = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const wrap = (title, html, type = '', url = APP_URL) => {
-  const [icon, accent] = LOOK[type] || ['🔔', '#1f78c8'];
+  // training request decision: the whole card is green when approved, red when rejected
+  const decided = type !== 'trainingRequestDecided' ? null : /^Training request rejected/i.test(title) ? { icon: '❌', accent: '#d64545', dark: '#8f1d1d', soft: '#fdecec' } : { icon: '✅', accent: '#1f9d62', dark: '#0f5c38', soft: '#e9f7ef' };
+  const [icon, accent] = decided ? [decided.icon, decided.accent] : LOOK[type] || ['🔔', '#1f78c8'];
+  const head = decided ? `background:${decided.dark};background-image:linear-gradient(135deg,${decided.dark},${decided.accent})` : 'background:#0b3c6f;background-image:linear-gradient(135deg,#0b3c6f,#2f80ed)';
+  const inner = decided ? style(html).replace(/background:#f3f7fd;border-left:4px solid #1f78c8/g, `background:${decided.soft};border-left:4px solid ${decided.accent}`).replace(/color:#0b3c6f/g, `color:${decided.dark}`) : style(html);
   return `<div style="background:#eef2f8;padding:26px 12px;font-family:'Segoe UI',Roboto,Arial,sans-serif"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr><td align="center">
 <table role="presentation" width="600" cellspacing="0" cellpadding="0" border="0" style="border-collapse:separate;border-spacing:0;max-width:600px;width:100%;background:#ffffff;border-radius:18px;overflow:hidden;border:1px solid #e1e8f2">
-<tr><td style="background:#0b3c6f;background-image:linear-gradient(135deg,#0b3c6f,#2f80ed);padding:24px 28px;color:#ffffff"><div style="font-size:11px;letter-spacing:2.5px;color:#cfe3f8;font-weight:600">DOJO 2.0 &nbsp;·&nbsp; TRAINING MANAGEMENT</div>
+<tr><td style="${head};padding:24px 28px;color:#ffffff"><div style="font-size:11px;letter-spacing:2.5px;color:${decided ? '#ffffff' : '#cfe3f8'};font-weight:600">DOJO 2.0 &nbsp;·&nbsp; TRAINING MANAGEMENT</div>
 <div style="font-size:21px;line-height:1.3;font-weight:700;margin-top:8px">${icon}&nbsp; ${escHtml(title)}</div></td></tr>
 <tr><td style="height:5px;line-height:5px;font-size:0;background:${accent}">&nbsp;</td></tr>
-<tr><td style="padding:26px 28px 6px">${style(html)}</td></tr>
+<tr><td style="padding:26px 28px 6px">${inner}</td></tr>
 <tr><td style="padding:6px 28px 30px"><a href="${url}" style="display:inline-block;background:${accent};color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 26px;border-radius:999px">Open DOJO 2.0 &rarr;</a></td></tr>
 <tr><td style="background:#f6f8fc;border-top:1px solid #e6ebf3;padding:16px 28px;text-align:center;color:#8a97ab;font-size:11.5px;line-height:1.6">This is an automated message from the DOJO 2.0 Training Management System.<br>Please do not reply to this e-mail.</td></tr>
 </table></td></tr></table></div>`;
