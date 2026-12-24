@@ -35,7 +35,7 @@ export async function loginUser(email, password) {
 export async function logoutUser() {
   await signOut(auth);
   currentUser = null;
-  window.location.href = "index.html";
+  window.location.href = "./";
 }
 
 // ── Fetch user profile from Firestore ────────────────────────
@@ -96,7 +96,7 @@ export async function changePassword(currentPassword, newPassword) {
 export function requireSuperAdmin() {
   if (!currentUser || currentUser.role !== "superAdmin") {
     alert("Access denied.");
-    window.location.href = "index.html";
+    window.location.href = "./";
     return false;
   }
   return true;
@@ -105,7 +105,7 @@ export function requireSuperAdmin() {
 export function requirePlantUser() {
   if (!currentUser || !["plantUser","superAdmin","management"].includes(currentUser.role)) {
     alert("Please log in.");
-    window.location.href = "index.html";
+    window.location.href = "./";
     return false;
   }
   return true;
