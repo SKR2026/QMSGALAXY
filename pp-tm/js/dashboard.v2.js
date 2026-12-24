@@ -15,7 +15,7 @@ import {
 export async function showDashboardPage(container, user) {
   container.innerHTML = `<div class="spinner"></div>`;
   try {
-    if (user.role === "superAdmin") {
+    if (["superAdmin","management"].includes(user.role)) {
       await renderAdminDashboard(container, user);
     } else {
       await renderPlantDashboard(container, user);

@@ -87,7 +87,7 @@ export async function showReportsPage(container, user) {
   pSnap.docs
     .sort((a,b)=>clean(a.data()).name.localeCompare(clean(b.data()).name))
     .forEach((d,i)=>{
-      if(user.role !== "superAdmin" && d.id === user.plantId) return;
+      if(user.role === "plantUser" && d.id === user.plantId) return;
       const pd=clean(d.data()), c=plantColors[i%plantColors.length];
       const btn=document.createElement("button");
       btn.className="rpt-plant-pill";
@@ -182,7 +182,7 @@ async function runReport({from,to,type,plantId,user}){
   snap.forEach(d=>{
     const dp=clean(d.data());
 
-    if(user.role!=="superAdmin"){
+    if(user.role==="plantUser"){
       if(dp.fromPlantId!==user.plantId&&dp.toPlantId!==user.plantId)return;
     }
 

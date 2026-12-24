@@ -9,7 +9,7 @@ A web-based multi-plant transport and material movement tracking system built wi
 ```
 pp-tm/
 ├── index.html              ← Login, app shell, bulk upload
-├── management.html         ← Management dashboard (login required)
+├── management.html         ← Redirects to index.html
 ├── css/style.css
 ├── images/logo.png
 ├── js/
@@ -114,7 +114,7 @@ Since no users exist yet, do this via Firebase Console:
 
 | Role | Access |
 |------|--------|
-| **Management** | Login required; view-only `management.html` |
+| **Management** | Login required; view-only Dashboard, Dispatches, Incoming and Reports |
 | **Plant User** | Login at `index.html` — can dispatch from their plant, receive at their plant, view their reports |
 | **Super Admin** | Login at `index.html` — full access; manage plants & users; see all data |
 
@@ -142,7 +142,7 @@ Auto-generated using a Firestore transaction counter — guaranteed unique even 
 | URL | Description |
 |-----|-------------|
 | `/index.html` | Login + authenticated app (dispatch, receipt, reports) |
-| `/management.html` | Read-only management dashboard (login required) |
+| `/management.html` | Redirects to the login page |
 
 ---
 

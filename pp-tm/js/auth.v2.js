@@ -103,7 +103,7 @@ export function requireSuperAdmin() {
 }
 
 export function requirePlantUser() {
-  if (!currentUser || !["plantUser","superAdmin"].includes(currentUser.role)) {
+  if (!currentUser || !["plantUser","superAdmin","management"].includes(currentUser.role)) {
     alert("Please log in.");
     window.location.href = "index.html";
     return false;

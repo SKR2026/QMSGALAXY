@@ -85,7 +85,7 @@ function buildNav(user) {
   const sections = [];
 
   // Plant section (plant users + superAdmin)
-  if (isPlant || isSuperAdmin) {
+  if (isPlant || isSuperAdmin || user.role === "management") {
     sections.push({
       title: "Operations",
       items: [
@@ -106,6 +106,10 @@ function buildNav(user) {
         { id: "admin",      icon: "⚙️",  label: "Admin Panel" },
       ]
     });
+  }
+
+  if (user.role === "management") {
+    sections[0].items = sections[0].items.filter(i => i.id !== "bulkupload");
   }
 
   sidebarNav.innerHTML = "";
@@ -244,7 +248,9 @@ export function navigate(route) {
 observeAuth(
   user => {
     // Logged in
-    if (user.role === "management") { location.replace("management.html"); return; }
+    // Management sees the Super Admin views, read-only (rules block writes too)
+    const viewOnly = user.role === "management";
+    document.body.classList.toggle("view-only", viewOnly);
     window.__ptmsUser = user;
     loginPage.classList.add("hidden");
     appShell.classList.remove("hidden");
@@ -254,6 +260,7 @@ observeAuth(
     sidebarPlantName.textContent = user.plantName || "";
     sidebarRoleBadge.textContent = user.role === "superAdmin" ? "Super Admin"
                                  : user.role === "plantUser"  ? (user.plantName || "Plant User")
+                                 : viewOnly                   ? "Management (view only)"
                                  : user.role;
     sidebarRoleBadge.className = "role-badge " + (
       user.role === "superAdmin" ? "admin" : "plant"
@@ -277,7 +284,7 @@ observeAuth(
     navigate("dashboard");
 
     // Show Bulk Upload FAB after login
-    if (window.BulkUpload) window.BulkUpload.showFab();
+    if (window.BulkUpload) window.BulkUpload[viewOnly ? "hideFab" : "showFab"]();
   },
   () => {
     // Logged out
