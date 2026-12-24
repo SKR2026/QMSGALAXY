@@ -6,7 +6,7 @@
  * Never touched: Super Admin logins, systemSettings (branding, rules), mailConfig (Gmail), attendanceKeys (API key).
  */
 const RECORDS = ['trainingRequests', 'trainingAssignments', 'trainingAttendance', 'trainingPlans', 'trainingNeeds', 'assessmentResults', 'certificates', 'competencyRecords', 'theoryAssessments', 'wsAssessments', 'msPlans',
-  'effectivenessReviews', 'effectivenessSheets', 'externalFeedback', 'defectLearning', 'productionVolume', 'manpowerPlanning', 'absenteeismRecords', 'attritionRecords', 'attendanceDaily', 'examSessions', 'notifications', 'activityLogs'];
+  'effectivenessReviews', 'effectivenessSheets', 'externalFeedback', 'defectLearning', 'productionVolume', 'manpowerPlanning', 'absenteeismRecords', 'attritionRecords', 'attendanceDaily', 'examSessions', 'notifications', 'userAlerts', 'activityLogs'];
 const SETUP = ['employees', 'trainingModules', 'trainingCategories', 'assessments', 'assessmentKeys', 'examTranslations', 'skillMatrices', 'workstations', 'theoryTopics', 'learningMaterials',
   'departments', 'sections', 'designations', 'masters', 'empCodeConfig', 'plants'];
 

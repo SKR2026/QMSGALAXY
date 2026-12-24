@@ -77,18 +77,16 @@ await T('Deactivated plant admin cannot read plants list', () => no(getDocs(coll
 // ---------- training requests: Dept Head → Super Admin → Plant Admin ----------
 const REQ = { plantId: 'p1', departmentId: 'd1', title: 'Open house', status: 'Pending Approval', requestedBy: 'hd1', employeeIds: ['p1__E1'] };
 const rq = id => doc(as(id), 'trainingRequests/r1');
-await T('Request: Dept Head cannot create one for another department', () => no(setDoc(rq('hd1'), { ...REQ, departmentId: 'd2' })));
-await T('Request: Dept Head cannot create one already approved', () => no(setDoc(rq('hd1'), { ...REQ, status: 'Approved' })));
-await T('Request: Plant Admin cannot create', () => no(setDoc(rq('pa1'), { ...REQ, requestedBy: 'pa1' })));
-await T('Request: Dept Head creates', () => ok(setDoc(rq('hd1'), REQ)));
+await T('Request: nobody creates from the browser (server only)', async () => { for (const u of ['hd1', 'pa1', 'sa']) await no(setDoc(rq(u), { ...REQ, requestedBy: u })); });
+await env.withSecurityRulesDisabled(c => setDoc(doc(c.firestore(), 'trainingRequests/r1'), REQ));
 await T('Request: another plant cannot read it', () => no(getDoc(rq('pa2'))));
 await T('Request: trainer cannot read it', () => no(getDoc(rq('tr1'))));
 await T('Request: Dept Head lists own plant', () => ok(getDocs(query(collection(as('hd1'), 'trainingRequests'), where('plantId', '==', 'p1')))));
 await T('Request: Dept Head cannot approve own request', () => no(updateDoc(rq('hd1'), { status: 'Approved' })));
 await T('Request: Plant Admin cannot approve', () => no(updateDoc(rq('pa1'), { status: 'Approved' })));
 await T('Request: Plant Admin cannot plan before approval', () => no(updateDoc(rq('pa1'), { status: 'Planned', planId: 'x' })));
-await T('Request: Dept Head edits while pending', () => ok(updateDoc(rq('hd1'), { title: 'Open house 2' })));
-await T('Request: Super Admin approves', () => ok(updateDoc(rq('sa'), { status: 'Approved', decidedByName: 'SA' })));
+await T('Request: no browser edit or approval (server only)', async () => { await no(updateDoc(rq('hd1'), { title: 'x' })); await no(updateDoc(rq('sa'), { status: 'Approved' })); });
+await env.withSecurityRulesDisabled(c => updateDoc(doc(c.firestore(), 'trainingRequests/r1'), { status: 'Approved' }));
 await T('Request: Dept Head cannot edit after approval', () => no(updateDoc(rq('hd1'), { title: 'z' })));
 await T('Request: Dept Head cannot delete after approval', () => no(deleteDoc(rq('hd1'))));
 await T('Request: Super Admin cannot plan (Plant Admin does)', () => no(updateDoc(rq('sa'), { status: 'Planned', planId: 'x' })));

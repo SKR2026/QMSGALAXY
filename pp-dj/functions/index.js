@@ -110,9 +110,10 @@ async function loginIds(field, value) {
   try { return (await db.collection('users').where(field, '==', value).get()).docs.filter(d => d.data().active).map(d => d.id); } catch (e) { return []; }
 }
 /** queue one e-mail. `key` makes it idempotent (doc id) so repeated runs never double-send. */
-async function notify(S, type, { plantId, employeeId, employeeEmail, trainerEmails = [], departmentId, subject, body, key, onlyRoles }) {
-  if (DEMO.isDemoPlant(plantId)) return false;                                   // demo plants never send e-mail
-  const cfg = noticeCfg(S, type); if (!cfg.enabled || cfg.frequency === 'off') return false;
+async function notify(S, type, { plantId, employeeId, employeeEmail, trainerEmails = [], departmentId, subject, body, key, onlyRoles, extraUsers = [], now = false }) {
+  const skip = why => (now ? { status: 'Skipped', to: [], error: why } : false);
+  if (DEMO.isDemoPlant(plantId)) return skip('Demo plants never send e-mail.');   // demo plants never send e-mail
+  const cfg = noticeCfg(S, type); if (!cfg.enabled || cfg.frequency === 'off') return skip('This e-mail is switched off under Notifications → Notification Settings.');
   const roles = onlyRoles ? cfg.roles.filter(r => onlyRoles.includes(r)) : cfg.roles, to = new Set();
   const bell = new Map();                                                        // uid -> alerted as the trainee?
   const addStaff = uid => bell.set(uid, false);
@@ -125,15 +126,36 @@ async function notify(S, type, { plantId, employeeId, employeeEmail, trainerEmai
       for (const e of trainerEmails.filter(emailOk)) { to.add(e); (await loginIds('email', e)).forEach(addStaff); }
     } else for (const u of await usersOf(plantId, r, departmentId)) { if (emailOk(u.email)) to.add(u.email); addStaff(u.uid); }
   }
+  for (const u of extraUsers) { if (emailOk(u.email)) to.add(u.email); addStaff(u.uid); }     // named people, whatever their role
   await alertUsers(bell, type, { plantId, subject, body, key });
   if (!to.size) {
     if ((type === 'trainingAssigned' || type.startsWith('trainingRequest')) && key) { try { await db.doc(`notifications/${key.replace(/[\/\s]/g, '_')}`).create({ type, plantId: plantId || 'ALL', to: [], subject, status: 'Skipped', error: type === 'trainingAssigned' ? 'No e-mail address found for the employee (add it in Employees → Email, or link a login with an e-mail).' : 'No active user with an e-mail address for this event (check User Management).', createdAt: FV.serverTimestamp() }); } catch (x) { /* already logged */ } }
-    return false;
+    return skip('No active user with an e-mail address was found (check User Management).');
   }
   (S.notif.ccEmails || '').split(',').map(s => s.trim()).filter(emailOk).forEach(e => to.add(e));
   const doc = { type, plantId: plantId || 'ALL', to: [...to], subject, body: wrap(subject, body, type, S.general?.appUrl || APP_URL), status: 'Queued', createdAt: FV.serverTimestamp() };
-  try { key ? await db.doc(`notifications/${key.replace(/[\/\s]/g, '_')}`).create(doc) : await db.collection('notifications').add(doc); return true; }
+  const ref = key ? db.doc(`notifications/${key.replace(/[\/\s]/g, '_')}`) : null;
+  if (now) return sendNow(ref, doc);
+  try { ref ? await ref.create(doc) : await db.collection('notifications').add(doc); return true; }
   catch (e) { if (e.code === 6 || /ALREADY_EXISTS/.test(e.message)) return false; throw e; }
+}
+/** only one sender may take a queued e-mail (the direct send and the Firestore trigger can both see it) */
+const claim = ref => db.runTransaction(async tx => {
+  const s = await tx.get(ref); if (!s.exists || ['Sent', 'Sending'].includes(s.data().status)) return false;
+  tx.update(ref, { status: 'Sending' }); return true;
+});
+/** send inside the request (like the test e-mail), so it does not depend on the delivery trigger and the user sees the real result */
+async function sendNow(ref, doc) {
+  try { await ref.create({ ...doc, status: 'Sending' }); }
+  catch (e) { if (!(e.code === 6 || /ALREADY_EXISTS/.test(e.message))) throw e; if (!(await claim(ref))) return { status: 'Sent', to: doc.to }; }
+  try {
+    const c = await mailCfg();
+    await transportFor(c).sendMail({ from: fromOf(c), to: doc.to.join(','), subject: doc.subject, html: doc.body });
+    await ref.update({ status: 'Sent', sentAt: FV.serverTimestamp() }); return { status: 'Sent', to: doc.to };
+  } catch (e) {
+    const error = String(e.message).slice(0, 300); console.warn('e-mail failed', doc.subject, error);
+    await ref.update({ status: 'Failed', error }); return { status: 'Failed', to: doc.to, error };
+  }
 }
 /** e-mail of an employee: the e-mail on the employee record, else the e-mail of the login linked to that employee */
 async function empEmail(employeeId, e) {
@@ -176,6 +198,7 @@ exports.saveGmailConfig = onCall(async req => {
 
 exports.deliverNotification = onDocumentCreated('notifications/{id}', async ev => {
   const d = ev.data.data(); if (d.status !== 'Queued') return;
+  if (d.type?.startsWith('trainingRequest') && !(await claim(ev.data.ref))) return;
   try {
     const c = await mailCfg();
     await transportFor(c).sendMail({ from: fromOf(c), to: d.to.join(','), subject: d.subject, html: d.body });
@@ -374,23 +397,90 @@ exports.onCertificateUpdated = onDocumentUpdated('certificates/{id}', async ev =
 
 // ---------------------------------------------------------------- training requests: Dept Head → Super Admin → Dept Head + Plant Admin
 async function requestMailBody(r, lead, next) {
-  const [dep, plant] = await Promise.all([nameOf('departments', r.departmentId), nameOf('plants', r.plantId)]);
+  const [deps, plant] = await Promise.all([Promise.all((r.departmentIds || [r.departmentId]).map(d => nameOf('departments', d))), nameOf('plants', r.plantId)]), dep = deps.filter(Boolean).join(', ');
   const rows = [['Program', r.title], ['Plant', plant], ['Department', dep], ['Proposed date', r.proposedDate], ['Organised by', r.agency], ['Venue', r.venue],
     ['Employees', (r.employees || []).map(e => `${e.name} (${e.code})`).join(', ')], ['Need / justification', r.justification], ['Requested by', r.requestedByName], ['Remarks', r.decisionRemarks]];
   return `<p>${escHtml(lead)}</p><ul>${rows.filter(x => x[1]).map(([k, v]) => `<li><b>${k}:</b> ${escHtml(v)}</li>`).join('')}</ul><p>${escHtml(next)}</p>`;
 }
+async function mailRaised(S, id, r, now) {
+  return notify(S, 'trainingRequestRaised', { plantId: r.plantId, now, subject: `Training request awaiting approval: ${r.title}`, key: `trqNew_${id}`,
+    body: await requestMailBody(r, `${r.requestedByName || 'A user'} has raised a training request.`, 'Open Training Request in DOJO 2.0 to approve or reject it.') });
+}
+/** approval / rejection → the person who raised it; approval also → the Plant Admin and the Department Heads concerned */
+async function mailDecided(S, id, r, now) {
+  const ok = r.status === 'Approved', u = r.requestedBy ? (await db.doc(`users/${r.requestedBy}`).get()).data() : null;
+  const extraUsers = u && u.active ? [{ uid: r.requestedBy, email: u.email }] : [];
+  if (ok) for (const dep of r.departmentIds || [r.departmentId]) if (dep) (await usersOf(r.plantId, 'deptHead', dep)).forEach(h => extraUsers.push({ uid: h.uid, email: h.email }));
+  const cfg = noticeCfg(S, 'trainingRequestDecided');
+  return notify(S, 'trainingRequestDecided', { plantId: r.plantId, now, extraUsers, onlyRoles: ok ? cfg.roles.filter(x => x !== 'deptHead') : [],   // heads are picked above, per department
+    subject: `Training request ${r.status.toLowerCase()}: ${r.title}`, key: `trq${r.status}_${id}`,
+    body: await requestMailBody(r, `${r.decidedByName || 'The Super Admin'} has ${r.status.toLowerCase()} this training request.`, ok ? 'The Plant Admin can now plan it under Training Request.' : 'Please see the remarks above.') });
+}
+/** a mail problem must never undo a saved request */
+const tryMail = async fn => { try { return await fn(); } catch (e) { console.error('training request mail', e); return { status: 'Failed', to: [], error: String(e.message).slice(0, 200) }; } };
+
+const REQUESTERS = ['superAdmin', 'plantAdmin', 'deptHead'];
+/** Raise (or edit) a request. Who may pick whom: Super Admin → any plant, Plant Admin → own plant, Department Head → own department. */
+exports.submitTrainingRequest = onCall(async req => {
+  const me = await caller(req, REQUESTERS), { id, data = {} } = req.data || {};
+  const txt = (k, n = 120) => String(data[k] ?? '').trim().slice(0, n);
+  const f = { title: txt('title'), agency: txt('agency'), venue: txt('venue'), proposedDate: txt('proposedDate', 10), fee: txt('fee'), justification: txt('justification', 1000) };
+  if (!f.title) throw bad('Enter the program / topic.'); if (!/^\d{4}-\d{2}-\d{2}$/.test(f.proposedDate)) throw bad('Enter the proposed date.');
+  if (f.proposedDate < L.today()) throw bad('The proposed date cannot be in the past.'); if (!f.justification) throw bad('Enter the need / justification.');
+  const ids = [...new Set((data.employeeIds || []).map(String))];
+  if (!ids.length || ids.some(x => !x || x.includes('/'))) throw bad('Select at least one employee.'); if (ids.length > 500) throw bad('Select at most 500 employees per request.');
+  if (me.role === 'deptHead' && !me.departmentId) throw bad('Your login has no department. Ask the Plant Admin to set it in User Management.');
+  const emps = (await db.getAll(...ids.map(x => db.doc(`employees/${x}`)))).map(s => (s.exists ? { ...s.data(), id: s.id } : null));
+  if (emps.some(e => !e || (e.status || 'Active') !== 'Active')) throw bad('One of the selected employees is not active any more – reload and select again.');
+  if (emps.some(e => !samePlant(me, e.plantId))) throw deny('You can only request training for employees of your own plant.');
+  if (me.role === 'deptHead' && emps.some(e => e.departmentId !== me.departmentId)) throw deny('You can only request training for employees of your own department.');
+  const byPlant = new Map(); emps.forEach(e => (byPlant.get(e.plantId) || byPlant.set(e.plantId, []).get(e.plantId)).push(e));
+  const fields = list => { const deps = [...new Set(list.map(e => e.departmentId || ''))]; return { ...f, departmentId: deps.length === 1 ? deps[0] : '', departmentIds: deps.filter(Boolean), employeeIds: list.map(e => e.id), employees: list.map(e => ({ id: e.id, code: e.code, name: e.name })) }; };
+  const stamp = { updatedAt: FV.serverTimestamp(), updatedBy: me.uid }, S = await settings();
+
+  if (id) {
+    const ref = db.doc(`trainingRequests/${id}`);
+    await db.runTransaction(async tx => {
+      const s = await tx.get(ref); if (!s.exists) throw bad('Request not found'); const r = s.data();
+      if (r.status !== 'Pending Approval') throw bad('Only a request awaiting approval can be edited.');
+      if (!(r.requestedBy === me.uid || (me.role === 'deptHead' && r.plantId === me.plantId && r.departmentId === me.departmentId))) throw deny();
+      if (byPlant.size !== 1 || !byPlant.has(r.plantId)) throw bad('A request stays with its plant – raise a new request for another plant.');
+      tx.update(ref, { ...fields(emps), ...stamp });
+    });
+    await audit(me, 'UPDATE', 'trainingRequests', id, f.title); return { count: 1, mail: [] };
+  }
+  const auto = me.role === 'superAdmin', mail = [];                             // the Super Admin is the approver, so his own request is approved at once
+  for (const [plantId, list] of byPlant) {
+    const ref = db.collection('trainingRequests').doc(), name = me.name || me.email || '';
+    const r = { ...fields(list), plantId, status: auto ? 'Approved' : 'Pending Approval', requestedBy: me.uid, requestedByName: name, requestedByRole: me.role, requestedDate: L.today(),
+      ...(auto ? { decidedBy: me.uid, decidedByName: name, decidedDate: L.today(), decisionRemarks: '' } : {}) };
+    await ref.set({ ...r, createdAt: FV.serverTimestamp(), createdBy: me.uid, ...stamp });
+    await audit(me, 'CREATE', 'trainingRequests', ref.id, f.title, plantId);
+    mail.push(await tryMail(() => (auto ? mailDecided(S, ref.id, r, true) : mailRaised(S, ref.id, r, true))));
+  }
+  return { count: byPlant.size, mail };
+});
+exports.decideTrainingRequest = onCall(async req => {
+  const me = await caller(req, ['superAdmin']), { id, approve, remarks } = req.data || {}, note = String(remarks || '').trim().slice(0, 500);
+  if (!id || String(id).includes('/')) throw bad('Request not found'); if (!approve && !note) throw bad('Enter the reason for rejection.');
+  const ref = db.doc(`trainingRequests/${id}`), upd = { status: approve ? 'Approved' : 'Rejected', decisionRemarks: note, decidedBy: me.uid, decidedByName: me.name || me.email || '', decidedDate: L.today() };
+  let r;
+  await db.runTransaction(async tx => {
+    const s = await tx.get(ref); if (!s.exists) throw bad('Request not found');
+    if (s.data().status !== 'Pending Approval') throw bad('This request has already been decided – reload the page.');
+    r = { ...s.data(), ...upd }; tx.update(ref, { ...upd, updatedAt: FV.serverTimestamp(), updatedBy: me.uid });
+  });
+  await audit(me, 'UPDATE', 'trainingRequests', id, `${upd.status}: ${r.title}`, r.plantId);
+  return { mail: [await tryMail(async () => mailDecided(await settings(), id, r, true))] };
+});
+// backstop: the callables above send the mail themselves; the same key means these never send it twice
 exports.onTrainingRequestCreated = onDocumentCreated('trainingRequests/{id}', async ev => {
   const r = ev.data.data(); if (r.isDemo || r.status !== 'Pending Approval') return;
-  const S = await settings();
-  await notify(S, 'trainingRequestRaised', { plantId: r.plantId, subject: `Training request awaiting approval: ${r.title}`, key: `trqNew_${ev.params.id}`,
-    body: await requestMailBody(r, `${r.requestedByName || 'A Department Head'} has raised a training request.`, 'Open Training Request in DOJO 2.0 to approve or reject it.') });
+  await mailRaised(await settings(), ev.params.id, r);
 });
 exports.onTrainingRequestUpdated = onDocumentUpdated('trainingRequests/{id}', async ev => {
   const b = ev.data.before.data(), r = ev.data.after.data(); if (r.isDemo || b.status === r.status || !['Approved', 'Rejected'].includes(r.status)) return;
-  const S = await settings(), ok = r.status === 'Approved';
-  await notify(S, 'trainingRequestDecided', { plantId: r.plantId, departmentId: r.departmentId, onlyRoles: ok ? undefined : ['deptHead'],         // a rejection concerns only the requester's side
-    subject: `Training request ${r.status.toLowerCase()}: ${r.title}`, key: `trq${r.status}_${ev.params.id}`,
-    body: await requestMailBody(r, `${r.decidedByName || 'The Super Admin'} has ${r.status.toLowerCase()} this training request.`, ok ? 'The Plant Admin can now plan it under Training Request.' : 'Please see the remarks above.') });
+  await mailDecided(await settings(), ev.params.id, r);
 });
 
 // ---------------------------------------------------------------- demo data (Super Admin only)

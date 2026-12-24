@@ -42,7 +42,7 @@ export const MENU = [
   { id: 'assessment', label: 'Competency Assessment', icon: 'ui-checks', view: [S, P, T], write: [S, P, T] },
   { id: 'certification', label: 'Certification', icon: 'award', view: [S, P, H, E], write: [S, P, H] },
   { id: 'tni', label: 'Training Need Identification', icon: 'bullseye', view: [S, P, H], write: [S, P, H] },
-  { id: 'trainingrequest', label: 'Training Request', icon: 'send-check', view: [S, P, H], write: [H] },
+  { id: 'trainingrequest', label: 'Training Request', icon: 'send-check', view: [S, P, H], write: [S, P, H] },
   { id: 'effectiveness', label: 'Training Effectiveness', icon: 'graph-up-arrow', view: [S, P, H, T], write: [S, P, H, T] },
   { id: 'library', label: 'DOJO Learning Library', icon: 'journal-bookmark', view: [S, P, T, E], write: [S, P] },
   { id: 'defects', label: 'Defect-Based Learning', icon: 'bug', view: [S, P, H, T], write: [S, P, H, T] },
