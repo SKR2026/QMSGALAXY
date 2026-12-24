@@ -10,7 +10,8 @@ export const TYPES = {
   trainingPending: ['Training pending', ['employee', 'deptHead'], 'weekly'], trainingOverdue: ['Training overdue', ['employee', 'deptHead', 'plantAdmin'], 'daily'], assessmentPending: ['Assessment pending', ['trainer'], 'weekly'],
   assessmentFailed: ['Failed assessment', ['employee', 'trainer', 'plantAdmin'], 'immediate'], certificationCompleted: ['Certification completed', ['employee', 'plantAdmin'], 'immediate'], refresherDue: ['Refresher training due', ['employee', 'deptHead'], 'daily'],
   effectivenessDue: ['Training effectiveness review due', ['trainer', 'deptHead'], 'weekly'], monthlyReportPending: ['Monthly training report pending', ['plantAdmin'], 'monthly'],
-  extFeedbackDue: ['External training feedback – 24 h', ['employee', 'deptHead'], 'daily'], effSheetDue: ['Effectiveness sheet – 90 days', ['employee', 'deptHead', 'plantAdmin'], 'daily']
+  extFeedbackDue: ['External training feedback – 24 h', ['employee', 'deptHead'], 'daily'], effSheetDue: ['Effectiveness sheet – 90 days', ['employee', 'deptHead', 'plantAdmin'], 'daily'],
+  trainingRequestRaised: ['Training request raised', ['superAdmin'], 'immediate'], trainingRequestDecided: ['Training request approved / rejected', ['deptHead', 'plantAdmin'], 'immediate']
 };
 const FREQ = ['immediate', 'daily', 'weekly', 'monthly', 'off'];
 

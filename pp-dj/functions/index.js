@@ -29,7 +29,8 @@ const DEFAULT_NOTICES = {
   trainingPending: { roles: ['employee', 'deptHead'], frequency: 'weekly' }, trainingOverdue: { roles: ['employee', 'deptHead', 'plantAdmin'], frequency: 'daily' }, assessmentPending: { roles: ['trainer'], frequency: 'weekly' },
   assessmentFailed: { roles: ['employee', 'trainer', 'plantAdmin'], frequency: 'immediate' }, certificationCompleted: { roles: ['employee', 'plantAdmin'], frequency: 'immediate' }, refresherDue: { roles: ['employee', 'deptHead'], frequency: 'daily' },
   effectivenessDue: { roles: ['trainer', 'deptHead'], frequency: 'weekly' }, monthlyReportPending: { roles: ['plantAdmin'], frequency: 'monthly' },
-  extFeedbackDue: { roles: ['employee', 'deptHead'], frequency: 'daily' }, effSheetDue: { roles: ['employee', 'deptHead', 'plantAdmin'], frequency: 'daily' }
+  extFeedbackDue: { roles: ['employee', 'deptHead'], frequency: 'daily' }, effSheetDue: { roles: ['employee', 'deptHead', 'plantAdmin'], frequency: 'daily' },
+  trainingRequestRaised: { roles: ['superAdmin'], frequency: 'immediate' }, trainingRequestDecided: { roles: ['deptHead', 'plantAdmin'], frequency: 'immediate' }
 };
 
 // ---------------------------------------------------------------- helpers
@@ -61,43 +62,72 @@ const emailOk = e => typeof e === 'string' && /^\S+@\S+\.\S+$/.test(e);
 const APP_URL = 'https://www.qmsgalaxy.com/pp-dj/';
 const LOOK = {
   trainingAssigned: ['📘', '#1f78c8'], upcomingTraining: ['⏰', '#e08a00'], trainingPending: ['🕒', '#e08a00'], trainingOverdue: ['🔴', '#d64545'], assessmentPending: ['📝', '#7a52d1'], assessmentFailed: ['⚠️', '#d64545'],
-  certificationCompleted: ['🏅', '#1f9d62'], refresherDue: ['🔁', '#e08a00'], effectivenessDue: ['📊', '#7a52d1'], extFeedbackDue: ['📝', '#e08a00'], effSheetDue: ['📊', '#7a52d1'], monthlyReportPending: ['🗓️', '#1f78c8'], newEmployee: ['👋', '#1f9d62'], test: ['✅', '#1f9d62']
+  certificationCompleted: ['🏅', '#1f9d62'], trainingRequestRaised: ['📨', '#e08a00'], trainingRequestDecided: ['📋', '#1f78c8'], refresherDue: ['🔁', '#e08a00'], effectivenessDue: ['📊', '#7a52d1'], extFeedbackDue: ['📝', '#e08a00'], effSheetDue: ['📊', '#7a52d1'], monthlyReportPending: ['🗓️', '#1f78c8'], newEmployee: ['👋', '#1f9d62'], test: ['✅', '#1f9d62']
 };
 const style = html => String(html)
   .replace(/<p>/g, '<p style="margin:0 0 14px;font-size:14.5px;line-height:1.65;color:#33415c">')
   .replace(/<ul>/g, '<ul style="margin:0 0 14px;padding:0;list-style:none">')
   .replace(/<li>/g, '<li style="margin:0 0 8px;padding:11px 14px;background:#f3f7fd;border-left:4px solid #1f78c8;border-radius:10px;font-size:13.5px;line-height:1.5;color:#33415c">')
   .replace(/<b>/g, '<b style="color:#0b3c6f">');
+const escHtml = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const wrap = (title, html, type = '', url = APP_URL) => {
   const [icon, accent] = LOOK[type] || ['🔔', '#1f78c8'];
   return `<div style="background:#eef2f8;padding:26px 12px;font-family:'Segoe UI',Roboto,Arial,sans-serif"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr><td align="center">
 <table role="presentation" width="600" cellspacing="0" cellpadding="0" border="0" style="border-collapse:separate;border-spacing:0;max-width:600px;width:100%;background:#ffffff;border-radius:18px;overflow:hidden;border:1px solid #e1e8f2">
 <tr><td style="background:#0b3c6f;background-image:linear-gradient(135deg,#0b3c6f,#2f80ed);padding:24px 28px;color:#ffffff"><div style="font-size:11px;letter-spacing:2.5px;color:#cfe3f8;font-weight:600">DOJO 2.0 &nbsp;·&nbsp; TRAINING MANAGEMENT</div>
-<div style="font-size:21px;line-height:1.3;font-weight:700;margin-top:8px">${icon}&nbsp; ${title}</div></td></tr>
+<div style="font-size:21px;line-height:1.3;font-weight:700;margin-top:8px">${icon}&nbsp; ${escHtml(title)}</div></td></tr>
 <tr><td style="height:5px;line-height:5px;font-size:0;background:${accent}">&nbsp;</td></tr>
 <tr><td style="padding:26px 28px 6px">${style(html)}</td></tr>
 <tr><td style="padding:6px 28px 30px"><a href="${url}" style="display:inline-block;background:${accent};color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 26px;border-radius:999px">Open DOJO 2.0 &rarr;</a></td></tr>
 <tr><td style="background:#f6f8fc;border-top:1px solid #e6ebf3;padding:16px 28px;text-align:center;color:#8a97ab;font-size:11.5px;line-height:1.6">This is an automated message from the DOJO 2.0 Training Management System.<br>Please do not reply to this e-mail.</td></tr>
 </table></td></tr></table></div>`;
 };
-const userCache = new Map();
+const userCache = new Map(), USER_CACHE_MS = 60000;            // short-lived: a warm instance must notice new or changed users
 async function usersOf(plantId, role, departmentId) {
   const key = `${plantId}|${role}`;
-  if (!userCache.has(key)) userCache.set(key, (await (role === 'superAdmin' ? db.collection('users').where('role', '==', 'superAdmin') : db.collection('users').where('plantId', '==', plantId).where('role', '==', role)).get()).docs.map(d => d.data()).filter(u => u.active));
-  return userCache.get(key).filter(u => !departmentId || role !== 'deptHead' || u.departmentId === departmentId);
+  let hit = userCache.get(key);
+  if (!hit || Date.now() - hit.t > USER_CACHE_MS) {
+    const q = role === 'superAdmin' ? db.collection('users').where('role', '==', 'superAdmin') : db.collection('users').where('plantId', '==', plantId).where('role', '==', role);
+    hit = { t: Date.now(), list: (await q.get()).docs.map(d => ({ ...d.data(), uid: d.id })).filter(u => u.active) };
+    userCache.set(key, hit);
+  }
+  return hit.list.filter(u => !departmentId || role !== 'deptHead' || u.departmentId === departmentId);
+}
+// ---------------------------------------------------------------- in-app alerts (bell icon)
+const ALERT_PAGE = { trainingRequestRaised: 'trainingrequest', trainingRequestDecided: 'trainingrequest', newEmployee: 'employees', assessmentPending: 'assessment', assessmentFailed: 'assessment', certificationCompleted: 'certification', effectivenessDue: 'effectiveness', effSheetDue: 'effectiveness', monthlyReportPending: 'reports', trainingOverdue: 'dashboard', trainingPending: 'dashboard', refresherDue: 'planning', upcomingTraining: 'calendar', extFeedbackDue: 'mytraining', trainingAssigned: 'mytraining' };
+const plainText = html => String(html).replace(/<\/(p|li)>/g, ' ').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+/** one bell entry per login. Same `key` = same entry, so a repeated run never duplicates it. Never blocks the e-mail. */
+async function alertUsers(uids, type, { plantId, subject, body, key }) {
+  for (const [uid, asEmployee] of uids) {
+    const data = { uid, type, plantId: plantId || 'ALL', title: subject, text: plainText(body).slice(0, 220), page: asEmployee ? 'mytraining' : ALERT_PAGE[type] || '', read: false, createdAt: FV.serverTimestamp() };
+    try { key ? await db.doc(`userAlerts/${`${key}__${uid}`.replace(/[\/\s]/g, '_')}`).create(data) : await db.collection('userAlerts').add(data); }
+    catch (e) { if (!(e.code === 6 || /ALREADY_EXISTS/.test(e.message))) console.warn('bell alert failed', e.message); }
+  }
+}
+/** logins of an employee / trainer, for the bell */
+async function loginIds(field, value) {
+  if (!value) return [];
+  try { return (await db.collection('users').where(field, '==', value).get()).docs.filter(d => d.data().active).map(d => d.id); } catch (e) { return []; }
 }
 /** queue one e-mail. `key` makes it idempotent (doc id) so repeated runs never double-send. */
-async function notify(S, type, { plantId, employeeEmail, trainerEmails = [], departmentId, subject, body, key, onlyRoles }) {
+async function notify(S, type, { plantId, employeeId, employeeEmail, trainerEmails = [], departmentId, subject, body, key, onlyRoles }) {
   if (DEMO.isDemoPlant(plantId)) return false;                                   // demo plants never send e-mail
   const cfg = noticeCfg(S, type); if (!cfg.enabled || cfg.frequency === 'off') return false;
   const roles = onlyRoles ? cfg.roles.filter(r => onlyRoles.includes(r)) : cfg.roles, to = new Set();
+  const bell = new Map();                                                        // uid -> alerted as the trainee?
+  const addStaff = uid => bell.set(uid, false);
   for (const r of roles) {
-    if (r === 'employee') { if (emailOk(employeeEmail)) to.add(employeeEmail); }
-    else if (r === 'trainer' && trainerEmails.length) trainerEmails.filter(emailOk).forEach(e => to.add(e));
-    else for (const u of await usersOf(plantId, r, departmentId)) if (emailOk(u.email)) to.add(u.email);
+    if (r === 'employee') {
+      if (emailOk(employeeEmail)) to.add(employeeEmail);
+      let ids = await loginIds('employeeId', employeeId); if (!ids.length && emailOk(employeeEmail)) ids = await loginIds('email', employeeEmail);
+      ids.forEach(uid => { if (!bell.has(uid)) bell.set(uid, true); });
+    } else if (r === 'trainer' && trainerEmails.length) {
+      for (const e of trainerEmails.filter(emailOk)) { to.add(e); (await loginIds('email', e)).forEach(addStaff); }
+    } else for (const u of await usersOf(plantId, r, departmentId)) { if (emailOk(u.email)) to.add(u.email); addStaff(u.uid); }
   }
+  await alertUsers(bell, type, { plantId, subject, body, key });
   if (!to.size) {
-    if (type === 'trainingAssigned' && key) { try { await db.doc(`notifications/${key.replace(/[\/\s]/g, '_')}`).create({ type, plantId: plantId || 'ALL', to: [], subject, status: 'Skipped', error: 'No e-mail address found for the employee (add it in Employees → Email, or link a login with an e-mail).', createdAt: FV.serverTimestamp() }); } catch (x) { /* already logged */ } }
+    if ((type === 'trainingAssigned' || type.startsWith('trainingRequest')) && key) { try { await db.doc(`notifications/${key.replace(/[\/\s]/g, '_')}`).create({ type, plantId: plantId || 'ALL', to: [], subject, status: 'Skipped', error: type === 'trainingAssigned' ? 'No e-mail address found for the employee (add it in Employees → Email, or link a login with an e-mail).' : 'No active user with an e-mail address for this event (check User Management).', createdAt: FV.serverTimestamp() }); } catch (x) { /* already logged */ } }
     return false;
   }
   (S.notif.ccEmails || '').split(',').map(s => s.trim()).filter(emailOk).forEach(e => to.add(e));
@@ -251,7 +281,7 @@ exports.onEmployeeCreated = onDocumentCreated('employees/{id}', async ev => {
   const emp = { id: ev.params.id, ...ev.data.data() }, S = await settings(); let n = 0;
   if (L.isNewJoiner(emp, S.general.newJoinerWindowDays)) n = await ensureNewJoiner(emp, await moduleMap());
   await notify(S, 'newEmployee', { plantId: emp.plantId, departmentId: emp.departmentId, subject: `New employee added: ${emp.code} ${emp.name}`, body: `<p><b>${emp.name}</b> (${emp.code}) joined on ${emp.doj}.</p><p>${n} new-joiner training assignment(s) were generated automatically.</p>`, key: `newEmp_${emp.id}`, onlyRoles: ['plantAdmin', 'deptHead', 'superAdmin'] });
-  if (n) await notify(S, 'trainingAssigned', { plantId: emp.plantId, employeeEmail: emp.email, subject: 'Your induction & new-joiner training plan', body: `<p>Welcome ${emp.name}! ${n} training modules have been scheduled for you. Sign in to DOJO 2.0 to view your calendar and due dates.</p>`, key: `welcome_${emp.id}`, onlyRoles: ['employee'] });
+  if (n) await notify(S, 'trainingAssigned', { plantId: emp.plantId, employeeId: emp.id, employeeEmail: emp.email, subject: 'Your induction & new-joiner training plan', body: `<p>Welcome ${emp.name}! ${n} training modules have been scheduled for you. Sign in to DOJO 2.0 to view your calendar and due dates.</p>`, key: `welcome_${emp.id}`, onlyRoles: ['employee'] });
 });
 
 // ---------------------------------------------------------------- grading / completion
@@ -271,7 +301,7 @@ async function issueCertificate(a, mod, pct, passPct) {
     Object.assign(base, { status: 'Issued', certNo: `${code}/${new Date().getFullYear()}/${Math.random().toString(36).slice(2, 8).toUpperCase()}`, approvedByName: 'Automatic (online exam passed)', issuedAt: FV.serverTimestamp() });
   } else Object.assign(base, { status: 'Pending Approval', certNo: '' });
   try { await db.doc(`certificates/${a.id}`).create(base); } catch (e) { if (e.code !== 6) throw e; return; }
-  if (auto) { try { const S = await settings(), e = (await db.doc(`employees/${a.employeeId}`).get()).data() || {}; await notify(S, 'certificationCompleted', { plantId: a.plantId, employeeEmail: await empEmail(a.employeeId, e), subject: `Certificate issued: ${a.moduleName} – ${a.employeeName}`, body: `<p>Certificate <b>${base.certNo}</b> has been issued to ${a.employeeName} for <b>${a.moduleName}</b>. You can download it from My Training → Certificates.</p>`, key: `cert_${a.id}` }); } catch (x) { console.warn('certificate mail failed', x.message); } }
+  if (auto) { try { const S = await settings(), e = (await db.doc(`employees/${a.employeeId}`).get()).data() || {}; await notify(S, 'certificationCompleted', { plantId: a.plantId, employeeId: a.employeeId, employeeEmail: await empEmail(a.employeeId, e), subject: `Certificate issued: ${a.moduleName} – ${a.employeeName}`, body: `<p>Certificate <b>${base.certNo}</b> has been issued to ${a.employeeName} for <b>${a.moduleName}</b>. You can download it from My Training → Certificates.</p>`, key: `cert_${a.id}` }); } catch (x) { console.warn('certificate mail failed', x.message); } }
 }
 /** shared by online MCQ and staff-recorded assessments – transactional so attempts cannot be double-counted */
 async function applyResult({ assignmentId, method, score, maxScore, assessmentId, passPct, assessor, remarks, requireEmployee }) {
@@ -328,18 +358,39 @@ exports.onAssignmentCreated = onDocumentCreated('trainingAssignments/{id}', asyn
   if (ev.data.data().isDemo) return;
   const a = { id: ev.params.id, ...ev.data.data() }; if (a.type === 'newJoiner' || a.source === 'refresher') return;          // new joiners get one summary mail instead
   const S = await settings(), e = (await db.doc(`employees/${a.employeeId}`).get()).data() || {};
-  await notify(S, 'trainingAssigned', { plantId: a.plantId, employeeEmail: await empEmail(a.employeeId, e), subject: `New training assigned: ${a.moduleName}`, body: `<p>Hello ${a.employeeName},</p><p><b>${a.moduleName}</b> has been assigned to you. Due date: <b>${a.dueDate}</b>.</p>`, key: `assigned_${a.id}`, onlyRoles: ['employee'] });
+  await notify(S, 'trainingAssigned', { plantId: a.plantId, employeeId: a.employeeId, employeeEmail: await empEmail(a.employeeId, e), subject: `New training assigned: ${a.moduleName}`, body: `<p>Hello ${a.employeeName},</p><p><b>${a.moduleName}</b> has been assigned to you. Due date: <b>${a.dueDate}</b>.</p>`, key: `assigned_${a.id}`, onlyRoles: ['employee'] });
 });
 exports.onAssignmentUpdated = onDocumentUpdated('trainingAssignments/{id}', async ev => {
   const b = ev.data.before.data(), a = { id: ev.params.id, ...ev.data.after.data() }; if (b.status === a.status || !['Reassessment Required', 'Failed'].includes(a.status)) return;
   const S = await settings(), e = (await db.doc(`employees/${a.employeeId}`).get()).data() || {};
-  await notify(S, 'assessmentFailed', { plantId: a.plantId, departmentId: a.departmentId, employeeEmail: e.email, subject: `Assessment failed: ${a.moduleName} – ${a.employeeName}`, key: `fail_${a.id}_${a.attempts}`,
+  await notify(S, 'assessmentFailed', { plantId: a.plantId, departmentId: a.departmentId, employeeId: a.employeeId, employeeEmail: e.email, subject: `Assessment failed: ${a.moduleName} – ${a.employeeName}`, key: `fail_${a.id}_${a.attempts}`,
     body: `<p>${a.employeeName} (${a.employeeCode}) scored ${a.lastScore}% in <b>${a.moduleName}</b> (attempt ${a.attempts}).</p><p>${a.status === 'Failed' ? 'Maximum attempts reached – management action is required.' : 'A reassessment is required.'}</p>` });
 });
 exports.onCertificateUpdated = onDocumentUpdated('certificates/{id}', async ev => {
   const b = ev.data.before.data(), c = ev.data.after.data(); if (b.status === c.status || c.status !== 'Issued') return;
   const S = await settings(), e = (await db.doc(`employees/${c.employeeId}`).get()).data() || {};
-  await notify(S, 'certificationCompleted', { plantId: c.plantId, employeeEmail: e.email, subject: `Certificate issued: ${c.moduleName} – ${c.employeeName}`, body: `<p>Certificate <b>${c.certNo}</b> has been issued to ${c.employeeName} for <b>${c.moduleName}</b>.</p>`, key: `cert_${ev.params.id}` });
+  await notify(S, 'certificationCompleted', { plantId: c.plantId, employeeId: c.employeeId, employeeEmail: e.email, subject: `Certificate issued: ${c.moduleName} – ${c.employeeName}`, body: `<p>Certificate <b>${c.certNo}</b> has been issued to ${c.employeeName} for <b>${c.moduleName}</b>.</p>`, key: `cert_${ev.params.id}` });
+});
+
+// ---------------------------------------------------------------- training requests: Dept Head → Super Admin → Dept Head + Plant Admin
+async function requestMailBody(r, lead, next) {
+  const [dep, plant] = await Promise.all([nameOf('departments', r.departmentId), nameOf('plants', r.plantId)]);
+  const rows = [['Program', r.title], ['Plant', plant], ['Department', dep], ['Proposed date', r.proposedDate], ['Organised by', r.agency], ['Venue', r.venue],
+    ['Employees', (r.employees || []).map(e => `${e.name} (${e.code})`).join(', ')], ['Need / justification', r.justification], ['Requested by', r.requestedByName], ['Remarks', r.decisionRemarks]];
+  return `<p>${escHtml(lead)}</p><ul>${rows.filter(x => x[1]).map(([k, v]) => `<li><b>${k}:</b> ${escHtml(v)}</li>`).join('')}</ul><p>${escHtml(next)}</p>`;
+}
+exports.onTrainingRequestCreated = onDocumentCreated('trainingRequests/{id}', async ev => {
+  const r = ev.data.data(); if (r.isDemo || r.status !== 'Pending Approval') return;
+  const S = await settings();
+  await notify(S, 'trainingRequestRaised', { plantId: r.plantId, subject: `Training request awaiting approval: ${r.title}`, key: `trqNew_${ev.params.id}`,
+    body: await requestMailBody(r, `${r.requestedByName || 'A Department Head'} has raised a training request.`, 'Open Training Request in DOJO 2.0 to approve or reject it.') });
+});
+exports.onTrainingRequestUpdated = onDocumentUpdated('trainingRequests/{id}', async ev => {
+  const b = ev.data.before.data(), r = ev.data.after.data(); if (r.isDemo || b.status === r.status || !['Approved', 'Rejected'].includes(r.status)) return;
+  const S = await settings(), ok = r.status === 'Approved';
+  await notify(S, 'trainingRequestDecided', { plantId: r.plantId, departmentId: r.departmentId, onlyRoles: ok ? undefined : ['deptHead'],         // a rejection concerns only the requester's side
+    subject: `Training request ${r.status.toLowerCase()}: ${r.title}`, key: `trq${r.status}_${ev.params.id}`,
+    body: await requestMailBody(r, `${r.decidedByName || 'The Super Admin'} has ${r.status.toLowerCase()} this training request.`, ok ? 'The Plant Admin can now plan it under Training Request.' : 'Please see the remarks above.') });
 });
 
 // ---------------------------------------------------------------- demo data (Super Admin only)
@@ -638,7 +689,7 @@ exports.dailyJobs = onSchedule({ schedule: '30 7 * * *', timeZone: L.TZ, timeout
       const cfg = noticeCfg(S, type); if (!cfg.enabled || !L.shouldRun(cfg.frequency, t)) continue;
       const rows = open.filter(pick), byEmp = new Map(), byPlant = new Map();
       rows.forEach(a => { (byEmp.get(a.employeeId) || byEmp.set(a.employeeId, []).get(a.employeeId)).push(a); (byPlant.get(a.plantId) || byPlant.set(a.plantId, []).get(a.plantId)).push(a); });
-      for (const [id, l] of byEmp) { const e = await emp(id); await notify(S, type, { plantId: l[0].plantId, employeeEmail: e.email, subject: `${title}: ${l.length} item(s)`, body: `<p>Hello ${l[0].employeeName}, the following training needs your attention:</p><ul>${l.map(li).join('')}</ul>`, key: `${type}_${id}_${t}`, onlyRoles: ['employee'] }); }
+      for (const [id, l] of byEmp) { const e = await emp(id); await notify(S, type, { plantId: l[0].plantId, employeeId: id, employeeEmail: e.email, subject: `${title}: ${l.length} item(s)`, body: `<p>Hello ${l[0].employeeName}, the following training needs your attention:</p><ul>${l.map(li).join('')}</ul>`, key: `${type}_${id}_${t}`, onlyRoles: ['employee'] }); }
       for (const [plantId, l] of byPlant) await notify(S, type, { plantId, subject: `${title} digest – ${l.length} item(s)`, body: `<ul>${l.slice(0, 200).map(li).join('')}</ul>${l.length > 200 ? '<p>…and more.</p>' : ''}`, key: `${type}_plant_${plantId}_${t}`, onlyRoles: ['deptHead', 'plantAdmin', 'superAdmin'] });
     }
   });
@@ -652,7 +703,7 @@ exports.dailyJobs = onSchedule({ schedule: '30 7 * * *', timeZone: L.TZ, timeout
     const plans = (await db.collection('trainingPlans').where('plannedDate', '==', L.addDays(t, 1)).get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(p => ['Planned', 'Scheduled'].includes(p.status));
     for (const p of plans) {
       const asg = (await db.collection('trainingAssignments').where('planId', '==', p.id).get()).docs.map(d => d.data()), tr = (await usersOf(p.plantId, 'trainer')).filter(u => u.name === p.trainerName).map(u => u.email);
-      for (const a of asg) { const e = await emp(a.employeeId); await notify(S, 'upcomingTraining', { plantId: p.plantId, employeeEmail: e.email, subject: `Training tomorrow: ${p.title}`, body: `<p>Reminder: <b>${p.title}</b> is scheduled for ${p.plannedDate}. Trainer: ${p.trainerName || 'TBA'}.</p>`, key: `upcoming_${p.id}_${a.employeeId}`, onlyRoles: ['employee'] }); }
+      for (const a of asg) { const e = await emp(a.employeeId); await notify(S, 'upcomingTraining', { plantId: p.plantId, employeeId: a.employeeId, employeeEmail: e.email, subject: `Training tomorrow: ${p.title}`, body: `<p>Reminder: <b>${p.title}</b> is scheduled for ${p.plannedDate}. Trainer: ${p.trainerName || 'TBA'}.</p>`, key: `upcoming_${p.id}_${a.employeeId}`, onlyRoles: ['employee'] }); }
       await notify(S, 'upcomingTraining', { plantId: p.plantId, trainerEmails: tr, subject: `Training tomorrow: ${p.title} (${asg.length} participants)`, body: `<p><b>${p.title}</b> is scheduled for ${p.plannedDate}.</p>`, key: `upcomingT_${p.id}`, onlyRoles: ['trainer'] });
     }
   });
@@ -667,7 +718,7 @@ exports.dailyJobs = onSchedule({ schedule: '30 7 * * *', timeZone: L.TZ, timeout
         const e = await emp(eid); if (e.status !== 'Active') continue;
         const id = `${eid}__${m.id}__R${due}`, ref = db.doc(`trainingAssignments/${id}`); if ((await ref.get()).exists) continue;
         await ref.set({ plantId: e.plantId, employeeId: eid, employeeCode: e.code, employeeName: e.name, departmentId: e.departmentId, sectionId: e.sectionId || '', moduleId: m.id, moduleName: `${m.name} (Refresher)`, categoryId: 'seed_refresher', type: 'existing', stage: '', status: 'Pending', dueDate: due, attempts: 0, assessmentRequired: !!m.assessmentRequired, source: 'refresher', createdAt: FV.serverTimestamp(), createdBy: 'system', updatedAt: FV.serverTimestamp() });
-        created.push({ e, due }); await notify(S, 'refresherDue', { plantId: e.plantId, employeeEmail: e.email, departmentId: e.departmentId, subject: `Refresher due: ${m.name}`, body: `<p>${e.name}: refresher training <b>${m.name}</b> is due on ${due}.</p>`, key: `refresher_${id}` });
+        created.push({ e, due }); await notify(S, 'refresherDue', { plantId: e.plantId, employeeId: eid, employeeEmail: e.email, departmentId: e.departmentId, subject: `Refresher due: ${m.name}`, body: `<p>${e.name}: refresher training <b>${m.name}</b> is due on ${due}.</p>`, key: `refresher_${id}` });
       }
     }
   });
@@ -687,7 +738,7 @@ exports.dailyJobs = onSchedule({ schedule: '30 7 * * *', timeZone: L.TZ, timeout
       const asg = (await db.collection('trainingAssignments').where('planId', '==', p.id).get()).docs.map(d => d.data()), fb = new Set((await db.collection('externalFeedback').where('planId', '==', p.id).get()).docs.map(d => d.data().employeeId));
       for (const a of asg) {
         if (fb.has(a.employeeId) || a.status === 'Cancelled') continue; const e = await emp(a.employeeId), em = await empEmail(a.employeeId, e);
-        await notify(S, 'extFeedbackDue', { plantId: p.plantId, employeeEmail: em, onlyRoles: ['employee'], departmentId: a.departmentId, subject: `${over ? 'OVERDUE: ' : ''}External training feedback form – ${p.title}`, body: `<p>Hello ${a.employeeName}, please submit the <b>External Training Feedback Form</b> for <b>${p.title}</b> (${day}). It must be submitted <b>within 24 hours</b> of the training${over ? ' – the deadline has passed, please submit it today' : ''}.</p><p>Open <b>My Training → Feedback &amp; effectiveness</b>.</p>`, key: `extfb_${a.employeeId}_${p.id}_${t}` });
+        await notify(S, 'extFeedbackDue', { plantId: p.plantId, employeeId: a.employeeId, employeeEmail: em, onlyRoles: ['employee'], departmentId: a.departmentId, subject: `${over ? 'OVERDUE: ' : ''}External training feedback form – ${p.title}`, body: `<p>Hello ${a.employeeName}, please submit the <b>External Training Feedback Form</b> for <b>${p.title}</b> (${day}). It must be submitted <b>within 24 hours</b> of the training${over ? ' – the deadline has passed, please submit it today' : ''}.</p><p>Open <b>My Training → Feedback &amp; effectiveness</b>.</p>`, key: `extfb_${a.employeeId}_${p.id}_${t}` });
         if (over) (byDeptHead.get(`${p.plantId}|${a.departmentId || ''}`) || byDeptHead.set(`${p.plantId}|${a.departmentId || ''}`, []).get(`${p.plantId}|${a.departmentId || ''}`)).push(`<li>${a.employeeName} – ${p.title} (${day})</li>`);
       }
     }
@@ -698,7 +749,7 @@ exports.dailyJobs = onSchedule({ schedule: '30 7 * * *', timeZone: L.TZ, timeout
     const sheets = (await db.collection('effectivenessSheets').where('status', 'in', ['Pending', 'Trainee Submitted', 'HOD Rated']).get()).docs.map(d => ({ id: d.id, ...d.data() })), hod = new Map();
     for (const x of sheets) {
       const due = x.dueDate || L.addDays(x.trainingDate, 90), left = Math.round((new Date(due) - new Date(t)) / 864e5), over = left < 0, e = await emp(x.employeeId), em = await empEmail(x.employeeId, e);
-      if (x.status === 'Pending' && (over || [30, 14, 7, 3, 1, 0].includes(left))) await notify(S, 'effSheetDue', { plantId: x.plantId, employeeEmail: em, onlyRoles: ['employee'], subject: `${over ? 'OVERDUE: ' : ''}Training effectiveness sheet – ${x.topic}`, body: `<p>Hello ${x.employeeName}, please complete the <b>Training Effectiveness Report</b> for <b>${x.topic}</b>. Due date: <b>${due}</b> (${over ? Math.abs(left) + ' day(s) overdue' : left + ' day(s) left'}; to be completed within 90 days of training).</p><p>Open <b>My Training → Feedback &amp; effectiveness</b>.</p>`, key: `effsh_${x.id}_${t}` });
+      if (x.status === 'Pending' && (over || [30, 14, 7, 3, 1, 0].includes(left))) await notify(S, 'effSheetDue', { plantId: x.plantId, employeeId: x.employeeId, employeeEmail: em, onlyRoles: ['employee'], subject: `${over ? 'OVERDUE: ' : ''}Training effectiveness sheet – ${x.topic}`, body: `<p>Hello ${x.employeeName}, please complete the <b>Training Effectiveness Report</b> for <b>${x.topic}</b>. Due date: <b>${due}</b> (${over ? Math.abs(left) + ' day(s) overdue' : left + ' day(s) left'}; to be completed within 90 days of training).</p><p>Open <b>My Training → Feedback &amp; effectiveness</b>.</p>`, key: `effsh_${x.id}_${t}` });
       if (x.status === 'Trainee Submitted' || (x.status === 'Pending' && over) || x.status === 'HOD Rated') { const k = `${x.plantId}|${x.departmentId || ''}|${x.status === 'HOD Rated' ? 'MR' : 'HOD'}`; (hod.get(k) || hod.set(k, []).get(k)).push(`<li>${x.employeeName} – ${x.topic} (due ${due}${over ? ', OVERDUE' : ''}) – ${x.status === 'Pending' ? 'trainee has not filled' : x.status}</li>`); }
     }
     for (const [k, l] of hod) { const [plantId, departmentId, who] = k.split('|'); await notify(S, 'effSheetDue', { plantId, departmentId: who === 'HOD' ? departmentId || undefined : undefined, onlyRoles: [who === 'HOD' ? 'deptHead' : 'plantAdmin'], subject: who === 'HOD' ? `Effectiveness sheets needing HOD action: ${l.length}` : `Effectiveness sheets awaiting MR review: ${l.length}`, body: `<ul>${l.slice(0, 100).join('')}</ul>`, key: `effshd_${k}_${t}` }); }

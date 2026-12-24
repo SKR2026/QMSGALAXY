@@ -11,6 +11,7 @@ import { cachedLogo, fetchLogo, applyLogo } from './brand.js';
 import { showLogin, openPublic } from './login.js';
 import { APP_VERSION } from './version.js';
 import { watchSelects } from './sortselects.js';
+import { initBell } from './bell.js';
 watchSelects();
 
 // one colour per menu item (readable on the dark-navy sidebar)
@@ -97,6 +98,7 @@ onAuthStateChanged(auth, async user => {
     await loadRef();
     if (!isSuper() && ref_plantInactive()) { await signOut(auth); showLogin('inactive'); return; }
     shell();
+    initBell(go);
     route();
     $('#login-view').classList.add('d-none'); $('#app').classList.remove('d-none'); $('#boot').remove();
   } catch (e) {
