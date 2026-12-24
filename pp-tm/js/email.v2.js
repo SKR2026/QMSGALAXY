@@ -6,6 +6,7 @@
 //  No EmailJS. No credentials in the browser.
 // ─────────────────────────────────────────────────────────────
 
+import { clean } from "./safe.js";
 import { db, app } from "./firebase.v2.js";
 import {
   doc, getDoc, setDoc, serverTimestamp
@@ -33,7 +34,7 @@ let configLoaded = false;
 export async function loadEmailConfig() {
   try {
     const snap = await getDoc(doc(db, "settings", "emailConfig"));
-    if (snap.exists()) EMAIL_CONFIG = { ...EMAIL_CONFIG, ...snap.data() };
+    if (snap.exists()) EMAIL_CONFIG = { ...EMAIL_CONFIG, ...clean(snap.data()) };
     configLoaded = true;
   } catch (e) {
     console.warn("Could not load email config:", e.message);

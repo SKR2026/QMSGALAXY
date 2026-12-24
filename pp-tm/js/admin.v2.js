@@ -3,6 +3,7 @@
 //  Super Admin only: manage plants, manage users.
 // ─────────────────────────────────────────────────────────────
 
+import { clean } from "./safe.js";
 import { db, auth, app } from "./firebase.v2.js";
 import {
   collection, doc, getDocs, addDoc, updateDoc, deleteDoc, setDoc,
@@ -85,7 +86,7 @@ async function loadPlantsTable(wrap) {
   }
   let rows = "";
   snap.forEach(d => {
-    const p = d.data();
+    const p = clean(d.data());
     const notifyCount = p.notifyPersons?.length || 0;
     const notifyCell  = notifyCount
       ? `<span title="${p.notifyPersons.map(x=>x.name||x.emails?.join(', ')).join('\n')}"
@@ -396,7 +397,7 @@ async function savePlant(backdrop, existingId) {
 // Global handlers for inline buttons
 window.editPlant = async (plantId) => {
   const snap = await getDoc(doc(db, "plants", plantId));
-  if (snap.exists()) openPlantModal(plantId, snap.data());
+  if (snap.exists()) openPlantModal(plantId, clean(snap.data()));
 };
 
 window.togglePlant = async (plantId, currentlyActive) => {
@@ -435,7 +436,7 @@ async function loadUsersTable(wrap) {
     getDocs(collection(db, "plants"))
   ]);
   const plantMap = {};
-  plantSnap.forEach(d => { plantMap[d.id] = d.data().name; });
+  plantSnap.forEach(d => { plantMap[d.id] = clean(d.data()).name; });
 
   if (userSnap.empty) {
     wrap.innerHTML = `<div class="empty-state"><div class="empty-icon">👥</div><p>No users yet.</p></div>`;
@@ -443,7 +444,7 @@ async function loadUsersTable(wrap) {
   }
   let rows = "";
   userSnap.forEach(d => {
-    const u = d.data();
+    const u = clean(d.data());
     rows += `
       <tr>
         <td><strong>${u.name}</strong></td>
@@ -476,7 +477,7 @@ async function openUserModal() {
   const plantSnap = await getDocs(query(collection(db, "plants"), orderBy("name")));
   let plantOptions = `<option value="">— Select Plant —</option>`;
   plantSnap.forEach(d => {
-    plantOptions += `<option value="${d.id}">${d.data().name} (${d.data().code})</option>`;
+    plantOptions += `<option value="${d.id}">${clean(d.data()).name} (${clean(d.data()).code})</option>`;
   });
 
   const backdrop = document.createElement("div");
@@ -504,6 +505,7 @@ async function openUserModal() {
             <select id="uRole">
               <option value="plantUser">Plant User</option>
               <option value="superAdmin">Super Admin</option>
+              <option value="management">Management (view only)</option>
             </select>
           </div>
           <div class="form-group" id="plantGroup">
@@ -534,7 +536,7 @@ async function openUserModal() {
   const roleSelect = backdrop.querySelector("#uRole");
   const plantGroup = backdrop.querySelector("#plantGroup");
   roleSelect.addEventListener("change", () => {
-    plantGroup.style.display = roleSelect.value === "superAdmin" ? "none" : "";
+    plantGroup.style.display = roleSelect.value === "plantUser" ? "" : "none";
   });
   backdrop.querySelector(".btn-close").onclick       = () => backdrop.remove();
   backdrop.querySelector("#cancelUserBtn").onclick   = () => backdrop.remove();
@@ -941,7 +943,7 @@ async function renderGmailTab(el) {
   let savedUser = "";
   try {
     const snap = await getDoc(doc(db, "settings", "gmailConfig"));
-    if (snap.exists()) savedUser = snap.data().user || "";
+    if (snap.exists()) savedUser = clean(snap.data()).user || "";
   } catch (e) { /* ignore */ }
 
   el.innerHTML = `
@@ -1050,8 +1052,8 @@ async function renderGmailTab(el) {
   // ── Load existing logo URL ────────────────────────────────
   try {
     const bSnap = await getDoc(doc(db, "settings", "branding"));
-    if (bSnap.exists() && bSnap.data().logoUrl) {
-      const existingUrl = bSnap.data().logoUrl;
+    if (bSnap.exists() && clean(bSnap.data()).logoUrl) {
+      const existingUrl = clean(bSnap.data()).logoUrl;
       el.querySelector("#logoPreview").src = existingUrl;
       el.querySelector("#logoPreview").style.display = "block";
       el.querySelector("#logoNone").style.display = "none";
@@ -1228,12 +1230,12 @@ window.editUser = async (userId) => {
     getDocs(query(collection(db, "plants"), orderBy("name")))
   ]);
   if (!uSnap.exists()) return;
-  const u = uSnap.data();
+  const u = clean(uSnap.data());
 
   let plantOptions = `<option value="">— No Plant —</option>`;
   plantSnap.forEach(d => {
     const sel = u.plantId === d.id ? "selected" : "";
-    plantOptions += `<option value="${d.id}" ${sel}>${d.data().name} (${d.data().code})</option>`;
+    plantOptions += `<option value="${d.id}" ${sel}>${clean(d.data()).name} (${clean(d.data()).code})</option>`;
   });
 
   const backdrop = document.createElement("div");
@@ -1261,6 +1263,7 @@ window.editUser = async (userId) => {
             <select id="euRole">
               <option value="plantUser" ${u.role === 'plantUser' ? 'selected' : ''}>Plant User</option>
               <option value="superAdmin" ${u.role === 'superAdmin' ? 'selected' : ''}>Super Admin</option>
+              <option value="management" ${u.role === 'management' ? 'selected' : ''}>Management (view only)</option>
             </select>
           </div>
           <div class="form-group" id="euPlantGroup">
@@ -1280,7 +1283,7 @@ window.editUser = async (userId) => {
   const roleEl = backdrop.querySelector("#euRole");
   const plantGroup = backdrop.querySelector("#euPlantGroup");
   const togglePlantGroup = () => {
-    plantGroup.style.display = roleEl.value === "superAdmin" ? "none" : "";
+    plantGroup.style.display = roleEl.value === "plantUser" ? "" : "none";
   };
   togglePlantGroup();
   roleEl.addEventListener("change", togglePlantGroup);
@@ -1302,7 +1305,7 @@ window.editUser = async (userId) => {
     try {
       await updateDoc(doc(db, "users", userId), {
         name, role,
-        plantId: role === "superAdmin" ? null : (plantId || null),
+        plantId: role === "plantUser" ? (plantId || null) : null,
         updatedAt: serverTimestamp()
       });
       window.showToast("User updated.", "success");

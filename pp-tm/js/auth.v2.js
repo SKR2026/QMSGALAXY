@@ -3,6 +3,7 @@
 //  Handles login, logout, session, role detection.
 // ─────────────────────────────────────────────────────────────
 
+import { clean } from "./safe.js";
 import { auth, db } from "./firebase.v2.js";
 import {
   signInWithEmailAndPassword,
@@ -41,12 +42,12 @@ export async function logoutUser() {
 async function fetchUserProfile(uid) {
   const snap = await getDoc(doc(db, "users", uid));
   if (!snap.exists()) throw new Error("User profile not found.");
-  const data = snap.data();
+  const data = clean(snap.data());
 
   let plantName = "";
-  if (data.plantId) {
+  if (data.plantId && data.isActive !== false) {
     const pSnap = await getDoc(doc(db, "plants", data.plantId));
-    if (pSnap.exists()) plantName = pSnap.data().name;
+    if (pSnap.exists()) plantName = clean(pSnap.data()).name;
   }
 
   currentUser = {
@@ -68,6 +69,7 @@ export function observeAuth(onLoggedIn, onLoggedOut) {
     if (firebaseUser) {
       try {
         const profile = await fetchUserProfile(firebaseUser.uid);
+        if (profile.isActive === false) { await signOut(auth); return; }
         onLoggedIn(profile);
       } catch (e) {
         console.error("Auth profile error:", e);

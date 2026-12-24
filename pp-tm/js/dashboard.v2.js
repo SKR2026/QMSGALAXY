@@ -6,6 +6,7 @@
 //  Super admin: all-plant overview.
 // ─────────────────────────────────────────────────────────────
 
+import { clean } from "./safe.js";
 import { db } from "./firebase.v2.js";
 import {
   collection, getDocs, query, where, orderBy, limit
@@ -37,11 +38,11 @@ async function renderPlantDashboard(container, user) {
   ]);
 
   const totalOut      = outSnap.size;
-  const pendingOut    = outSnap.docs.filter(d => d.data().status === "dispatched").length;
+  const pendingOut    = outSnap.docs.filter(d => clean(d.data()).status === "dispatched").length;
   const totalIn       = inSnap.size;
-  const pendingIn     = inSnap.docs.filter(d => d.data().status === "dispatched").length;
+  const pendingIn     = inSnap.docs.filter(d => clean(d.data()).status === "dispatched").length;
   const discrepancies = [...outSnap.docs, ...inSnap.docs]
-                          .filter(d => d.data().status === "discrepancy").length;
+                          .filter(d => clean(d.data()).status === "discrepancy").length;
 
   // Recent activity — simple orderBy on single field, no composite needed
   let recentSnap = null;
@@ -58,7 +59,7 @@ async function renderPlantDashboard(container, user) {
   }
 
   // Pending vehicles for alert table
-  const pendingDocs = inSnap.docs.filter(d => d.data().status === "dispatched");
+  const pendingDocs = inSnap.docs.filter(d => clean(d.data()).status === "dispatched");
 
   container.innerHTML = `
     <div class="page-title">📊 ${user.plantName || "Plant"} — Dashboard</div>
@@ -148,16 +149,16 @@ async function renderAdminDashboard(container, user) {
   }
 
   const total       = allDispatch.size;
-  const dispatched  = allDispatch.docs.filter(d => d.data().status === "dispatched").length;
-  const received    = allDispatch.docs.filter(d => d.data().status === "received").length;
-  const discrepancy = allDispatch.docs.filter(d => d.data().status === "discrepancy").length;
+  const dispatched  = allDispatch.docs.filter(d => clean(d.data()).status === "dispatched").length;
+  const received    = allDispatch.docs.filter(d => clean(d.data()).status === "received").length;
+  const discrepancy = allDispatch.docs.filter(d => clean(d.data()).status === "discrepancy").length;
   const plantCount  = allPlants.size;
 
   // Per-plant breakdown
   const plantMap = {};
-  allPlants.forEach(d => { plantMap[d.id] = { ...d.data(), out: 0, inbound: 0, disc: 0 }; });
+  allPlants.forEach(d => { plantMap[d.id] = { ...clean(d.data()), out: 0, inbound: 0, disc: 0 }; });
   allDispatch.docs.forEach(d => {
-    const dp = d.data();
+    const dp = clean(d.data());
     if (plantMap[dp.fromPlantId]) plantMap[dp.fromPlantId].out++;
     if (plantMap[dp.toPlantId])   plantMap[dp.toPlantId].inbound++;
     if (dp.status === "discrepancy") {
@@ -254,7 +255,7 @@ function renderActivityLog(snap) {
   }
   let html = `<div style="display:flex;flex-direction:column;gap:.5rem">`;
   snap.docs.forEach(d => {
-    const a  = d.data();
+    const a  = clean(d.data());
     const ts = a.timestamp?.toDate
       ? a.timestamp.toDate().toLocaleString("en-IN")
       : "—";
@@ -280,7 +281,7 @@ function renderPendingAlert(docs) {
   if (!docs.length) return "";
   let rows = "";
   docs.forEach(d => {
-    const dp = d.data();
+    const dp = clean(d.data());
     rows += `<tr>
       <td><span class="dispatch-id">${dp.dispatchId}</span></td>
       <td>${dp.fromPlantName}</td>

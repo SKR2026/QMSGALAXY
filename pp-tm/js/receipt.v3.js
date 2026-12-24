@@ -5,6 +5,7 @@
 //  v3.4 – item-wise receipt + viewDispatch modal
 // ─────────────────────────────────────────────────────────────
 
+import { clean } from "./safe.js";
 import { db } from "./firebase.v2.js";
 import {
   collection, doc, getDocs, updateDoc, addDoc,
@@ -66,8 +67,8 @@ async function loadPendingList(user, listEl, countEl) {
       : query(collection(db, "dispatches"), where("toPlantId", "==", user.plantId));
     const allSnap = await getDocs(baseQuery);
     const docs = allSnap.docs
-      .filter(d => ["dispatched","in-transit"].includes(d.data().status))
-      .sort((a,b) => (a.data().createdAt?.seconds||0) - (b.data().createdAt?.seconds||0));
+      .filter(d => ["dispatched","in-transit"].includes(clean(d.data()).status))
+      .sort((a,b) => (clean(a.data()).createdAt?.seconds||0) - (clean(b.data()).createdAt?.seconds||0));
     countEl.textContent = docs.length;
     if (!docs.length) {
       listEl.innerHTML = `<div class="empty-state"><div class="empty-icon">✅</div><p>No pending receipts. All clear!</p></div>`;
@@ -75,7 +76,7 @@ async function loadPendingList(user, listEl, countEl) {
     }
     let rows = "";
     docs.forEach(d => {
-      const dp = d.data();
+      const dp = clean(d.data());
       const dispDT=dp.createdAt?.toDate?dp.createdAt.toDate().toLocaleString("en-IN"):(dp.date||"—");
       rows += `<tr data-doc-id="${d.id}">
         ${isSA ? `<td style="width:36px;text-align:center"><input type="checkbox" class="recv-chk" data-id="${d.id}" style="width:16px;height:16px;cursor:pointer"></td>` : ""}
@@ -157,15 +158,15 @@ async function loadReceivedList(user, listEl, filters) {
       : query(collection(db, "dispatches"), where("toPlantId", "==", user.plantId));
     const allSnap = await getDocs(baseQuery);
     const docs = allSnap.docs
-      .filter(d => ["received","discrepancy"].includes(d.data().status))
-      .sort((a,b) => (b.data().createdAt?.seconds||0) - (a.data().createdAt?.seconds||0));
+      .filter(d => ["received","discrepancy"].includes(clean(d.data()).status))
+      .sort((a,b) => (clean(b.data()).createdAt?.seconds||0) - (clean(a.data()).createdAt?.seconds||0));
     if (!docs.length) {
       listEl.innerHTML = `<div class="empty-state"><div class="empty-icon">📦</div><p>No receipts recorded yet.</p></div>`;
       return;
     }
     let rows = "";
     docs.forEach(d => {
-      const dp = d.data();
+      const dp = clean(d.data());
       const recvDate = dp.updatedAt?.toDate ? dp.updatedAt.toDate().toLocaleDateString("en-IN") : "—";
       const diff = dp.qtyReceived != null ? dp.qtyReceived - dp.qtyDispatched : null;
       const diffStr = diff != null
@@ -264,7 +265,7 @@ async function loadReceivedList(user, listEl, filters) {
 window.openReceiptModal = async (dispatchDocId) => {
   const snap = await getDoc(doc(db, "dispatches", dispatchDocId));
   if (!snap.exists()) return;
-  const dp = snap.data();
+  const dp = clean(snap.data());
   const today = new Date().toISOString().split("T")[0];
   const now   = new Date().toTimeString().slice(0,5);
 
@@ -611,7 +612,7 @@ function statusLabel(s){
 window.viewDispatch = async (dispatchDocId) => {
   const snap = await getDoc(doc(db, "dispatches", dispatchDocId));
   if (!snap.exists()) return;
-  const dp = snap.data();
+  const dp = clean(snap.data());
 
   // Build item-wise comparison table
   const dispItems = dp.items && dp.items.length

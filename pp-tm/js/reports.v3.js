@@ -3,6 +3,7 @@
 //  Auto-load · Type + Plant pills · Excel + PDF export
 // ─────────────────────────────────────────────────────────────
 
+import { clean } from "./safe.js";
 import { db } from "./firebase.v2.js";
 import { collection, getDocs } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 import { requirePlantUser } from "./auth.v2.js";
@@ -84,10 +85,10 @@ export async function showReportsPage(container, user) {
   const pSnap = await getDocs(collection(db,"plants"));
   const pillBox = container.querySelector("#rptPlantPills");
   pSnap.docs
-    .sort((a,b)=>a.data().name.localeCompare(b.data().name))
+    .sort((a,b)=>clean(a.data()).name.localeCompare(clean(b.data()).name))
     .forEach((d,i)=>{
       if(user.role !== "superAdmin" && d.id === user.plantId) return;
-      const pd=d.data(), c=plantColors[i%plantColors.length];
+      const pd=clean(d.data()), c=plantColors[i%plantColors.length];
       const btn=document.createElement("button");
       btn.className="rpt-plant-pill";
       btn.dataset.plant=d.id;
@@ -179,7 +180,7 @@ async function runReport({from,to,type,plantId,user}){
   const snap=await getDocs(collection(db,"dispatches"));
   let rows=[];
   snap.forEach(d=>{
-    const dp=d.data();
+    const dp=clean(d.data());
 
     if(user.role!=="superAdmin"){
       if(dp.fromPlantId!==user.plantId&&dp.toPlantId!==user.plantId)return;

@@ -59,6 +59,9 @@ exports.createPtmsUser = onCall(async (request) => {
   const { name, email, password, role, plantId } = request.data;
 
   // ── Basic validation ──────────────────────────────────────
+  if (!["superAdmin", "plantUser", "management"].includes(role)) {
+    throw new HttpsError("invalid-argument", "Unknown role.");
+  }
   if (!name || !email || !password || !role) {
     throw new HttpsError("invalid-argument", "name, email, password and role are required.");
   }
@@ -137,6 +140,23 @@ exports.deletePtmsUser = onCall(async (request) => {
   return { deleted: true };
 });
 
+// ── Neutralise markup in client-supplied text (same as js/safe.js) ──
+function clean(v) {
+  if (typeof v === "string") {
+    return v
+      .replace(/</g, "\u2039").replace(/>/g, "\u203A")
+      .replace(/"/g, "\u201D").replace(/'/g, "\u2019").replace(/`/g, "\u2018")
+      .replace(/&(?=#|\w+;)/g, "\uFF06")
+      .replace(/^\s*(javascript|vbscript|data):/i, "blocked:");
+  }
+  if (Array.isArray(v)) return v.map(clean);
+  // Only plain objects: Firestore Timestamps etc. are left untouched
+  if (v && Object.getPrototypeOf(v) === Object.prototype) {
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clean(x)]));
+  }
+  return v;
+}
+
 // ── Gmail transporter (credentials from Firestore settings/gmailConfig) ──
 async function createTransporter() {
   const snap = await db.doc("settings/gmailConfig").get();
@@ -202,7 +222,17 @@ exports.sendPtmsEmail = onCall(async (request) => {
     throw new HttpsError("unauthenticated", "You must be logged in to send notifications.");
   }
 
-  const { type, dispatchData, receiptData } = request.data;
+  // Only active plant users / super admins may send mail
+  const caller = await db.doc(`users/${request.auth.uid}`).get();
+  if (!caller.exists || caller.data().isActive === false ||
+      !["superAdmin", "plantUser"].includes(caller.data().role)) {
+    throw new HttpsError("permission-denied", "You are not allowed to send notifications.");
+  }
+
+  const { type } = request.data;
+  // Strip markup from anything that goes into the HTML e-mail
+  const dispatchData = clean(request.data.dispatchData);
+  const receiptData  = clean(request.data.receiptData);
   if (!type || !dispatchData) {
     throw new HttpsError("invalid-argument", "Missing email data.");
   }
@@ -275,8 +305,8 @@ exports.sendPtmsEmail = onCall(async (request) => {
 
   // Auto-CC the acting user (dispatcher / receiver)
   const actingUserEmails = [];
-  if (dispatchData.senderEmail)                    actingUserEmails.push(dispatchData.senderEmail.trim());
-  if (receiptData && receiptData.receiverEmail)    actingUserEmails.push(receiptData.receiverEmail.trim());
+  // Taken from the verified login, never from the request body
+  if (request.auth.token.email) actingUserEmails.push(request.auth.token.email);
 
   // Merge plant contact into TO (deduplicated)
   const toList = [...new Set([

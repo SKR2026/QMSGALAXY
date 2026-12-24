@@ -4,6 +4,7 @@
 //  Dispatch ID format: PTMS-YYYY-00001
 // ─────────────────────────────────────────────────────────────
 
+import { clean } from "./safe.js";
 import { db } from "./firebase.v2.js";
 import {
   collection, doc, getDocs, addDoc, query,
@@ -81,7 +82,7 @@ async function loadDispatchList(user, listEl, filters = {}) {
 
     let rows = "";
     snap.forEach(d => {
-      const dp = d.data();
+      const dp = clean(d.data());
       const created = dp.createdAt?.toDate ? dp.createdAt.toDate().toLocaleDateString("en-IN") : "—";
       const photoThumb = dp.photoEvidence?.length
         ? `<div style="display:flex;gap:3px;flex-wrap:wrap;margin-bottom:4px">${dp.photoEvidence.map(url=>`<img src="${url}" onclick="window.open('${url}','_blank')" style="width:38px;height:38px;object-fit:cover;border-radius:5px;border:2px solid #c62828;cursor:pointer" title="View photo">`).join("")}</div>`
@@ -210,7 +211,7 @@ async function openDispatchModal(user) {
   let plantOptions = `<option value="">— Select Destination Plant —</option>`;
   plantSnap.forEach(d => {
     if (d.id !== user.plantId) {
-      plantOptions += `<option value="${d.id}" data-name="${d.data().name}">${d.data().name} (${d.data().code})</option>`;
+      plantOptions += `<option value="${d.id}" data-name="${clean(d.data()).name}">${clean(d.data()).name} (${clean(d.data()).code})</option>`;
     }
   });
 
@@ -364,7 +365,7 @@ async function generateDispatchId() {
   let newNum;
   await runTransaction(db, async tx => {
     const snap = await tx.get(counterRef);
-    newNum = (snap.exists() ? snap.data().last : 0) + 1;
+    newNum = (snap.exists() ? clean(snap.data()).last : 0) + 1;
     tx.set(counterRef, { last: newNum });
   });
   return `PTMS-${year}-${String(newNum).padStart(5, "0")}`;
@@ -472,7 +473,7 @@ async function saveDispatch(backdrop, user) {
 window.viewDispatch = async (id) => {
   const snap = await getDoc(doc(db, "dispatches", id));
   if (!snap.exists()) return;
-  const dp = snap.data();
+  const dp = clean(snap.data());
   const created = dp.createdAt?.toDate ? dp.createdAt.toDate().toLocaleString("en-IN") : "—";
 
   const backdrop = document.createElement("div");

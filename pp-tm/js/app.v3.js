@@ -4,6 +4,7 @@
 //  Handles page routing, nav building, session, clock.
 // ─────────────────────────────────────────────────────────────
 
+import { clean } from "./safe.js";
 import { observeAuth, logoutUser, currentUser as _cu, changePassword } from "./auth.v2.js";
 import { doc, getDoc } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 import { db } from "./firebase.v2.js";
@@ -18,7 +19,7 @@ import { showAdminPage }     from "./admin.v2.js";
   try {
     const snap = await getDoc(doc(db, "settings", "branding"));
     if (snap.exists()) {
-      const url = snap.data().logoUrl;
+      const url = clean(snap.data()).logoUrl;
       if (url) applyLogoUrl(url);
     }
   } catch (_) { /* silently ignore — static logo.png stays as fallback */ }
@@ -243,6 +244,7 @@ export function navigate(route) {
 observeAuth(
   user => {
     // Logged in
+    if (user.role === "management") { location.replace("management.html"); return; }
     window.__ptmsUser = user;
     loginPage.classList.add("hidden");
     appShell.classList.remove("hidden");

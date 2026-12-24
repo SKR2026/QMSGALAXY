@@ -9,7 +9,7 @@ A web-based multi-plant transport and material movement tracking system built wi
 ```
 pp-tm/
 ├── index.html              ← Login, app shell, bulk upload
-├── management.html         ← Public management dashboard (no login)
+├── management.html         ← Management dashboard (login required)
 ├── css/style.css
 ├── images/logo.png
 ├── js/
@@ -21,7 +21,8 @@ pp-tm/
 │   ├── dashboard.v2.js
 │   ├── reports.v3.js
 │   ├── admin.v2.js         ← Plants, users, email settings
-│   └── email.v2.js         ← Calls the email Cloud Function
+│   ├── email.v2.js         ← Calls the email Cloud Function
+│   └── safe.js             ← Cleans stored text before display
 ├── functions/              ← index.js, package.json (email + user admin)
 ├── firestore.rules
 ├── firestore.indexes.json
@@ -113,7 +114,7 @@ Since no users exist yet, do this via Firebase Console:
 
 | Role | Access |
 |------|--------|
-| **Management** | `management.html` — no login, read-only view of all data |
+| **Management** | Login required; view-only `management.html` |
 | **Plant User** | Login at `index.html` — can dispatch from their plant, receive at their plant, view their reports |
 | **Super Admin** | Login at `index.html` — full access; manage plants & users; see all data |
 
@@ -129,7 +130,7 @@ Auto-generated using a Firestore transaction counter — guaranteed unique even 
 
 ## 🔒 Security Design
 
-- **Management view**: Public read of `dispatches` and `plants` only. No write access, no auth credentials exposed.
+- **Management view**: Sign-in required. View only. Nothing is readable anonymously.
 - **Plant Users**: Can only create dispatches FROM their assigned plant. Can only confirm receipts TO their plant. Cannot delete dispatches or modify original dispatch data after receipt.
 - **Activity Logs**: Append-only. No user (including super admin) can delete logs.
 - **Firestore Rules**: Enforce all role restrictions server-side — cannot be bypassed from browser.
@@ -141,7 +142,7 @@ Auto-generated using a Firestore transaction counter — guaranteed unique even 
 | URL | Description |
 |-----|-------------|
 | `/index.html` | Login + authenticated app (dispatch, receipt, reports) |
-| `/management.html` | Public read-only management dashboard |
+| `/management.html` | Read-only management dashboard (login required) |
 
 ---
 
