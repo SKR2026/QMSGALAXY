@@ -7,6 +7,7 @@ import { makeCertificate } from './certpdf.js';
 import { MONTHS } from './calc.js';
 
 const err = m => `<div class="alert alert-danger py-2">${esc(m)}</div>`;
+const pinInput = (id, v) => `<input id="${id}" class="form-control form-control-lg text-center mt-2" placeholder="Session PIN (6 digits)" inputmode="numeric" maxlength="6" autocomplete="off" value="${esc(v)}">`;
 
 // =========================================================== EXAM
 /**
@@ -14,6 +15,7 @@ const err = m => `<div class="alert alert-danger py-2">${esc(m)}</div>`;
  * opts: { examId, code?, onFinish() } – with `code` given (signed-in employee) the code step is skipped.
  */
 export function examFlow(root, { examId, code = '', onFinish }) {
+  const askPin = !code; let pin = '';                       // signed-in employees come with their code and need no PIN
   let info = null, ses = null, ql = 'en', timer = null, offset = 0, picked = {}, busy = false, grab = () => {};
   let redraw = () => {}, translated = new Set(), loading = '', failed = '';
   const t = (k, v) => tx(ql, k, v);
@@ -21,14 +23,15 @@ export function examFlow(root, { examId, code = '', onFinish }) {
   const codeStep = (msg = '') => {
     root.innerHTML = `<div class="mx-auto" style="max-width:380px"><h5 class="mb-3 text-center">Enter your employee code</h5>${msg ? err(msg) : ''}
       <input id="xc" class="form-control form-control-lg text-center text-uppercase" placeholder="e.g. E001" autocomplete="off" autocapitalize="characters" value="${esc(code)}">
+      ${askPin ? pinInput('xp', pin) : ''}
       <button class="btn btn-primary btn-lg w-100 mt-3" id="xg">Continue</button><div class="text-muted small text-center mt-3">Your name, department and other details are picked up automatically.</div></div>`;
-    const go = () => lookup(root.querySelector('#xc').value);
-    root.querySelector('#xg').onclick = go; root.querySelector('#xc').onkeydown = e => { if (e.key === 'Enter') go(); }; root.querySelector('#xc').focus();
+    const go = () => { if (askPin) pin = root.querySelector('#xp').value.trim(); lookup(root.querySelector('#xc').value); };
+    root.querySelector('#xg').onclick = go; root.querySelectorAll('input').forEach(i => i.onkeydown = e => { if (e.key === 'Enter') go(); }); root.querySelector('#xc').focus();
   };
   async function lookup(c) {
     c = String(c || '').trim(); if (!c) return codeStep('Please enter your employee code.');
     root.innerHTML = '<div class="text-center py-5"><div class="spinner-border text-primary"></div></div>';
-    try { info = await callFn('examLookup', { examId, code: c }); code = info.employee.code; confirmStep(); } catch (e) { code = ''; codeStep(e.message); }
+    try { info = await callFn('examLookup', { examId, code: c, pin }); code = info.employee.code; confirmStep(); } catch (e) { code = ''; codeStep(e.message); }
   }
   const confirmStep = () => {
     const { employee: e, exam: x } = info, row = (l, v) => v ? `<tr><th class="text-muted fw-normal" style="width:42%">${l}</th><td class="fw-semibold">${esc(v)}</td></tr>` : '';
@@ -42,7 +45,7 @@ export function examFlow(root, { examId, code = '', onFinish }) {
   };
   async function start() {
     root.innerHTML = '<div class="text-center py-5"><div class="spinner-border text-primary"></div></div>';
-    try { ses = await callFn('examStart', { examId, code }); } catch (e) { return codeStep(e.message); }
+    try { ses = await callFn('examStart', { examId, code, pin }); } catch (e) { return codeStep(e.message); }
     offset = ses.now - Date.now(); picked = {}; translated = new Set(); loading = failed = '';
     ql = LANGS.some(l => l[0] === examLang(code)) ? examLang(code) : 'en';
     const view = q => { const v = ql !== 'en' ? q.tr?.[ql] : null; return { text: v?.text || q.text, opts: q.options.map((o, j) => v?.options?.[j] || o) }; };
@@ -131,16 +134,16 @@ export async function verifyView(root, id, onClose) {
 /** Attendance + feedback after a training (TRG-F-04), opened from the trainer's QR code – no sign-in */
 const RATE = [[4, 'Fully understand the content & can guide subordinates'], [3, 'Well understood, training will have effect on my work'], [2, 'Learn somehow, interested in retraining'], [1, 'Not understand the contents, retraining required']];
 export function attFlow(root, { planId, onFinish }) {
-  let info = null, code = '';
+  let info = null, code = '', pin = '';
   const wrap = h => { root.innerHTML = `<div class="mx-auto" style="max-width:480px">${h}</div>`; };
   const codeStep = (msg = '') => {
-    wrap(`<h5 class="mb-3 text-center">Training attendance &amp; feedback</h5>${msg ? err(msg) : ''}<input id="ac" class="form-control form-control-lg text-center text-uppercase" placeholder="Employee code, e.g. E001" autocomplete="off" autocapitalize="characters" value="${esc(code)}"><button class="btn btn-primary btn-lg w-100 mt-3" id="ag">Continue</button>`);
-    const go = () => lookup(root.querySelector('#ac').value); root.querySelector('#ag').onclick = go; root.querySelector('#ac').onkeydown = e => { if (e.key === 'Enter') go(); }; root.querySelector('#ac').focus();
+    wrap(`<h5 class="mb-3 text-center">Training attendance &amp; feedback</h5>${msg ? err(msg) : ''}<input id="ac" class="form-control form-control-lg text-center text-uppercase" placeholder="Employee code, e.g. E001" autocomplete="off" autocapitalize="characters" value="${esc(code)}">${pinInput('ap', pin)}<button class="btn btn-primary btn-lg w-100 mt-3" id="ag">Continue</button>`);
+    const go = () => { pin = root.querySelector('#ap').value.trim(); lookup(root.querySelector('#ac').value); }; root.querySelector('#ag').onclick = go; root.querySelectorAll('input').forEach(i => i.onkeydown = e => { if (e.key === 'Enter') go(); }); root.querySelector('#ac').focus();
   };
   async function lookup(c) {
     c = String(c || '').trim(); if (!c) return codeStep('Please enter your employee code.');
     wrap('<div class="text-center py-5"><div class="spinner-border text-primary"></div></div>');
-    try { info = await callFn('attLookup', { planId, code: c }); code = info.employee.code; info.already ? doneStep(true) : rateStep(); } catch (e) { code = ''; codeStep(e.message); }
+    try { info = await callFn('attLookup', { planId, code: c, pin }); code = info.employee.code; info.already ? doneStep(true) : rateStep(); } catch (e) { code = ''; codeStep(e.message); }
   }
   const rateStep = () => {
     const { employee: e, training: t } = info;
@@ -154,7 +157,7 @@ export function attFlow(root, { planId, onFinish }) {
     root.querySelector('#as').onclick = async ev => {
       const r = root.querySelector('input[name=rt]:checked'); if (!r) return alert('Please choose a rating.');
       ev.target.disabled = true;
-      try { await callFn('attSubmit', { planId, code, rating: Number(r.value), comment: root.querySelector('#cm').value }); doneStep(false); } catch (e) { ev.target.disabled = false; alert(e.message); }
+      try { await callFn('attSubmit', { planId, code, pin, rating: Number(r.value), comment: root.querySelector('#cm').value }); doneStep(false); } catch (e) { ev.target.disabled = false; alert(e.message); }
     };
   };
   const doneStep = already => wrap(`<div class="text-center py-4"><i class="bi bi-check-circle-fill text-success" style="font-size:64px"></i><h4 class="mt-2">${already ? 'Already recorded' : 'Thank you!'}</h4><p>${already ? 'Your attendance and feedback for this training were already recorded.' : 'Your attendance and feedback have been recorded.'}</p><button class="btn btn-primary" id="ad">Done</button></div>`) || root.querySelector('#ad').addEventListener('click', () => onFinish?.());

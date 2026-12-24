@@ -29,6 +29,9 @@ set('trainingAssignments/A1', { plantId: 'P1', employeeId: 'P1__E001', employeeC
 const Qs = [{ id: 'q1', text: 'Red means?', options: ['Go', 'Stop'], marks: 1 }, { id: 'q2', text: 'PPE?', options: ['Optional', 'Mandatory'], marks: 1, tr: { hi: { text: 'पीपीई?', options: ['वैकल्पिक', 'अनिवार्य'] } } }];
 set('assessments/X1', { plantId: 'P1', title: 'Safety exam', method: 'MCQ (online)', moduleId: 'M1', passPct: 60, active: true, questions: Qs, timeLimitMin: 10, showResult: true, showAnswers: 'afterSubmit', allowCertificate: true });
 set('assessmentKeys/X1', { plantId: 'P1', answers: { q1: 1, q2: 1 } });
+// no sign-in needs the supervisor's session PIN
+set('sessionPins/exam__X1', { pins: { P1: { pin: '123456', expiresAt: Date.now() + 3600000 } } });
+for (const k of ['examLookup', 'examStart']) { const f0 = F[k]; F[k] = r => f0({ ...r, data: { pin: '123456', ...r.data } }); F[k + 'Raw'] = f0; }
 let n = 0; const T = async (name, f) => { await f(); n++; console.log('  ✓', name); };
 const rej = (p, re) => assert.rejects(p, e => re.test(e.message));
 (async () => {
@@ -45,6 +48,25 @@ const rej = (p, re) => assert.rejects(p, e => re.test(e.message));
     set('assessments/X1', { ...store.get('assessments/X1'), startAt: '2099-01-01T09:00' }); await rej(F.examLookup({ data: { examId: 'X1', code: 'E001' } }), /opens on 2099-01-01 at 09:00/);
     set('assessments/X1', { ...store.get('assessments/X1'), startAt: '2020-01-01T09:00', endAt: '2020-01-02T09:00' }); await rej(F.examLookup({ data: { examId: 'X1', code: 'E001' } }), /over/);
     set('assessments/X1', { ...store.get('assessments/X1'), startAt: '', endAt: '' });
+  });
+  await T('session PIN: staff create it, without it nothing is shown, other plants refused, guessing is blocked', async () => {
+    const look = d => F.examLookupRaw({ data: { examId: 'X1', code: 'E001', ...d } });
+    await rej(look({}), /Enter the session PIN/); await rej(look({ pin: '000000' }), /Wrong session PIN/);
+    await rej(F.examStartRaw({ data: { examId: 'X1', code: 'E001' } }), /Enter the session PIN/);
+    await rej(F.examLookupRaw({ auth: { uid: 'stranger' }, data: { examId: 'X1', code: 'E001' } }), /Enter the session PIN/);   // Firebase login without a DOJO user
+    await F.examLookupRaw({ auth: { uid: 'u9' }, data: { examId: 'X1', code: 'E001' } });                                        // signed-in staff need none
+    await rej(F.sessionPin({ data: { kind: 'exam', id: 'X1', action: 'new' } }), /Sign in/);
+    set('users/other', { role: 'trainer', active: true, plantId: 'P2', name: 'O' }); await rej(F.sessionPin({ auth: { uid: 'other' }, data: { kind: 'exam', id: 'X1', action: 'new' } }), /Not allowed/);
+    const made = await F.sessionPin({ auth: { uid: 'u9' }, data: { kind: 'exam', id: 'X1', action: 'new', hours: 1 } });
+    assert.match(made.pin, /^\d{6}$/); assert.strictEqual((await F.sessionPin({ auth: { uid: 'u9' }, data: { kind: 'exam', id: 'X1' } })).pin, made.pin);
+    await look({ pin: made.pin });
+    const wrong = made.pin === '000000' ? '000001' : '000000';
+    for (let i = 0; i < 30; i++) await rej(look({ pin: wrong }), /Wrong session PIN/);
+    await rej(look({ pin: made.pin }), /Too many wrong PIN/);
+    const next = await F.sessionPin({ auth: { uid: 'u9' }, data: { kind: 'exam', id: 'X1', action: 'new' } }); await look({ pin: next.pin });
+    await F.sessionPin({ auth: { uid: 'u9' }, data: { kind: 'exam', id: 'X1', action: 'end' } }); await rej(look({ pin: next.pin }), /not open/);
+    set('sessionPins/exam__X1', { pins: { P1: { pin: '123456', expiresAt: Date.now() - 1 } } }); await rej(look({ pin: '123456' }), /not open/);
+    set('sessionPins/exam__X1', { pins: { P1: { pin: '123456', expiresAt: Date.now() + 3600000 } } });
   });
   let ses;
   await T('translate: English master is translated once, typed text wins, cached, no answers leak', async () => {

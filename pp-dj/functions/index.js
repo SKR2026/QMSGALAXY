@@ -540,8 +540,52 @@ const pubOn = async key => ((await db.doc('systemSettings/public').get()).data()
 const upCode = c => String(c || '').trim().toUpperCase();
 const GRACE_MS = 45000;                                              // network delay allowed after the timer ends
 
+// ---------------------------------------------------------------- session PIN: shown by the supervisor, needed for exam / attendance without sign-in
+const PIN_MAX_FAILS = 30, PIN_LOCK_MS = 10 * 60000;               // 30 wrong PINs in 10 minutes blocks that exam / training until the window ends or a new PIN is made
+const pinRef = (kind, id) => db.doc(`sessionPins/${kind}__${id}`);   // no Firestore rule matches this collection, so browsers cannot read it
+const livePins = d => Object.entries(d?.pins || {}).filter(([, p]) => p.expiresAt > Date.now());
+/** the signed-in DOJO user, or null. A Firebase sign-in without an active DOJO user counts as "not signed in". */
+async function dojoUser(req) {
+  if (!req.auth) return null;
+  const u = (await db.doc(`users/${req.auth.uid}`).get()).data();
+  return u && u.active === true ? u : null;
+}
+/** returns the plants whose live PIN matches; throws otherwise */
+async function checkPin(kind, id, pin) {
+  pin = String(pin || '').trim(); const ref = pinRef(kind, id), d = (await ref.get()).data(), live = livePins(d);
+  if (!live.length) throw bad('The session is not open. Please ask your supervisor for the PIN.');
+  if ((d.fails || 0) >= PIN_MAX_FAILS && Date.now() - d.failFrom < PIN_LOCK_MS) throw bad('Too many wrong PIN attempts. Please ask your supervisor for a new PIN.');
+  if (!pin) throw bad('Enter the session PIN shown by your supervisor');
+  const keys = live.filter(([, p]) => p.pin === pin).map(([k]) => k);
+  if (keys.length) return keys;
+  await db.runTransaction(async tx => {
+    const x = (await tx.get(ref)).data() || {}, fresh = Date.now() - (x.failFrom || 0) >= PIN_LOCK_MS;
+    tx.update(ref, { fails: fresh ? 1 : (x.fails || 0) + 1, failFrom: fresh ? Date.now() : x.failFrom });
+  });
+  throw bad('Wrong session PIN');
+}
+/** staff: read, create or end the PIN of an exam (kind "exam") or a training attendance (kind "att") */
+exports.sessionPin = onCall(async req => {
+  const me = await caller(req, STAFF), { kind, id, action = 'get', hours } = req.data || {};
+  if (!['exam', 'att'].includes(kind) || !id || String(id).includes('/') || !['get', 'new', 'end'].includes(action)) throw bad('Invalid request');
+  const s = await db.doc(`${kind === 'exam' ? 'assessments' : 'trainingPlans'}/${id}`).get(); if (!s.exists) throw bad(kind === 'exam' ? 'Exam not found' : 'Training not found');
+  const plantId = s.data().plantId || 'ALL'; if (plantId !== 'ALL' && !samePlant(me, plantId)) throw deny();
+  const key = plantId !== 'ALL' ? plantId : me.role === 'superAdmin' ? 'ALL' : me.plantId;   // a shared exam keeps one PIN per plant
+  if (!key) throw deny();
+  const ref = pinRef(kind, id), d = (await ref.get()).data() || {}, pins = Object.fromEntries(livePins(d));
+  if (action === 'get') return { pin: pins[key]?.pin || '', expiresAt: pins[key]?.expiresAt || 0 };
+  if (action === 'new') {
+    const h = Math.min(12, Math.max(1, Number(hours) || 2));
+    pins[key] = { pin: String(require('crypto').randomInt(0, 1000000)).padStart(6, '0'), expiresAt: Date.now() + h * 3600000 };
+  } else delete pins[key];
+  await ref.set({ pins, fails: 0, failFrom: 0 });
+  await audit(me, 'UPDATE', kind === 'exam' ? 'assessments' : 'trainingPlans', id, action === 'new' ? 'Session PIN created' : 'Session ended', plantId);
+  return { pin: pins[key]?.pin || '', expiresAt: pins[key]?.expiresAt || 0 };
+});
+
 async function examTarget(examId, code, req) {
-  if (!req.auth && !(await pubOn('exam'))) throw deny('Exams without sign-in are switched off by the administrator');
+  const user = await dojoUser(req);
+  if (!user && !(await pubOn('exam'))) throw deny('Exams without sign-in are switched off by the administrator');
   code = upCode(code); if (!examId) throw bad('This exam link is not valid'); if (!code) throw bad('Enter your employee code');
   const as = await db.doc(`assessments/${examId}`).get(); if (!as.exists) throw bad('This exam link is not valid');
   const A = { id: as.id, ...as.data() };
@@ -549,11 +593,13 @@ async function examTarget(examId, code, req) {
   const now = new Date(), st = IST(A.startAt), en = IST(A.endAt);
   if (st && now < st) throw bad(`This exam opens on ${String(A.startAt).replace('T', ' at ')}`);
   if (en && now > en) throw bad('The time for this exam is over');
+  const pinPlants = user ? null : await checkPin('exam', A.id, (req.data || {}).pin);
   let emp = null;
   if (A.plantId && A.plantId !== 'ALL') { const e = await db.doc(`employees/${A.plantId}__${code}`).get(); if (e.exists) emp = { id: e.id, ...e.data() }; }
   else { const q = await db.collection('employees').where('code', '==', code).get(); if (q.docs.length > 1) throw bad('This code exists in more than one plant – please contact your trainer'); if (q.docs.length === 1) emp = { id: q.docs[0].id, ...q.docs[0].data() }; }
   if (!emp || emp.status !== 'Active') throw bad('Employee code not found');
-  if (req.auth) { const u = (await db.doc(`users/${req.auth.uid}`).get()).data(); if (u?.role === 'employee' && u.employeeId !== emp.id) throw deny('This employee code does not belong to your login'); }
+  if (user?.role === 'employee' && user.employeeId !== emp.id) throw deny('This employee code does not belong to your login');
+  if (pinPlants && !pinPlants.includes('ALL') && !pinPlants.includes(emp.plantId)) throw bad('This session PIN is for another plant');
   const mods = await moduleMap(), mod = mods.get(A.moduleId);
   const mine = (await db.collection('trainingAssignments').where('employeeId', '==', emp.id).get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(a => a.moduleId === A.moduleId);
   const asg = mine.find(a => L.OPEN.includes(a.status));
@@ -627,14 +673,17 @@ const topCache = new Map();
 // ---------------------------------------------------------------- Attendance + feedback by QR (TRG-F-04)
 const ATT_DAYS = 2;                                   // the QR stays open from the training date until 2 days after it
 async function attTarget(planId, code, req) {
-  if (!req.auth && !(await pubOn('attendance'))) throw deny('Attendance by QR is switched off by the administrator');
+  const user = await dojoUser(req);
+  if (!user && !(await pubOn('attendance'))) throw deny('Attendance by QR is switched off by the administrator');
   code = upCode(code); if (!planId) throw bad('This attendance link is not valid'); if (!code) throw bad('Enter your employee code');
   const ps = await db.doc(`trainingPlans/${planId}`).get(); if (!ps.exists) throw bad('This attendance link is not valid');
   const plan = { id: ps.id, ...ps.data() }, day = plan.actualDate || plan.plannedDate, t = L.today();
   if (plan.status === 'Cancelled') throw bad('This training was cancelled');
   if (!day || t < day) throw bad(`Attendance opens on the training date (${day || 'not set'})`);
   if (t > L.addDays(day, ATT_DAYS)) throw bad('The attendance / feedback window for this training is closed. Please contact your trainer.');
+  if (!user) await checkPin('att', plan.id, (req.data || {}).pin);
   const es = await db.doc(`employees/${plan.plantId}__${code}`).get(); if (!es.exists || es.data().status !== 'Active') throw bad('Employee code not found for this plant');
+  if (user?.role === 'employee' && user.employeeId !== es.id) throw deny('This employee code does not belong to your login');
   const emp = { id: es.id, ...es.data() }, asg = (await db.collection('trainingAssignments').where('planId', '==', planId).get()).docs.find(d => d.data().employeeId === emp.id);
   if (!asg) throw bad('You are not on the participant list of this training. Please inform your trainer.');
   return { plan, emp, asg: { id: asg.id, ...asg.data() }, day };
@@ -692,7 +741,18 @@ const TM_COLS = { employees: 'employees', asg: 'trainingAssignments', plans: 'tr
 const TM_REF = ['departments', 'sections', 'designations', 'trainingCategories', 'trainingModules'];
 const TM_EMP_KEEP = ['plantId', 'departmentId', 'sectionId', 'designationId', 'status', 'category', 'doj', 'empType', 'gender'];
 const TM_ASG_KEEP = ['plantId', 'employeeId', 'departmentId', 'type', 'status', 'dueDate', 'completedDate', 'categoryId', 'moduleId', 'moduleName', 'defectId', 'examId', 'ackAt', 'assessmentRequired', 'sectionId'];
-const TM_DROP = /^(created|updated|assessed|approved|reviewed|verified)(By|At)?$|By$|^(email|phone|mobile|photo|signature|comment|comments|remarks|note|notes|address|employeeName|employeeCode|trainer|trainerName|faculty|evidence|attachments?|url)$/i;
+const TM_DROP = /^(created|updated|assessed|approved|reviewed|verified)(By|At)?$|By(Name|Id)?$|^(assessorName|assessorId|userName|userId|displayName|fromName|employeeCodes|employeeNames|email|phone|mobile|photo|signature|comment|comments|remarks|note|notes|address|employeeName|employeeCode|trainer|trainerName|faculty|evidence|attachments?|url)$/i;
+/** employee ids are "PLANT__CODE": swap every one (and every row id built from one) for a meaningless number */
+function tmAnonymise(out) {
+  const emps = new Set(out.employees.map(e => e.id));
+  for (const k of Object.keys(TM_COLS)) for (const r of out[k]) for (const v of [r.employeeId, ...(Array.isArray(r.employeeIds) ? r.employeeIds : [])]) if (v) emps.add(String(v));
+  const map = new Map([...emps].map((id, i) => [id, `e${i + 1}`])); let n = 0;
+  const hasEmp = id => { if (map.has(id)) return true; const p = String(id).split('__'); return p.some((x, i) => i && map.has(`${p[i - 1]}__${x}`)) || p.some(x => map.has(x)); };
+  for (const k of Object.keys(TM_COLS)) for (const r of out[k]) if (!map.has(r.id) && hasEmp(r.id)) map.set(r.id, `r${++n}`);
+  const swap = v => typeof v === 'string' ? (map.get(v) ?? v) : Array.isArray(v) ? v.map(swap)
+    : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [map.get(k) ?? k, swap(x)])) : v;
+  for (const k of Object.keys(TM_COLS)) out[k] = swap(out[k]);
+}
 const tmVal = v => (v && typeof v.toMillis === 'function' ? v.toMillis() : v);
 function tmClean(d, keep) {
   const o = {}; for (const [k, v] of Object.entries(d)) { if (keep ? !(keep.includes(k) || k === 'id') : TM_DROP.test(k)) continue; if (v && typeof v === 'object' && !Array.isArray(v) && typeof v.toMillis !== 'function') { if (k === 'photo') continue; } o[k] = tmVal(v); }
@@ -715,6 +775,7 @@ exports.topMgmtDashboard = onCall({ timeoutSeconds: 120, memory: '1GiB' }, async
     out[k] = rows;
   });
   out.def = out.def.map(({ photo, ...d }) => d);
+  tmAnonymise(out);
   const st = async k => ((await db.doc('systemSettings/' + k).get()).data() || {});
   const [gen, comp] = await Promise.all([st('general'), st('competency')]);
   out.settings = { general: { fyStartMonth: gen.fyStartMonth, operatorKeyword: gen.operatorKeyword, newJoinerWindowDays: gen.newJoinerWindowDays, hiringLeadMonths: gen.hiringLeadMonths, effectivenessThresholdPct: gen.effectivenessThresholdPct }, competency: { levels: comp.levels || null } };

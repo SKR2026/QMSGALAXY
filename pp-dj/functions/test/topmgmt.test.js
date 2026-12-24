@@ -34,6 +34,9 @@ let n = 0; const T = async (name, f) => { await f(); n++; console.log('  ✓', n
   // a real-looking person, to prove names / e-mails / phones are not exported
   DB['employees/demo_x__PII1'] = { plantId: Object.values(DB).find(d => d.isDemo && d.code)?.plantId || 'demo_p1', code: 'SECRET77', name: 'Secret Person', email: 'secret@person.test', phone: '9999999999', status: 'Active', doj: '2024-04-01', departmentId: 'd1', empType: 'Permanent', photo: { url: 'https://x/y.png' } };
   DB['trainingAssignments/demo_x_a1'] = { plantId: DB['employees/demo_x__PII1'].plantId, employeeId: 'demo_x__PII1', employeeCode: 'SECRET77', employeeName: 'Secret Person', status: 'Pending', dueDate: today, type: 'existing', moduleName: 'Safety', createdBy: 'uid123', updatedAt: { toMillis: () => 5 } };
+  DB['employees/demo_x__CODE42'] = { ...DB['employees/demo_x__PII1'], code: 'CODE42' };
+  DB['trainingAssignments/demo_x__CODE42__M1'] = { ...DB['trainingAssignments/demo_x_a1'], employeeId: 'demo_x__CODE42', employeeCode: 'CODE42' };
+  DB['defectLearning/pii_def'] = { plantId: DB['employees/demo_x__PII1'].plantId, employeeIds: ['demo_x__CODE42'], employeeCodes: 'CODE42', identifiedByName: 'Secret Person', manRelated: true };
   let snap;
   await T('works without sign-in and returns every dataset the dashboard draws', async () => {
     snap = await fn.topMgmtDashboard({ data: {} });
@@ -48,6 +51,14 @@ let n = 0; const T = async (name, f) => { await f(); n++; console.log('  ✓', n
     assert.ok(real.length > 20); for (const nm of real.slice(0, 60)) assert.ok(!j.includes(`"${nm}"`), 'employee name leaked: ' + nm);
     assert.ok(!j.includes('@'), 'no e-mail address'); assert.ok(snap.employees.every(e => /^Employee \d+$/.test(e.name) && e.code === ''));
     assert.ok(snap.def.every(d => !d.photo), 'no defect photographs');
+  });
+  await T('employee codes cannot be read from any id, and links between rows still work', async () => {
+    const j = JSON.stringify(snap);
+    assert.ok(!j.includes('CODE42') && !j.includes('PII1'), 'code leaked through an id or list');
+    for (const [k, v] of Object.entries(DB)) if (k.startsWith('employees/')) assert.ok(!j.includes(k.split('/')[1]), 'employee id leaked: ' + k);
+    const ids = new Set(snap.employees.map(e => e.id));
+    assert.ok(snap.asg.every(a => !a.employeeId || ids.has(a.employeeId)), 'assignment still points at its employee');
+    const d = snap.def.find(x => x.id === 'pii_def'); assert.ok(d.employeeIds.length === 1 && ids.has(d.employeeIds[0]));
   });
   await T('fields the charts need survive (status, dates, departments, level, month, volumes)', async () => {
     const e = snap.employees.find(x => x.status === 'Active'); assert.ok(e.plantId && e.doj && e.departmentId !== undefined);
