@@ -16,6 +16,7 @@
   <script src="https://unpkg.com/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
   <script src="https://unpkg.com/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
   <!-- Mail sent via Cloud Function (skr-task) — no browser OAuth needed -->
   <script>
@@ -4722,11 +4723,8 @@ async function exportDashboardPDF(filtered, questions, plants, plantFilter, over
   doc.save(fname);
 }
 
-async function exportDetailPDF(r, questions, companyName, logoUrl) {
-  if (!r) return;
-  const logo = await loadLogoForPdf(logoUrl);
-  const { jsPDF } = window.jspdf;
-  const doc = new jsPDF({ orientation:"portrait", unit:"mm", format:"a4" });
+// Draws one response sheet, starting at the top of the current page
+function drawResponseSheet(doc, r, questions, companyName, logo) {
   const W=210, margin=14, cW=W-margin*2;
   const LINE_H = 4.5;   // consistent line height for text blocks
   let y=0;
@@ -4954,9 +4952,53 @@ async function exportDetailPDF(r, questions, companyName, logoUrl) {
     cmtLines.forEach((l,i)=>doc.text(l, margin+5, y+8+i*LINE_H));
     y+=cmtBoxH+4;
   }
+}
 
-  const fname=`Response_${r.repName||"Unknown"}_${new Date(r.ts||Date.now()).toISOString().slice(0,10)}.pdf`.replace(/\s+/g,"_");
-  doc.save(fname);
+const responseFileName = r =>
+  `Response_${r.repName||"Unknown"}_${new Date(r.ts||Date.now()).toISOString().slice(0,10)}`
+    .replace(/[\s\\\/:*?"<>|]+/g,"_");
+
+const newSheetDoc = () => new window.jspdf.jsPDF({ orientation:"portrait", unit:"mm", format:"a4" });
+
+async function exportDetailPDF(r, questions, companyName, logoUrl) {
+  if (!r) return;
+  const logo = await loadLogoForPdf(logoUrl);
+  const doc = newSheetDoc();
+  drawResponseSheet(doc, r, questions, companyName, logo);
+  doc.save(responseFileName(r)+".pdf");
+}
+
+// One PDF, each response starting on its own page
+async function exportSheetsCombinedPDF(rows, questions, companyName, logoUrl) {
+  if (!rows.length) { alert("No responses to export."); return; }
+  const logo = await loadLogoForPdf(logoUrl);
+  const doc = newSheetDoc();
+  rows.forEach((r,i)=>{
+    if (i>0) doc.addPage();
+    drawResponseSheet(doc, r, questions, companyName, logo);
+  });
+  doc.save(`Response_Sheets_${rows.length}_${new Date().toISOString().slice(0,10)}.pdf`);
+}
+
+// A separate PDF per response, bundled into one ZIP
+async function exportSheetsZip(rows, questions, companyName, logoUrl) {
+  if (!rows.length) { alert("No responses to export."); return; }
+  if (!window.JSZip) { alert("The ZIP library could not be loaded. Check your connection, or export as one PDF instead."); return; }
+  const logo = await loadLogoForPdf(logoUrl);
+  const zip = new window.JSZip();
+  rows.forEach((r,i)=>{
+    const doc = newSheetDoc();
+    drawResponseSheet(doc, r, questions, companyName, logo);
+    // Number prefix keeps names unique and in table order
+    const no = String(i+1).padStart(String(rows.length).length,"0");
+    zip.file(`${no}_${responseFileName(r)}.pdf`, doc.output("arraybuffer"));
+  });
+  const url = URL.createObjectURL(await zip.generateAsync({ type:"blob" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `Response_Sheets_${new Date().toISOString().slice(0,10)}.zip`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url), 1000);
 }
 
 /* ── Dashboard ── */
@@ -4969,6 +5011,8 @@ function Dashboard({ responses, plants, questions, surveyUrl, companyName, logoU
   const [confirmDel,  setConfirmDel]  = useState(false);
   const [detailRow,   setDetailRow]   = useState(null);
   const [exporting,   setExporting]   = useState(false);
+  const [exportOpen,  setExportOpen]  = useState(false);
+  const [exportMode,  setExportMode]  = useState("summary"); // summary | combined | zip
   // Filters set by clicking on the charts
   const [deptPick,    setDeptPick]    = useState(null);   // rated department
   const [factorPick,  setFactorPick]  = useState(null);   // factor id
@@ -5073,12 +5117,20 @@ function Dashboard({ responses, plants, questions, surveyUrl, companyName, logoU
     setSelected(new Set()); setConfirmDel(false);
   };
 
-  const handleExport = () => {
+  // Selected rows if any, otherwise all filtered
+  const exportRows = selected.size>0 ? filtered.filter(r=>selected.has(r.id)) : filtered;
+  const handleExport = () => setExportOpen(true);
+  const runExport = () => {
+    setExportOpen(false);
     setExporting(true);
-    setTimeout(()=>{
-      // Export selected rows if any, otherwise export all filtered
-      const toExport = selected.size>0 ? filtered.filter(r=>selected.has(r.id)) : filtered;
-      exportDashboardPDF(toExport, questions, plants, plantFilter, overallAvg, recPct, recYes, qAvg, companyName, logoUrl, surveyUrl, deptFactorAvgs);
+    setTimeout(async ()=>{
+      try {
+        if (exportMode==="combined") await exportSheetsCombinedPDF(exportRows, questions, companyName, logoUrl);
+        else if (exportMode==="zip") await exportSheetsZip(exportRows, questions, companyName, logoUrl);
+        else await exportDashboardPDF(exportRows, questions, plants, plantFilter, overallAvg, recPct, recYes, qAvg, companyName, logoUrl, surveyUrl, deptFactorAvgs);
+      } catch (e) {
+        alert("Export failed: "+(e&&e.message?e.message:e));
+      }
       setExporting(false);
     }, 100);
   };
@@ -5418,6 +5470,29 @@ function Dashboard({ responses, plants, questions, surveyUrl, companyName, logoU
           <div className="modal-box" onClick={e=>e.stopPropagation()}>
             <p style={{marginBottom:16}}>Delete {selected.size} response{selected.size>1?"s":""}? This cannot be undone.</p>
             <div className="modal-acts"><button className="btn-sm" onClick={()=>setConfirmDel(false)}>Cancel</button><button className="btn-sm danger" onClick={doDelete}>Delete</button></div>
+          </div>
+        </div>
+      )}
+      {exportOpen && (
+        <div className="modal-overlay" onClick={()=>setExportOpen(false)}>
+          <div className="modal-box" role="dialog" aria-label="Export options" onClick={e=>e.stopPropagation()}>
+            <p style={{fontWeight:700,color:"#1B3A6B",marginBottom:4}}>Export {exportRows.length} response{exportRows.length===1?"":"s"}</p>
+            <p className="muted" style={{fontSize:12,marginBottom:12}}>{selected.size>0?"Selected rows only":"All rows matching the current filters"}</p>
+            {[
+              ["summary",  "Summary report",                   "Charts, averages and response table in one PDF"],
+              ["combined", "Individual sheets, one PDF",       "Full detail for each response, each starting on a new page"],
+              ["zip",      "Individual sheets, separate PDFs", "One PDF per response, downloaded as a ZIP file"],
+            ].map(([mode,label,hint])=>(
+              <label key={mode} style={{display:"flex",gap:10,alignItems:"flex-start",padding:"10px 12px",marginBottom:8,borderRadius:8,cursor:"pointer",
+                border:"1px solid "+(exportMode===mode?"#1B3A6B":"#D0CBBD"),background:exportMode===mode?"#E8EEF7":"#fff"}}>
+                <input type="radio" name="exportMode" checked={exportMode===mode} onChange={()=>setExportMode(mode)} style={{marginTop:3}}/>
+                <span>
+                  <span style={{display:"block",fontSize:13,fontWeight:600}}>{label}</span>
+                  <span style={{display:"block",fontSize:12,color:"#777"}}>{hint}</span>
+                </span>
+              </label>
+            ))}
+            <div className="modal-acts"><button className="btn-sm" onClick={()=>setExportOpen(false)}>Cancel</button><button className="btn-export" onClick={runExport}>Export</button></div>
           </div>
         </div>
       )}
