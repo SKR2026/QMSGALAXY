@@ -19,9 +19,15 @@ export function initBell(go) {
       || '<div class="text-muted small text-center py-4">No notifications yet.</div>';
   };
   draw();
-  stop = onSnapshot(query(collection(db, 'userAlerts'), where('uid', '==', state.user.uid), orderBy('createdAt', 'desc'), limit(30)),
-    s => { rows = s.docs.map(d => ({ id: d.id, ...d.data() })); draw(); },
-    e => { console.warn('notifications', e); listEl.innerHTML = '<div class="text-muted small text-center py-4">Notifications are not available right now.</div>'; });
+  const mine = where('uid', '==', state.user.uid), ms = r => r.createdAt?.toMillis?.() ?? Date.now();
+  let unsub;
+  const listen = indexed => onSnapshot(query(collection(db, 'userAlerts'), mine, ...(indexed ? [orderBy('createdAt', 'desc'), limit(30)] : [])),
+    s => { rows = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => ms(b) - ms(a)).slice(0, 30); draw(); },
+    e => {
+      if (indexed && e.code === 'failed-precondition') { unsub = listen(false); return; }        // index not deployed (yet): sort in the browser instead
+      console.warn('notifications', e); listEl.innerHTML = '<div class="text-muted small text-center py-4">Notifications are not available right now.</div>';
+    });
+  const first = listen(true); unsub ||= first; stop = () => unsub();
   all.onclick = () => rows.filter(r => !r.read).forEach(markRead);
   listEl.onclick = e => {
     const r = rows.find(x => x.id === e.target.closest('[data-id]')?.dataset.id); if (!r) return;

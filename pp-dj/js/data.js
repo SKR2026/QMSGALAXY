@@ -88,7 +88,11 @@ export async function uploadFile(file, folder = 'misc', plantId) {
 /** Trusted backend operations (user mgmt, grading, completion, transfers) */
 export async function callFn(name, data = {}) {
   try { return (await httpsCallable(functions, name)(data)).data; }
-  catch (e) { throw new Error(e.message?.replace(/^.*?:\s*/, '') || 'Server error'); }
+  catch (e) {
+    // a function that is not deployed (or not public) is blocked by the browser and arrives only as "internal"
+    if (e.message === 'internal' && name !== 'getGmailConfig') throw new Error(`The server function "${name}" could not be reached or stopped with an error. Check that Cloud Functions are deployed (GitHub → Actions).`);
+    throw new Error(e.message?.replace(/^.*?:\s*/, '') || 'Server error');
+  }
 }
 
 // ---------- reference data ----------
