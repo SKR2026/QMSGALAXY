@@ -1,0 +1,601 @@
+// Firestore Security Rules
+// Target Firebase project: skr-learn
+// Deploy with: firebase use skr-learn && firebase deploy --only firestore:rules
+//
+// Applications covered:
+//   1. Cross-Learn (KPI / lesson-sharing platform)  — /users, /lessons, /plants, /settings, etc.
+//   2. HIRA                                         — /hira_* collections
+//   3. App Launcher                                 — /launcher_* collections
+//   4. Price Proposal (PP)                          — /pp_* collections
+
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ══════════════════════════════════════════════════════════════════════════
+    // CROSS-LEARN  (legacy app — shares root-level collections)
+    // Collections: users, lessons, plants, settings, auditLogs, counters,
+    //              bulkUploads, impactAreas, benefitTypes, categories, departments
+    // ══════════════════════════════════════════════════════════════════════════
+
+    function signedIn()   { return request.auth != null; }
+
+    function userExists() {
+      return signedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+    function role()       { return userDoc().data.role; }
+    function myPlant()    { return userDoc().data.plant; }
+
+    function isSuperAdmin() { return userExists() && role() in ['Super Admin', 'superadmin']; }
+    function isPlantAdmin() { return userExists() && role() in ['Plant Admin', 'plantadmin']; }
+    function canUseApp()    { return userExists(); }
+    function canSubmit() {
+      return userExists() &&
+        role() in ['Super Admin', 'superadmin', 'Plant Admin', 'plantadmin', 'Plant User', 'plant_user', 'user'];
+    }
+
+    // ── Cross-Learn validation helpers ────────────────────────────────────────
+    // True when the field is absent, or is a string no longer than max.
+    function clText(field, max) {
+      return request.resource.data.get(field, '') is string &&
+        request.resource.data.get(field, '').size() <= max;
+    }
+    function clOnlyChanged(fields) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
+    }
+    function clPlusOne(field) {
+      return clOnlyChanged([field]) &&
+        request.resource.data[field] == resource.data.get(field, 0) + 1;
+    }
+
+    // Anonymous lesson: must arrive unapproved, with zeroed statistics.
+    function clPublicLesson() {
+      let d = request.resource.data;
+      return request.auth == null
+        && d.keys().hasOnly(['lessonId', 'plant', 'dept', 'category', 'processArea',
+             'partName', 'partNo', 'projectName', 'customer', 'title', 'problem',
+             'rootCause', 'action', 'lesson', 'benefits', 'status', 'isPublicSubmission',
+             'publicSubmitterName', 'publicSubmitterEmail', 'locked', 'deleted',
+             'createdBy', 'createdByUid', 'adoptionCount', 'commentCount', 'ratingSum',
+             'ratingCount', 'avgRating', 'createdAt', 'beforePhoto', 'afterPhoto'])
+        && d.isPublicSubmission == true
+        && d.status == 'Pending Approval'
+        && d.deleted == false
+        && d.locked == false
+        && d.createdByUid == null
+        && d.adoptionCount == 0 && d.commentCount == 0
+        && d.ratingSum == 0 && d.ratingCount == 0 && d.avgRating == 0
+        && d.createdAt == request.time
+        && clText('lessonId', 40) && clText('plant', 100) && clText('dept', 100)
+        && clText('category', 100) && clText('processArea', 200)
+        && clText('partName', 200) && clText('partNo', 100)
+        && clText('projectName', 200) && clText('customer', 200)
+        && clText('title', 500) && clText('problem', 10000) && clText('rootCause', 10000)
+        && clText('action', 10000) && clText('lesson', 10000) && clText('benefits', 10000)
+        && clText('createdBy', 200) && clText('publicSubmitterName', 200)
+        && clText('publicSubmitterEmail', 200)
+        // optional photos, compressed by the app before saving
+        && clText('beforePhoto', 450000) && clText('afterPhoto', 450000);
+    }
+
+    function clAdoptionShape() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['plant', 'dept', 'adoptionType', 'processName', 'specificArea',
+             'partName', 'partNo', 'projectName', 'customer', 'leader', 'teamMembers',
+             'plannedDate', 'targetDate', 'status', 'actionPlan', 'createdBy',
+             'createdByUid', 'isPublicAdoption', 'verificationStatus', 'createdAt', 'updatedAt'])
+        && clText('plant', 100) && clText('dept', 100) && clText('adoptionType', 20)
+        && clText('processName', 200) && clText('specificArea', 200)
+        && clText('partName', 200) && clText('partNo', 100)
+        && clText('projectName', 200) && clText('customer', 200)
+        && clText('leader', 200) && clText('plannedDate', 20) && clText('targetDate', 20)
+        && clText('status', 50) && clText('actionPlan', 10000) && clText('createdBy', 200)
+        && d.get('teamMembers', []) is list && d.get('teamMembers', []).size() <= 50;
+    }
+
+    // Anonymous visitors (and signed-in users) may move only the rating totals,
+    // and only by one rating at a time.
+    function clRatingTotals() {
+      let d = request.resource.data;
+      let added = d.ratingCount - resource.data.get('ratingCount', 0);
+      let delta = d.ratingSum - resource.data.get('ratingSum', 0);
+      return clOnlyChanged(['ratingSum', 'ratingCount', 'avgRating'])
+        && resource.data.status == 'Published'
+        && d.ratingSum is int && d.ratingCount is int && d.avgRating is number
+        && d.avgRating >= 0 && d.avgRating <= 5
+        && ((added == 1 && delta >= 1 && delta <= 5) ||
+            (added == 0 && delta >= -4 && delta <= 4));
+    }
+
+    // ── users ─────────────────────────────────────────────────────────────────
+    match /users/{userId} {
+      allow read: if canUseApp();
+      allow create: if isSuperAdmin() ||
+        (isPlantAdmin() &&
+         request.resource.data.plant == myPlant() &&
+         request.resource.data.role in ['plant_user', 'viewer']);
+      allow update: if isSuperAdmin() ||
+        (isPlantAdmin() &&
+         resource.data.plant == myPlant() &&
+         request.resource.data.plant == myPlant() &&
+         request.resource.data.role in ['plant_user', 'viewer']);
+      allow delete: if isSuperAdmin();
+    }
+
+    // ── lessons ───────────────────────────────────────────────────────────────
+    match /lessons/{lessonId} {
+      allow read: if true;
+      // Signed-in users submit normally; unauthenticated users may submit a
+      // public lesson that is gated behind admin approval (Pending Approval).
+      allow create: if (canSubmit() && (isSuperAdmin() || request.resource.data.plant == myPlant()))
+        || clPublicLesson();
+
+      allow update: if isSuperAdmin()
+        // Owner edits an unlocked lesson
+        || (canSubmit() &&
+            resource.data.createdByUid == request.auth.uid &&
+            resource.data.locked != true &&
+            request.resource.data.createdByUid == resource.data.createdByUid &&
+            request.resource.data.plant == resource.data.plant &&
+            request.resource.data.deleted != true)
+        // Owner attaches photos just after submitting (lesson is already locked)
+        || (canSubmit() &&
+            resource.data.createdByUid == request.auth.uid &&
+            resource.data.get('beforePhoto', null) == null &&
+            resource.data.get('afterPhoto', null) == null &&
+            clOnlyChanged(['beforePhoto', 'afterPhoto']))
+        // Plant Admin decides on a public submission for their own plant
+        || (isPlantAdmin() &&
+            resource.data.plant == myPlant() &&
+            resource.data.status == 'Pending Approval' &&
+            request.resource.data.status in ['Published', 'Returned', 'Rejected'] &&
+            clOnlyChanged(['status', 'lessonId', 'locked', 'lockedAt', 'lockedBy',
+              'approvedBy', 'approvedByUid', 'approvedAt', 'returnNote', 'returnedBy',
+              'returnedAt', 'rejectionReason', 'rejectedBy', 'rejectedAt']))
+        // Counters that go up when someone comments or adopts
+        || (canSubmit() && (clPlusOne('commentCount') || clPlusOne('adoptionCount')))
+        || clRatingTotals();
+
+      allow delete: if isSuperAdmin();
+
+      match /adoptions/{adoptionId} {
+        allow read: if true;
+        allow create: if clAdoptionShape() && (
+          // Public request: always starts as pending
+          (request.auth == null &&
+           request.resource.data.isPublicAdoption == true &&
+           request.resource.data.verificationStatus == 'pending' &&
+           request.resource.data.createdByUid == null)
+          ||
+          (canSubmit() &&
+           request.resource.data.isPublicAdoption == false &&
+           request.resource.data.verificationStatus == 'verified' &&
+           request.resource.data.createdByUid == request.auth.uid)
+        );
+        allow update: if isSuperAdmin()
+          || (isPlantAdmin() &&
+              resource.data.plant == myPlant() &&
+              request.resource.data.plant == myPlant())
+          || (canSubmit() &&
+              resource.data.createdByUid == request.auth.uid &&
+              request.resource.data.diff(resource.data).affectedKeys()
+                .hasOnly(['status', 'plannedDate', 'targetDate', 'actionPlan',
+                          'leader', 'teamMembers', 'updatedAt']));
+        allow delete: if isSuperAdmin();
+      }
+
+      match /comments/{commentId} {
+        allow read: if canUseApp();
+        allow create: if canSubmit() && request.resource.data.createdByUid == request.auth.uid;
+        allow update: if canUseApp() &&
+          (resource.data.createdByUid == request.auth.uid || isSuperAdmin());
+        allow delete: if isSuperAdmin();
+      }
+
+      // ── ratings: any visitor can rate; one document per user or guest browser
+      match /ratings/{ratingId} {
+        allow read: if true;
+        allow create, update: if
+          ((signedIn() && ratingId == request.auth.uid) ||
+           (request.auth == null && ratingId.matches('guest_.*')))
+          && request.resource.data.keys().hasOnly(['rating', 'ratedBy', 'isGuest', 'ratedAt'])
+          && request.resource.data.rating is int
+          && request.resource.data.rating >= 1 && request.resource.data.rating <= 5
+          && clText('ratedBy', 200);
+        allow delete: if isSuperAdmin();
+      }
+    }
+
+    // collectionGroup reads — used for dashboard queries across all plants
+    match /{path=**}/adoptions/{adoptionId} {
+      allow read: if true;
+      allow write: if false;   // writes handled by the specific lessons/{id}/adoptions rule above
+    }
+
+    match /{path=**}/ratings/{ratingId} {
+      allow read: if true;
+      allow write: if false;   // writes handled by the specific lessons/{id}/ratings rule above
+    }
+
+    // ── auditLogs ─────────────────────────────────────────────────────────────
+    match /auditLogs/{logId} {
+      allow read: if isSuperAdmin();
+      allow create: if canUseApp();
+      allow update, delete: if false;
+    }
+
+    // ── counters ──────────────────────────────────────────────────────────────
+    // Lesson numbering: anyone allowed to submit may only add 1.
+    match /counters/{counterId} {
+      allow read: if canUseApp() || request.auth == null;
+      allow write: if isSuperAdmin();
+      allow create: if
+        ((canSubmit() && counterId.matches('lessons_[0-9]+')) ||
+         (request.auth == null && counterId.matches('pub_lessons_[0-9]+')))
+        && request.resource.data.keys().hasOnly(['count'])
+        && request.resource.data.count == 1;
+      allow update: if
+        ((canSubmit() && counterId.matches('lessons_[0-9]+')) ||
+         (request.auth == null && counterId.matches('pub_lessons_[0-9]+')))
+        && clPlusOne('count');
+    }
+
+    // ── plants ────────────────────────────────────────────────────────────────
+    match /plants/{plantId} {
+      allow read: if canUseApp();
+      allow create, update, delete: if isSuperAdmin();
+    }
+
+    // ── settings ──────────────────────────────────────────────────────────────
+    // Covers: branding, branding_photo, license, and any future settings docs.
+    // branding_photo is a separate doc used for the login background image
+    // (kept separate to avoid the 1 MiB Firestore document size limit).
+    match /settings/{settingId} {
+      // 'notifications' holds the Gmail app password and 'digest' holds email
+      // addresses, so those two need a signed-in Cross-Learn user.
+      allow read: if !(settingId in ['notifications', 'digest']) || canUseApp();
+      allow create, update, delete: if isSuperAdmin();
+    }
+
+    // ── bulkUploads ───────────────────────────────────────────────────────────
+    match /bulkUploads/{uploadId} {
+      allow read, create: if isSuperAdmin();
+      allow update, delete: if false;
+    }
+
+    // ── master data ───────────────────────────────────────────────────────────
+    match /impactAreas/{id}  { allow read: if canUseApp(); allow write: if isSuperAdmin(); }
+    match /benefitTypes/{id} { allow read: if canUseApp(); allow write: if isSuperAdmin(); }
+    match /categories/{id}   { allow read: if canUseApp(); allow write: if isSuperAdmin(); }
+    match /departments/{id}  { allow read: if canUseApp(); allow write: if isSuperAdmin(); }
+
+
+    // ══════════════════════════════════════════════════════════════════════════
+    // HIRA APPLICATION  (/hira_* collections)
+    // ══════════════════════════════════════════════════════════════════════════
+
+    function hiraUserExists() {
+      return signedIn() &&
+        exists(/databases/$(database)/documents/hira_users/$(request.auth.uid));
+    }
+    function hiraUser()        { return get(/databases/$(database)/documents/hira_users/$(request.auth.uid)); }
+    function hiraRole()        { return hiraUser().data.role; }
+    function hiraSuperAdmin()  { return hiraUserExists() && hiraRole() == 'Super Admin'; }
+    function hiraCorporateEhs(){ return hiraUserExists() && hiraRole() == 'Corporate EHS'; }
+    function hiraPlantAdmin()  { return hiraUserExists() && hiraRole() == 'Plant Admin'; }
+    function hiraAdmin()       { return hiraSuperAdmin() || hiraCorporateEhs() || hiraPlantAdmin(); }
+    function hiraApprover()    { return hiraSuperAdmin() || hiraCorporateEhs(); }
+    function hiraHasPlant(plantId) {
+      return hiraUserExists() && (hiraAdmin() || plantId in hiraUser().data.plantIds);
+    }
+
+    // A user's own record may not carry an admin role or plant access.
+    function hiraSafeSelfCreate() {
+      return !(request.resource.data.get('role', '') in
+                 ['Super Admin', 'Corporate EHS', 'Plant Admin'])
+        && request.resource.data.get('plantIds', []).size() == 0;
+    }
+
+    match /hira_users/{userId} {
+      allow read:   if signedIn() && (request.auth.uid == userId || hiraAdmin());
+      allow create: if hiraAdmin() ||
+        (signedIn() && request.auth.uid == userId && hiraSafeSelfCreate());
+      allow update: if hiraAdmin() ||
+        (signedIn() && request.auth.uid == userId &&
+         !request.resource.data.diff(resource.data).affectedKeys()
+            .hasAny(['role', 'plantIds']));
+      allow delete: if hiraAdmin();
+    }
+
+    match /hira_plants/{plantId} {
+      allow read: if signedIn();
+      allow create, update, delete: if hiraAdmin();
+    }
+
+    match /hira_hiras/{hiraId} {
+      allow read:   if signedIn() && (hiraAdmin() || resource.data.createdBy == request.auth.uid || hiraHasPlant(resource.data.plantId));
+      allow create: if signedIn() && hiraHasPlant(request.resource.data.plantId) && request.resource.data.createdBy == request.auth.uid;
+      allow update: if signedIn() && hiraHasPlant(resource.data.plantId) && hiraHasPlant(request.resource.data.plantId) && request.resource.data.plantId == resource.data.plantId && (hiraAdmin() || resource.data.createdBy == request.auth.uid);
+      allow delete: if hiraAdmin();
+
+      match /approvals/{approvalId} {
+        allow read:           if signedIn() && (hiraAdmin() || get(/databases/$(database)/documents/hira_hiras/$(hiraId)).data.createdBy == request.auth.uid);
+        allow create:         if signedIn() && hiraApprover();
+        allow update, delete: if false;
+      }
+    }
+
+    match /hira_actions/{actionId} {
+      allow read:   if signedIn() && (hiraAdmin() || resource.data.createdBy == request.auth.uid || hiraHasPlant(resource.data.plantId));
+      allow create: if signedIn() && hiraHasPlant(request.resource.data.plantId) && request.resource.data.createdBy == request.auth.uid;
+      allow update: if signedIn() && hiraHasPlant(resource.data.plantId) && hiraHasPlant(request.resource.data.plantId) && request.resource.data.plantId == resource.data.plantId && (hiraAdmin() || resource.data.createdBy == request.auth.uid);
+      allow delete: if hiraAdmin();
+    }
+
+    match /hira_notifications/{notifId} {
+      allow read:          if signedIn() && (resource.data.uid == request.auth.uid || hiraAdmin());
+      allow create:        if signedIn();
+      allow update, delete: if signedIn() && (resource.data.uid == request.auth.uid || hiraAdmin());
+    }
+
+    match /hira_auditLogs/{logId} {
+      allow read:           if hiraAdmin();
+      allow create:         if signedIn();
+      allow update, delete: if false;
+    }
+
+    match /hira_settings/{settingId} {
+      allow read: if signedIn();
+      allow create, update, delete: if hiraSuperAdmin();
+    }
+
+    match /hira_emailLogs/{logId} {
+      allow read:           if hiraAdmin();
+      allow create:         if signedIn();
+      allow update, delete: if false;
+    }
+
+    match /eais_studies/{eaisId} {
+      allow read:   if signedIn() && (hiraAdmin() || resource.data.createdBy == request.auth.uid || hiraHasPlant(resource.data.plantId));
+      allow create: if signedIn() && hiraHasPlant(request.resource.data.plantId) && request.resource.data.createdBy == request.auth.uid;
+      allow update: if signedIn() && hiraHasPlant(resource.data.plantId) && hiraHasPlant(request.resource.data.plantId) && request.resource.data.plantId == resource.data.plantId && (hiraAdmin() || resource.data.createdBy == request.auth.uid);
+      allow delete: if hiraAdmin();
+    }
+
+    match /isms_studies/{ismsId} {
+      allow read:   if signedIn() && (hiraAdmin() || resource.data.createdBy == request.auth.uid || hiraHasPlant(resource.data.plantId));
+      allow create: if signedIn() && hiraHasPlant(request.resource.data.plantId) && request.resource.data.createdBy == request.auth.uid;
+      allow update: if signedIn() && hiraHasPlant(resource.data.plantId) && hiraHasPlant(request.resource.data.plantId) && request.resource.data.plantId == resource.data.plantId && (hiraAdmin() || resource.data.createdBy == request.auth.uid);
+      allow delete: if hiraAdmin();
+    }
+
+    match /enms_studies/{enmsId} {
+      allow read:   if signedIn() && (hiraAdmin() || resource.data.createdBy == request.auth.uid || hiraHasPlant(resource.data.plantId));
+      allow create: if signedIn() && hiraHasPlant(request.resource.data.plantId) && request.resource.data.createdBy == request.auth.uid;
+      allow update: if signedIn() && hiraHasPlant(resource.data.plantId) && hiraHasPlant(request.resource.data.plantId) && request.resource.data.plantId == resource.data.plantId && (hiraAdmin() || resource.data.createdBy == request.auth.uid);
+      allow delete: if hiraAdmin();
+    }
+
+    match /hira_licenses/{licId} {
+      allow read: if signedIn();
+      allow write: if hiraSuperAdmin();
+    }
+
+    match /hira_dev_config/{docId} {
+      allow read, write: if hiraSuperAdmin();
+    }
+
+
+    // ══════════════════════════════════════════════════════════════════════════
+    // APP LAUNCHER  (/launcher_* collections)
+    // ══════════════════════════════════════════════════════════════════════════
+
+    match /launcher_settings/{docId} {
+      allow read: if true;
+      allow create, update: if true;
+      allow delete: if false;
+    }
+
+    match /launcher_apps/{appId} {
+      allow read: if true;
+      allow create, update, delete: if true;
+    }
+
+    match /launcher_users/{email} {
+      allow read: if true;
+      allow create, update: if true;
+      allow delete: if true;
+    }
+
+
+    // ══════════════════════════════════════════════════════════════════════════
+    // PRICE PROPOSAL APP  (/pp_* collections)
+    // ══════════════════════════════════════════════════════════════════════════
+
+    function ppRole()     { return request.auth.token.get('ppRole', ''); }
+    function ppPlantIds() { return request.auth.token.get('ppPlantIds', []); }
+
+    function ppUserDoc() {
+      return get(/databases/$(database)/documents/pp_users/$(request.auth.uid));
+    }
+    function ppUserExists() {
+      return signedIn() &&
+        exists(/databases/$(database)/documents/pp_users/$(request.auth.uid));
+    }
+    function ppRoleResolved() {
+      return ppRole() != '' ? ppRole() : ppUserDoc().data.role;
+    }
+    function ppIsSuper() {
+      return signedIn() && ppUserExists() && ppUserDoc().data.role == 'Super Admin';
+    }
+    function ppKnownRoles() {
+      return ['Super Admin', 'Plant Admin', 'Proposal Creator', 'Approver',
+              'Creator & Approver', 'Accounts', 'Viewer'];
+    }
+    // A record without a recognised role does not count as registered.
+    function ppRegistered() {
+      return signedIn() && (ppRole() != '' ||
+        (ppUserExists() && ppUserDoc().data.get('role', '') in ppKnownRoles()));
+    }
+    function ppIsAdmin() {
+      return signedIn() && ppRoleResolved() in ['Super Admin', 'Plant Admin'];
+    }
+    function ppCanCreate() {
+      return signedIn() && ppRoleResolved() in [
+        'Super Admin', 'Plant Admin', 'Proposal Creator', 'Creator & Approver'
+      ];
+    }
+    function ppCanApprove() {
+      return signedIn() && ppRoleResolved() in [
+        'Super Admin', 'Plant Admin', 'Approver', 'Creator & Approver'
+      ];
+    }
+    function ppIsAccounts() {
+      return signedIn() && ppRoleResolved() == 'Accounts';
+    }
+    function ppIsViewer() {
+      return signedIn() && ppRoleResolved() == 'Viewer';
+    }
+    function ppHasPlant(plantId) {
+      return ppIsSuper() || (signedIn() && plantId in ppPlantIds());
+    }
+
+    // Only a Super Admin may create or change a Super Admin record.
+    function ppNotSuperTarget() {
+      return request.resource.data.get('role', '') != 'Super Admin';
+    }
+
+    match /pp_users/{uid} {
+      allow read: if signedIn();
+      allow create: if (signedIn() && request.auth.uid == uid &&
+         !(request.resource.data.get('role', '') in ppKnownRoles()) &&
+         request.resource.data.get('plantIds', []).size() == 0) ||
+        ppIsSuper() || (ppIsAdmin() && ppNotSuperTarget());
+      allow update: if (signedIn() && request.auth.uid == uid &&
+         !request.resource.data.diff(resource.data).affectedKeys()
+            .hasAny(['role', 'plantIds'])) ||
+        ppIsSuper() ||
+        (ppIsAdmin() && resource.data.get('role', '') != 'Super Admin' && ppNotSuperTarget());
+      allow delete: if ppIsSuper();
+    }
+
+    match /pp_plants/{plantId} {
+      allow read: if signedIn() && ppRegistered();
+      allow create, update, delete: if ppIsAdmin();
+    }
+
+    match /pp_licenses/{licId} {
+      allow read: if signedIn() && ppRegistered();
+      allow create, update, delete: if ppIsSuper();
+    }
+
+    match /pp_counters/{counterId} {
+      allow read, write: if signedIn() && ppRegistered();
+    }
+
+    match /pp_proposals/{proposalId} {
+      allow read: if signedIn() && ppRegistered() && (
+        ppIsAdmin() ||
+        resource.data.createdBy == request.auth.uid ||
+        resource.data.currentApproverId == request.auth.uid ||
+        resource.data.rejectedBy == request.auth.uid ||
+        resource.data.returnedBy == request.auth.uid ||
+        (resource.data.approverIds is list &&
+         request.auth.uid in resource.data.approverIds) ||
+        (ppIsAccounts() && resource.data.status == 'Approved') ||
+        (ppIsViewer()   && resource.data.status == 'Approved')
+      );
+      allow create: if ppCanCreate() &&
+        ppRegistered() &&
+        request.resource.data.createdBy == request.auth.uid;
+      allow update: if signedIn() && ppRegistered() && (
+        ppIsAdmin() ||
+        (ppCanApprove() && resource.data.currentApproverId == request.auth.uid) ||
+        (ppCanCreate()  && resource.data.createdBy == request.auth.uid &&
+         resource.data.status in ['Draft', 'Returned']) ||
+        (ppIsAccounts() &&
+         resource.data.status == 'Approved' &&
+         request.resource.data.diff(resource.data).affectedKeys()
+           .hasOnly(['accountsAck', 'updatedAt']))
+      );
+      allow delete: if ppIsSuper();
+
+      match /approvalHistory/{entryId} {
+        allow read: if signedIn() && ppRegistered();
+        allow create: if signedIn() && ppCanApprove();
+        allow update, delete: if false;
+      }
+    }
+
+    match /pp_settings/{docId} {
+      allow read: if signedIn() && ppRegistered();
+      allow create, update, delete: if ppIsAdmin();
+    }
+
+    match /pp_auditLogs/{logId} {
+      allow read: if ppIsAdmin();
+      allow create: if signedIn() && ppRegistered();
+      allow update, delete: if false;
+    }
+
+    match /pp_approvalMatrices/{matrixId} {
+      allow read: if signedIn() && ppRegistered();
+      allow create, update, delete: if ppIsSuper();
+    }
+
+    match /pp_notifications/{notifId} {
+      allow read: if signedIn() && ppRegistered() &&
+        (resource.data.userId == request.auth.uid || ppIsAdmin());
+      allow create: if signedIn() && ppRegistered();
+      allow update: if signedIn() && ppRegistered() &&
+        (resource.data.userId == request.auth.uid || ppIsAdmin());
+      allow delete: if ppIsAdmin();
+    }
+
+    match /pp_emailTemplates/{templateId} {
+      allow read: if signedIn() && ppRegistered();
+      allow create, update, delete: if ppIsAdmin();
+    }
+
+    match /pp_emailLogs/{logId} {
+      allow read: if ppIsSuper();
+      allow create: if signedIn() && ppRegistered();
+      allow update, delete: if false;
+    }
+
+    match /pp_userActions/{userId} {
+      allow read, write: if signedIn() && request.auth.uid == userId;
+      allow delete: if ppIsSuper();
+      match /actions/{actionId} {
+        allow read, write: if signedIn() && request.auth.uid == userId;
+        allow delete: if ppIsSuper();
+      }
+    }
+
+    match /pp_digestLogs/{logId} {
+      allow read: if ppIsSuper();
+      allow write: if false;
+    }
+
+    match /pp_magicLinks/{linkId} {
+      // Holds one-click approval tokens. Cloud Functions read and write these with
+      // the Admin SDK, which skips rules, so the browser needs no access to them.
+      // Super Admin keeps read and delete for System Reset.
+      allow read, delete: if ppIsSuper();
+      allow create, update: if false;
+    }
+
+
+    // ══════════════════════════════════════════════════════════════════════════
+    // DEFAULT DENY — must remain last
+    // ══════════════════════════════════════════════════════════════════════════
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+  }
+}

@@ -8,7 +8,7 @@
 const { onDocumentWritten } = require("firebase-functions/v2/firestore");
 const { onCall, HttpsError }  = require("firebase-functions/v2/https");
 const { initializeApp }       = require("firebase-admin/app");
-const { getFirestore, FieldValue } = require("firebase-admin/firestore");
+const { getFirestore, FieldValue, Timestamp } = require("firebase-admin/firestore");
 const { getAuth }             = require("firebase-admin/auth");
 const nodemailer              = require("nodemailer");
 
@@ -397,6 +397,48 @@ function subjectFor(type, data) {
   return map[type] || `Price Proposal ${data.proposalNumber}`;
 }
 
+// ── Approval-matrix rule selection (plant + category) ────────────────────────
+// Single source of truth — identical to getApplicableMatrixRules() in the web app.
+//  1. Keep rules for the proposal's plant (or "All Plants").
+//  2. Level by level: a rule for the proposal's category replaces the
+//     "All Categories" rule(s) at that level; other levels keep their
+//     "All Categories" rules.
+function normCat(c) { return String(c || "").trim().toLowerCase(); }
+function ruleMatchesPlant(r, p) {
+  const ids = Array.isArray(r.plantIds) && r.plantIds.length ? r.plantIds : (r.plantId ? [r.plantId] : []);
+  return !ids.length || !p?.plantId || ids.includes(p.plantId);
+}
+// Categories a rule applies to: [] = All Categories. Supports the new
+// `categories` array and the legacy single `category` field.
+function ruleCategories(r) {
+  const list = Array.isArray(r?.categories) && r.categories.length ? r.categories : (r?.category ? [r.category] : []);
+  return list.map(c => String(c || "").trim()).filter(Boolean);
+}
+function getApplicableMatrixRules(rules, p) {
+  // Per-level selection: at EACH level, rules for the proposal's category
+  // replace the "All Categories" rules of that level. Levels that have no
+  // rule for this category keep their "All Categories" rules, so the chain
+  // continues upward (e.g. BOM L2 limit exceeded → All-Categories L3).
+  const plantRules = (rules || []).filter(r => ruleMatchesPlant(r, p));
+  const pc = normCat(p?.category);
+  const byLevel = new Map();
+  plantRules.forEach(r => {
+    const lvl = Number(r.level) || 0;
+    if (!byLevel.has(lvl)) byLevel.set(lvl, []);
+    byLevel.get(lvl).push(r);
+  });
+  const out = [];
+  for (const list of byLevel.values()) {
+    const specific = pc ? list.filter(r => ruleCategories(r).some(c => normCat(c) === pc)) : [];
+    out.push(...(specific.length ? specific : list.filter(r => !ruleCategories(r).length)));
+  }
+  return out;
+}
+async function loadApplicableRules(proposal) {
+  const snap = await db.collection("pp_approvalMatrices").get();
+  return getApplicableMatrixRules(snap.docs.map(d => ({ id: d.id, ...d.data() })), proposal);
+}
+
 // ── DB helpers ────────────────────────────────────────────────────────────────
 
 
@@ -406,8 +448,8 @@ async function getCreatorLevel(proposal) {
   const cEmail = String(proposal.createdByEmail || "").trim().toLowerCase();
 
   // Resolve each rule's approverId to an email from pp_users for robust matching
-  const resolved = await Promise.all(snap.docs.map(async d => {
-    const r = d.data();
+  const chainRules = getApplicableMatrixRules(snap.docs.map(d => ({ id: d.id, ...d.data() })), proposal);
+  const resolved = await Promise.all(chainRules.map(async r => {
     let rEmail = String(r.approverEmail || "").trim().toLowerCase();
     const rId   = String(r.approverId   || "").trim();
     if (!rEmail && rId) {
@@ -449,9 +491,7 @@ async function findApprover(proposal, level = 1, creatorId = null) {
   const requestedLevel = asNumber(level) || 1;
 
   const snap = await db.collection("pp_approvalMatrices").get();
-  const rules = snap.docs.map(d => ({ id: d.id, ...d.data() }))
-    .filter(r => { const ids = Array.isArray(r.plantIds) && r.plantIds.length ? r.plantIds : (r.plantId ? [r.plantId] : []); return !ids.length || ids.includes(proposal.plantId); })
-    .filter(r => !r.category || r.category === proposal.category)
+  const rules = getApplicableMatrixRules(snap.docs.map(d => ({ id: d.id, ...d.data() })), proposal)
     .filter(r => asNumber(r.level) === requestedLevel)
     .sort((a, b) => {
       const orderDiff = asNumber(a.order) - asNumber(b.order);
@@ -653,10 +693,7 @@ async function getMaxApprovalLevel() {
 async function getProposalMaxLevel(proposal) {
   const snap   = await db.collection("pp_approvalMatrices").get();
   const amount = resolveAnnualImpact(proposal);
-  const rules  = snap.docs
-    .map(d => ({ id: d.id, ...d.data() }))
-    .filter(r => { const ids = Array.isArray(r.plantIds) && r.plantIds.length ? r.plantIds : (r.plantId ? [r.plantId] : []); return !ids.length || ids.includes(proposal.plantId); })
-    .filter(r => !r.category || r.category === proposal.category);
+  const rules  = getApplicableMatrixRules(snap.docs.map(d => ({ id: d.id, ...d.data() })), proposal);
   const levels = [...new Set(rules.map(r => asNumber(r.level)).filter(Boolean))].sort((a,b) => a-b);
   for (const lvl of levels) {
     const covered = rules.filter(r => asNumber(r.level) === lvl)
@@ -671,10 +708,7 @@ async function getProposalMaxLevel(proposal) {
 async function isRecommendationLevel(proposal, level) {
   const snap   = await db.collection("pp_approvalMatrices").get();
   const amount = resolveAnnualImpact(proposal);
-  const rulesAtLevel = snap.docs
-    .map(d => ({ id: d.id, ...d.data() }))
-    .filter(r => { const ids = Array.isArray(r.plantIds) && r.plantIds.length ? r.plantIds : (r.plantId ? [r.plantId] : []); return !ids.length || ids.includes(proposal.plantId); })
-    .filter(r => !r.category || r.category === proposal.category)
+  const rulesAtLevel = getApplicableMatrixRules(snap.docs.map(d => ({ id: d.id, ...d.data() })), proposal)
     .filter(r => asNumber(r.level) === asNumber(level));
   if (!rulesAtLevel.length) return false;
   const covered = rulesAtLevel.some(r => { const max = (r.maxValue == null || r.maxValue === "") ? Infinity : asNumber(r.maxValue); return amount <= max; });
@@ -729,6 +763,30 @@ async function generateProposalNumber(plantCode) {
   return `${prefix}${String(seqNum).padStart(4, "0")}`;
 }
 
+// ── Capital Equipment (Maintenance Review) emails ─────────────────────────────
+// No One-Click Approve link here: the review sheet must be filled in the app.
+async function sendMaintenanceEmail({ proposalId, p, to, name, type, title, subtitle, comment, inApp }) {
+  if (!to) { console.warn("[maintenanceEmail] no recipient:", proposalId, title); return; }
+  const esc = v => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const num     = p.proposalNumber || proposalId;
+  const subject = `${title}: ${num}`;
+  const link    = `${APP_URL}?v=${Date.now()}&proposal=${encodeURIComponent(proposalId)}`;
+  try {
+    const html = emailHTML({
+      type, title, subtitle, recipientName: esc(name || "User"),
+      proposalNumber: esc(num), plant: esc(p.plantName || p.plant), partyName: esc(p.partyName || p.customer),
+      amount: asNumber(p.proposedPrice ?? p.newPrice),
+      submissionDate: p.submittedAt ? dateText(p.submittedAt) : "—",
+      comment: esc(comment), proposalLink: link,
+    });
+    await sendMail({ to, subject, html, text: `Dear ${name || "User"},\n\n${subtitle}\nProposal: ${num}\n${comment ? `Comment: ${comment}\n` : ""}\nView: ${link}` });
+    await logEmail({ proposalId, to, type, subject, status: "sent" });
+  } catch (e) {
+    console.error("[maintenanceEmail] failed:", e.message);
+    try { await logEmail({ proposalId, to, type, subject, status: "failed", error: e.message }); } catch (_) {}
+  }
+}
+
 // ── onProposalWritten ─────────────────────────────────────────────────────────
 
 exports.onProposalWritten = onDocumentWritten(
@@ -742,8 +800,32 @@ exports.onProposalWritten = onDocumentWritten(
     const oldStatus = before?.status || "";
     const newStatus = after.status   || "";
 
+    // Capital Equipment: submitted (or resubmitted) to the Maintenance Head
+    if (newStatus === "Maintenance Review") {
+      if (oldStatus !== newStatus) {
+        await sendMaintenanceEmail({ proposalId: event.params.proposalId, p: after,
+          to: after.currentApproverEmail, name: after.currentApproverName, type: "submission",
+          title: "Capital Equipment Review Required",
+          subtitle: "Please complete the review sheet in the app." });
+      }
+      return;
+    }
+
+    // Capital Equipment: review finished, so inform the proposal creator
+    if (oldStatus === "Maintenance Review" && (newStatus === "Pending Approval" || newStatus === "Returned")) {
+      const returned = newStatus === "Returned";
+      await sendMaintenanceEmail({ proposalId: event.params.proposalId, p: after,
+        to: after.createdByEmail, name: after.createdByName, type: returned ? "return" : "recommendation",
+        title: returned ? "Returned by Maintenance Head" : "Maintenance Review Completed",
+        subtitle: returned ? "Please correct the proposal and submit it again." : `Forwarded to ${after.currentApproverName || "the approver"} for approval.`,
+        comment: returned ? after.returnComment : "" });
+      if (returned) return;
+      // Pending Approval continues below, which emails the Level approver
+    }
+
     const transitions = [
       ["", "Pending Approval"], ["Draft", "Pending Approval"], ["Returned", "Pending Approval"],
+      ["Maintenance Review", "Pending Approval"],
       // Pending Recommendation: intermediate levels (recommenders) before the final approver
       ["", "Pending Recommendation"], ["Draft", "Pending Recommendation"],
       ["Returned", "Pending Recommendation"],
@@ -1066,8 +1148,10 @@ exports.submitProposal = onCall(
     // This ensures Zoho (L2) proposals go DIRECTLY to Galaxy (L3), never to L1.
     // ──────────────────────────────────────────────────────────────────────────
 
+    // Only the rules of this proposal's chain (plant + category) take part in routing.
+    const _chainRules = getApplicableMatrixRules(_mSnap.docs.map(d => ({ id: d.id, ...d.data() })), proposalForApprover);
     const _allLevels = [...new Set(
-      _mSnap.docs.map(d => Number(d.data().level) || 0).filter(Boolean)
+      _chainRules.map(r => Number(r.level) || 0).filter(Boolean)
     )].sort((a, b) => a - b);
 
     // Detect creator's own matrix level (0 if not in matrix)
@@ -1077,7 +1161,7 @@ exports.submitProposal = onCall(
     const _proposalAmount = resolveAnnualImpact(proposalForApprover);
     let _maxLevel = _allLevels[_allLevels.length - 1] || 1;
     for (const _lvl of _allLevels) {
-      const _rules = _mSnap.docs.map(d => d.data()).filter(r => asNumber(r.level) === _lvl);
+      const _rules = _chainRules.filter(r => asNumber(r.level) === _lvl);
       const _covered = _rules.some(r => { const m = (r.maxValue == null || r.maxValue === "") ? Infinity : asNumber(r.maxValue); return _proposalAmount <= m; });
       if (_covered) { _maxLevel = _lvl; break; }
     }
@@ -1086,7 +1170,7 @@ exports.submitProposal = onCall(
     // If creator is not in the matrix (cLevel=0), start from L1.
     const _startFrom = Math.max(_cLevel + 1, 1);
 
-    console.log(`[submitProposal] uid=${uid} email=${_cEmail} cLevel=${_cLevel} amount=${_proposalAmount} maxLevel=${_maxLevel} startFrom=L${_startFrom}`);
+    console.log(`[submitProposal] plant=${proposalForApprover.plantId} category=${proposalForApprover.category} chainRules=${_chainRules.length} uid=${uid} email=${_cEmail} cLevel=${_cLevel} amount=${_proposalAmount} maxLevel=${_maxLevel} startFrom=L${_startFrom}`);
 
     let approver   = null;
     let startLevel = null;
@@ -1103,10 +1187,9 @@ exports.submitProposal = onCall(
     }
 
     if (!approver || !approver.email) {
-      const debugRules = _mSnap.docs.map(d => {
-        const r = d.data();
-        return `L${r.level}:${r.approverEmail||r.approverId}`;
-      }).join(' | ');
+      const debugRules = (_chainRules.length ? _chainRules : []).map(r =>
+        `L${r.level}:${r.approverEmail||r.approverId}`
+      ).join(' | ') || `none for plant "${proposalForApprover.plantId}" / category "${proposalForApprover.category || ""}"`;
       console.error(`[submitProposal] No approver found. uid=${uid} email=${_cEmail}. Matrix: ${debugRules}`);
       throw new HttpsError(
         "failed-precondition",
@@ -1206,7 +1289,9 @@ exports.processApproval = onCall(
     const approvalEntry = {
       level: currentLevel, approverId: uid,
       approverName: user?.name || "",
+      approverEmail: user?.email || request.auth.token?.email || "",
       action: actionLabel,
+      timestamp: Timestamp.now(),   // serverTimestamp() is not allowed inside arrayUnion
       actionAt: currentISTText(),
       approvedAt: currentISTText(),  // kept for backward compat
       comment: comment || ""
@@ -1253,13 +1338,10 @@ exports.processApproval = onCall(
       // Find the next level above currentLevel that has a non-creator approver.
       // Also skip levels at or below the creator's own matrix level.
       const creatorLevel = await getCreatorLevel(proposal);
-      const matrixSnap   = await db.collection("pp_approvalMatrices").get();
+      const chainRules   = await loadApplicableRules(proposal);
       const allLevelsAbove = [...new Set(
-        matrixSnap.docs
-          .map(d => ({ ...d.data(), id: d.id }))
+        chainRules
           .filter(r => asNumber(r.level) > currentLevel)
-          .filter(r => { const ids = Array.isArray(r.plantIds) && r.plantIds.length ? r.plantIds : (r.plantId ? [r.plantId] : []); return !ids.length || ids.includes(proposal.plantId); })
-          .filter(r => !r.category || r.category === proposal.category)
           .map(r => asNumber(r.level))
           .filter(Boolean)
       )].sort((a, b) => a - b);
@@ -1441,7 +1523,7 @@ exports.processRejection = onCall(
     await db.collection("pp_proposals").doc(proposalId).update({
       status: "Rejected", rejectionReason: comment || "", lastApprovalComment: comment || "",
       rejectedBy: uid, rejectedByName: user?.name || "", rejectedAt: FieldValue.serverTimestamp(),
-      approvalHistory: FieldValue.arrayUnion({ level, approverId:uid, approverName:user?.name||"", action:"Rejected", comment:comment||"", actionAt }),
+      approvalHistory: FieldValue.arrayUnion({ level, approverId:uid, approverName:user?.name||"", approverEmail:user?.email||request.auth.token?.email||"", action:"Rejected", comment:comment||"", actionAt, timestamp:Timestamp.now() }),
       approverIds: FieldValue.arrayUnion(uid),
       updatedAt: FieldValue.serverTimestamp()
     });
@@ -1470,7 +1552,7 @@ exports.processReturn = onCall(
     await db.collection("pp_proposals").doc(proposalId).update({
       status: "Returned", returnComment: comment || "", lastApprovalComment: comment || "",
       returnedBy: uid, returnedByName: user?.name||"", returnedAt: FieldValue.serverTimestamp(),
-      approvalHistory: FieldValue.arrayUnion({ level, approverId:uid, approverName:user?.name||"", action:"Returned", comment:comment||"", actionAt }),
+      approvalHistory: FieldValue.arrayUnion({ level, approverId:uid, approverName:user?.name||"", approverEmail:user?.email||request.auth.token?.email||"", action:"Returned", comment:comment||"", actionAt, timestamp:Timestamp.now() }),
       approverIds: FieldValue.arrayUnion(uid),
       updatedAt: FieldValue.serverTimestamp()
     });
@@ -1663,8 +1745,11 @@ exports.autoEscalateProposals = onSchedule(
     // Get approval matrix once
     const matrixSnap = await db.collection("pp_approvalMatrices").get();
     const allRules   = matrixSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-    const levels     = [...new Set(allRules.map(r => asNumber(r.level)).filter(Boolean))].sort((a,b)=>a-b);
-    const maxLevel   = levels.length ? Math.max(...levels) : 1;
+    // Highest level in THIS proposal's chain (plant + category)
+    const chainMaxLevel = (p) => {
+      const lv = getApplicableMatrixRules(allRules, p).map(r => asNumber(r.level)).filter(Boolean);
+      return lv.length ? Math.max(...lv) : 1;
+    };
 
     for (const doc of snap.docs) {
       const p   = doc.data();
@@ -1674,6 +1759,7 @@ exports.autoEscalateProposals = onSchedule(
         const currentApprover = p.currentApproverEmail || "—";
         const daysPending     = Math.floor((Date.now() - (p.updatedAt?.toMillis?.() || Date.now())) / 86400000);
 
+        const maxLevel       = chainMaxLevel(p);
         if (currentLevel >= maxLevel) {
           // Already at highest level — send reminder to current approver instead
           if (p.currentApproverEmail) {
@@ -1820,8 +1906,11 @@ exports.triggerEscalationManually = onCall(
 
     const matrixSnap = await db.collection("pp_approvalMatrices").get();
     const allRules   = matrixSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-    const levels     = [...new Set(allRules.map(r => asNumber(r.level)).filter(Boolean))].sort((a,b)=>a-b);
-    const maxLevel   = levels.length ? Math.max(...levels) : 1;
+    // Highest level in THIS proposal's chain (plant + category)
+    const chainMaxLevel = (p) => {
+      const lv = getApplicableMatrixRules(allRules, p).map(r => asNumber(r.level)).filter(Boolean);
+      return lv.length ? Math.max(...lv) : 1;
+    };
 
     let escalated = 0, reminded = 0;
 
@@ -1831,6 +1920,7 @@ exports.triggerEscalationManually = onCall(
       try {
         const currentLevel = asNumber(p.currentApprovalLevel) || 1;
         const daysPending  = Math.floor((Date.now() - (p.updatedAt?.toMillis?.() || Date.now())) / 86400000);
+        const maxLevel     = chainMaxLevel(p);
 
         if (currentLevel >= maxLevel) {
           // Send reminder
@@ -1986,11 +2076,12 @@ async function runDigest({ force = false } = {}) {
               ${p.currentPrice ? ((p.proposedPrice - p.currentPrice)/p.currentPrice*100).toFixed(1)+"%" : "—"}
             </td>
             <td style="padding:8px 10px;font-size:12px">${p.createdByName || "—"}</td>
+            <td style="padding:8px 10px;font-size:12px">${(Array.isArray(p.approvalHistory) ? [...p.approvalHistory].reverse().find(h => h.action === "Approved")?.approverName : null) || p.currentApproverName || "—"}</td>
             <td style="padding:8px 10px;font-size:12px">${p.approvedAt ? dateText(p.approvedAt) : "—"}</td>
             <td style="padding:8px 10px;font-size:12px">${ackStatus}</td>
           </tr>`;
         }).join("")
-      : `<tr><td colspan="10" style="padding:20px;text-align:center;color:#6b7280;font-size:13px">No proposals were approved during this period.</td></tr>`;
+      : `<tr><td colspan="11" style="padding:20px;text-align:center;color:#6b7280;font-size:13px">No proposals were approved during this period.</td></tr>`;
 
     const digestHtml = `<!DOCTYPE html>
 <html lang="en">
@@ -2045,6 +2136,7 @@ async function runDigest({ force = false } = {}) {
                   <th style="padding:9px 10px;color:#fff;font-size:11px;font-weight:700;text-align:right">Approved ₹</th>
                   <th style="padding:9px 10px;color:#fff;font-size:11px;font-weight:700;text-align:center">Change</th>
                   <th style="padding:9px 10px;color:#fff;font-size:11px;font-weight:700;text-align:left">Raised By</th>
+                  <th style="padding:9px 10px;color:#fff;font-size:11px;font-weight:700;text-align:left">Approved By</th>
                   <th style="padding:9px 10px;color:#fff;font-size:11px;font-weight:700;text-align:left">Approved On</th>
                   <th style="padding:9px 10px;color:#fff;font-size:11px;font-weight:700;text-align:left">ERP Ref / Accts Ack</th>
                 </tr>
@@ -2372,4 +2464,3 @@ exports.deleteAllLogs = onCall(
     return { success: true, deleted, collection: colName };
   }
 );
-
