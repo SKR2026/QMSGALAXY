@@ -1,0 +1,11 @@
+# Security notes
+- Firestore denies all direct client access; roles are checked in Cloud Functions on every call.
+- Server secrets are stored only as SHA-256 hashes; rotation keeps the old one for 7 days.
+- The browser public key is **not secret**. It only reads one app's license status. Origin checks stop other websites, not scripts that forge the header.
+- Browser enforcement is advisory; see the integration guide for server enforcement.
+- Rate limit: 300 requests/min per IP **per function instance** (max 10). It is not a global quota. Add Cloud Armor if you need one.
+- Enable MFA for Super Admin accounts in Firebase/Identity Platform (not built into this panel).
+- App Check is not enabled.
+- Email retries: up to 5 attempts with back-off. If a function dies after the mail server accepts a message but before it is recorded, one duplicate is possible.
+- Reports load the latest 2,000 history/email rows and the audit page 500. Add paging as data grows.
+- `npm audit` (25 Dec 2026): functions clean. The panel has 3 findings from ExcelJS's own dependencies (`unzipper`, `uuid`), used for Excel export only. Recheck before release.
