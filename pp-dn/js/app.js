@@ -2823,6 +2823,50 @@ async function saveDocument(isDraft) {
 // ═══════════════════════════════════════════════════════════════════════════
 // SEND NOTIFICATION (user button)
 // ═══════════════════════════════════════════════════════════════════════════
+/**
+ * Superadmin only: emails Corporate MR about the superadmin's own uploads that
+ * are still pending and not yet notified. Returns how many documents were
+ * included (0 = nothing new). Throws if no email could be sent.
+ */
+async function notifyMrOfOwnUploads() {
+  const mine = await getDocs(query(collection(db, "documents"), where("submittedBy", "==", currentUser.uid)));
+  const pending = mine.docs.map(x => ({ id: x.id, ...x.data() })).filter(d =>
+    !d.tag && d.submissionRefNo &&
+    ["submitted", "pending_with_mr", "under_process", "resubmitted"].includes(d.status) &&
+    // never notified, or re-uploaded since the last notification
+    (!d.mrNotifiedAt || (d.resubmittedAt?.toMillis?.() || 0) > (d.mrNotifiedAt.toMillis?.() || 0))
+  );
+  if (!pending.length) return 0;
+
+  const users = await getDocs(query(collection(db, "users"), where("role", "==", "corporate_mr")));
+  const emails = [...new Set(users.docs.map(u => u.data())
+    .filter(u => u.active !== false && u.email)
+    .map(u => u.email))];
+  if (!emails.length) throw new Error("No active Corporate MR user with an email was found.");
+
+  const cell = v => `<td style="border:1px solid #dee2e6;padding:6px 10px;">${escHtml(v || "-")}</td>`;
+  const rows = pending.map(d => `<tr>${cell(d.submissionRefNo)}${cell(d.documentTitle)}${cell(d.plantName)}${cell(d.departmentName)}</tr>`).join("");
+  const subject = `CDRTS: ${pending.length} document(s) awaiting your action`;
+  const html = `<div style="font-family:sans-serif;">
+    <p>Dear Corporate MR,</p>
+    <p>${escHtml(currentUserData?.displayName || currentUser.email)} has uploaded the following for your action:</p>
+    <table style="border-collapse:collapse;font-size:13px;">
+      <tr><th>Ref. No.</th><th>Title</th><th>Plant</th><th>Department</th></tr>
+      ${rows}
+    </table>
+    <p>Please sign in to CDRTS to process.</p>
+  </div>`;
+
+  const sendMail = httpsCallable(functions, "sendTestEmail");
+  const results = await Promise.allSettled(emails.map(to => sendMail({ to, subject, html })));
+  if (results.every(r => r.status === "rejected")) throw results[0].reason;
+  if (results.some(r => r.status === "rejected")) console.error("Some Corporate MR emails failed:", results);
+
+  // Remember what was sent, so the next click does not repeat it
+  await Promise.all(pending.map(d => updateDoc(doc(db, "documents", d.id), { mrNotifiedAt: serverTimestamp() })));
+  return pending.length;
+}
+
 let _sendNotifInitialized = false;
 function setupSendNotification() {
   if (_sendNotifInitialized) return;
@@ -2844,6 +2888,16 @@ function setupSendNotification() {
 
     const notifFn = httpsCallable(functions, "sendUserNotification");
     try {
+      // Superadmin's own new uploads go to Corporate MR first
+      if (isSuperadmin()) {
+        const sent = await notifyMrOfOwnUploads();
+        if (sent) {
+          showToast(`Notification sent to Corporate MR for ${sent} document(s).`, "success");
+          lastEl.textContent = `Last sent: ${nowIST()}`;
+          lastEl.classList.remove("d-none");
+          return;   // the finally block below restores the button
+        }
+      }
       const res = await notifFn();
       const isMR = currentUserData?.role === "corporate_mr" || currentUserData?.role === "superadmin";
       if (res.data.success) {
