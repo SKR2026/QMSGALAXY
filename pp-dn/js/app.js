@@ -2823,6 +2823,36 @@ async function saveDocument(isDraft) {
 // ═══════════════════════════════════════════════════════════════════════════
 // SEND NOTIFICATION (user button)
 // ═══════════════════════════════════════════════════════════════════════════
+/** Colour email layout, matching the system's "Pending Documents" email. */
+function pendingMailHtml(name, docs, appUrl) {
+  const th = v => `<th align="left" bgcolor="#1b3c60" style="background:#1b3c60;color:#ffffff;font-size:12px;text-transform:uppercase;padding:18px 12px;">${v}</th>`;
+  const td = v => `<td valign="top" style="border-bottom:1px solid #e2e8f0;color:#334155;font-size:14px;padding:18px 12px;">${v}</td>`;
+  const rows = docs.map(d => `<tr>${[d.submissionRefNo, d.documentTitle, d.categoryName, d.plantName, d.departmentName]
+    .map(v => td(escHtml(v || "-"))).join("")}${td(`<span style="background:#fef9c3;color:#92400e;font-size:12px;font-weight:bold;padding:4px 10px;text-transform:uppercase;">${escHtml(statusLabel(d.status))}</span>`)}</tr>`).join("");
+  const stripe = ["#f59e0b", "#ef4444", "#8b5cf6", "#2e86de"]
+    .map(c => `<td width="25%" height="3" bgcolor="${c}" style="background:${c};font-size:0;line-height:0;">&nbsp;</td>`).join("");
+
+  return `<div style="font-family:Arial,Helvetica,sans-serif;max-width:784px;margin:0 auto;background:#ffffff;">
+    <div style="background:#1b3c60;padding:0 36px 24px;">
+      <span style="display:inline-block;background:#2a5282;color:#ffffff;font-size:13px;font-weight:bold;padding:7px 14px;">CDRTS</span>
+      <h2 style="color:#ffffff;font-size:21px;margin:22px 0 8px;">Pending Documents &mdash; Action Required</h2>
+      <div style="color:#90cdf4;font-size:13px;">Corporate Document Registration &amp; Tracking System</div>
+    </div>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>${stripe}</tr></table>
+    <div style="padding:24px 36px;">
+      <p style="font-size:16px;color:#1e293b;">Dear <strong>${escHtml(name)}</strong>,</p>
+      <div style="background:#fffbeb;border-left:5px solid #f59e0b;color:#334155;font-size:14px;padding:30px 18px;">
+        You have <strong>${docs.length} document(s)</strong> pending your review and action in CDRTS.
+      </div>
+      <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+        <tr>${["Ref. No.", "Document Title", "Category", "Plant", "Department", "Status"].map(th).join("")}</tr>
+        ${rows}
+      </table>
+      <a href="${escHtml(appUrl)}" style="display:inline-block;background:#1b3c60;color:#ffffff;font-size:16px;font-weight:bold;text-decoration:none;padding:20px 32px;margin-top:4px;">Open CDRTS &rarr;</a>
+    </div>
+  </div>`;
+}
+
 /**
  * Superadmin only: emails Corporate MR about the superadmin's own uploads that
  * are still pending and not yet notified. Returns how many documents were
@@ -2839,26 +2869,18 @@ async function notifyMrOfOwnUploads() {
   if (!pending.length) return 0;
 
   const users = await getDocs(query(collection(db, "users"), where("role", "==", "corporate_mr")));
-  const emails = [...new Set(users.docs.map(u => u.data())
+  const recipients = [...new Map(users.docs.map(u => u.data())
     .filter(u => u.active !== false && u.email)
-    .map(u => u.email))];
-  if (!emails.length) throw new Error("No active Corporate MR user with an email was found.");
+    .map(u => [u.email, u])).values()];
+  if (!recipients.length) throw new Error("No active Corporate MR user with an email was found.");
 
-  const cell = v => `<td style="border:1px solid #dee2e6;padding:6px 10px;">${escHtml(v || "-")}</td>`;
-  const rows = pending.map(d => `<tr>${cell(d.submissionRefNo)}${cell(d.documentTitle)}${cell(d.plantName)}${cell(d.departmentName)}</tr>`).join("");
-  const subject = `CDRTS: ${pending.length} document(s) awaiting your action`;
-  const html = `<div style="font-family:sans-serif;">
-    <p>Dear Corporate MR,</p>
-    <p>${escHtml(currentUserData?.displayName || currentUser.email)} has uploaded the following for your action:</p>
-    <table style="border-collapse:collapse;font-size:13px;">
-      <tr><th>Ref. No.</th><th>Title</th><th>Plant</th><th>Department</th></tr>
-      ${rows}
-    </table>
-    <p>Please sign in to CDRTS to process.</p>
-  </div>`;
+  const settings = await getDoc(doc(db, "appSettings", "notifications")).catch(() => null);
+  const appUrl = settings?.data()?.appUrl || location.href.split("#")[0];
 
+  const subject = `CDRTS: ${pending.length} document(s) pending your action`;
   const sendMail = httpsCallable(functions, "sendTestEmail");
-  const results = await Promise.allSettled(emails.map(to => sendMail({ to, subject, html })));
+  const results = await Promise.allSettled(recipients.map(u =>
+    sendMail({ to: u.email, subject, html: pendingMailHtml(u.displayName || "Corporate MR", pending, appUrl) })));
   if (results.every(r => r.status === "rejected")) throw results[0].reason;
   if (results.some(r => r.status === "rejected")) console.error("Some Corporate MR emails failed:", results);
 
