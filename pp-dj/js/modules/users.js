@@ -52,6 +52,8 @@ export const usersBulk = reload => ({
 export async function render(root) {
   crudPage(root, {
     collection: 'users', title: 'Users', single: 'user', write: false, exportName: 'users',
+    delOne: u => callFn('manageUser', { action: 'delete', uid: u.id }), delShow: u => u.id !== state.user?.uid, delParallel: 3,
+    delWarning: 'Their sign-in is removed. Employee records, training history and results are kept.',
     columns: [{ key: 'name', label: 'Name' }, { key: 'email', label: 'Email' }, { label: 'Role', render: r => esc(ROLES[r.role] || r.role), exp: r => ROLES[r.role] },
       { label: 'Plant', render: r => esc(r.plantId ? plantName(r.plantId) : '—'), exp: r => plantName(r.plantId) }, { key: 'departmentId', label: 'Dept', lookup: 'departments' }, { label: 'Employee code', render: r => esc(codeOf(r)), exp: r => codeOf(r) },
       { label: 'Status', render: r => badge(r.active ? 'Active' : 'Inactive'), exp: r => r.active ? 'Active' : 'Inactive' }],

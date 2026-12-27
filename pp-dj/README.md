@@ -258,6 +258,14 @@ The in-app PDF reader fetches files from Firebase Storage, so the bucket must al
 - Deploy: website files **and** `firebase deploy --only firestore:rules,storage`.
 
 
+## v2.22.0
+
+- **Delete selected** (Super Admin) is now on every screen with a delete button: Employees, Users, Master Settings lists, Assessments, Skills, Workstations, Theory topics, assessment records, Training Plans, Effectiveness, Manpower, Defects, Library, Existing and New Joiner training (not completed ones), and Training Needs (Withdraw selected). Audit trail, certificates and results have no delete.
+
+## v2.21.0
+
+- **Master Settings → Delete selected** (Super Admin): tick records, or **Select all** (everything matching the search / filters, on all pages), then delete together. Available on Departments, Sections, Designations, the category and frequency lists and Training Modules. Plants cannot be deleted here.
+
 ## v2.20.0
 
 - **Training Need Identification:** new **All departments** option (the default; a Department Head still sees only their own). Employees are searchable by code or name, topics by name, and the identified-needs list has a search box. A training plan made from needs of several departments has no department set.

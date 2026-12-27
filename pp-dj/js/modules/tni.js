@@ -5,6 +5,7 @@ import { list, save, batchWrite, remove } from '../data.js';
 import { $, esc, toast, badge, fmtDate, tableView, btn, spinner, openForm, confirmBox } from '../ui.js';
 import { today, addDays } from '../calc.js';
 import { bulkUpload, downloadTemplate } from '../bulk.js';
+import { multiDelete } from '../lib/multidel.js';
 
 const PRIO = ['High', 'Medium', 'Low'], TYPES = ['Internal', 'External'];
 const slug = t => String(t).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
@@ -149,12 +150,16 @@ export async function render(root) {
   function listing(pane, E, N) {
     const canPlan = ['superAdmin', 'plantAdmin'].includes(role()), rows = N.slice().sort((a, b) => (a.status === 'Identified' ? 0 : 1) - (b.status === 'Identified' ? 0 : 1) || (a.targetDate || '').localeCompare(b.targetDate || ''));
     pane.innerHTML = `<div class="d-flex align-items-center mb-2"><span class="me-auto text-muted small">${canPlan ? 'Plant Admin can turn identified needs into a training plan (Training Planning).' : 'The Plant Admin converts identified needs into the training plan.'}</span>${canPlan ? '<button class="btn btn-sm btn-primary" id="mk">Create training plan from topic…</button>' : ''}</div>
-      <input id="ns" class="form-control form-control-sm mb-2" placeholder="Search employee code, name, department or topic…" aria-label="Search identified needs"><div id="nt"></div>`;
-    const table = rows => tableView($('#nt', pane), { rows, pageSize: 20, empty: 'No training needs found.',
-      cols: [{ label: 'Employee', render: r => `${esc(r.employeeName)} <small class="text-muted">${esc(r.employeeCode)}</small>` }, { label: 'Department', render: r => esc(deptName(r)) }, { label: 'Topic', render: r => esc(r.topic) }, { label: 'Type', render: r => esc(r.trainingType) }, { label: 'Priority', render: r => badge(r.priority === 'High' ? 'Overdue' : r.priority === 'Medium' ? 'Due' : 'Pending') + ' ' + esc(r.priority) }, { label: 'Needed by', render: r => fmtDate(r.targetDate) }, { label: 'Reason', render: r => esc(r.reason) }, { label: 'Identified by', render: r => esc(r.identifiedByName) }, { label: 'Status', render: r => badge(r.status) }],
-      actions: r => write && r.status === 'Identified' ? btn('del', 'x-circle', 'Withdraw this need', 'outline-danger') : '', onAction: async (a, r) => { if (!(await confirmBox(`Withdraw the need "${r.topic}" for ${r.employeeName}?`))) return; await save('trainingNeeds', r.id, { status: 'Rejected' }, { label: r.topic }); toast('Withdrawn'); reload(); } });
-    table(rows);
-    $('#ns', pane).oninput = e => table(rows.filter(r => matches(`${r.employeeCode} ${r.employeeName} ${deptName(r)} ${r.topic}`, e.target.value)));
+      <input id="ns" class="form-control form-control-sm mb-2" placeholder="Search employee code, name, department or topic…" aria-label="Search identified needs"><div id="bd"></div><div id="nt"></div>`;
+    let shownRows = rows, view, multi = null;
+    const table = rows => (view = tableView($('#nt', pane), { rows, pageSize: 20, empty: 'No training needs found.',
+      cols: [...(multi ? [multi.column] : []), { label: 'Employee', render: r => `${esc(r.employeeName)} <small class="text-muted">${esc(r.employeeCode)}</small>` }, { label: 'Department', render: r => esc(deptName(r)) }, { label: 'Topic', render: r => esc(r.topic) }, { label: 'Type', render: r => esc(r.trainingType) }, { label: 'Priority', render: r => badge(r.priority === 'High' ? 'Overdue' : r.priority === 'Medium' ? 'Due' : 'Pending') + ' ' + esc(r.priority) }, { label: 'Needed by', render: r => fmtDate(r.targetDate) }, { label: 'Reason', render: r => esc(r.reason) }, { label: 'Identified by', render: r => esc(r.identifiedByName) }, { label: 'Status', render: r => badge(r.status) }],
+      actions: r => write && r.status === 'Identified' ? btn('del', 'x-circle', 'Withdraw this need', 'outline-danger') : '', onAction: async (a, r) => { if (!(await confirmBox(`Withdraw the need "${r.topic}" for ${r.employeeName}?`))) return; await save('trainingNeeds', r.id, { status: 'Rejected' }, { label: r.topic }); toast('Withdrawn'); reload(); } }));
+    const show = () => { table(shownRows); multi?.sync(); };
+    multi = multiDelete({ bar: $('#bd', pane), table: $('#nt', pane), visible: () => shownRows, redraw: show, after: reload, verb: 'Withdraw', title: 'identified needs', canPick: r => r.status === 'Identified',
+      nameOf: r => `${r.employeeCode} ${r.topic}`, warning: 'Only needs not yet planned can be selected.', delOne: r => save('trainingNeeds', r.id, { status: 'Rejected' }, { label: r.topic }) });
+    show();
+    $('#ns', pane).oninput = e => { shownRows = rows.filter(r => matches(`${r.employeeCode} ${r.employeeName} ${deptName(r)} ${r.topic}`, e.target.value)); show(); };
     $('#mk', pane)?.addEventListener('click', () => {
       const topics = [...new Map(N.filter(n => n.status === 'Identified').map(n => [n.topicKey, n])).values()];
       if (!topics.length) return toast('No open needs to plan.', 'info');

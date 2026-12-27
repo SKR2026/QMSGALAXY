@@ -1,10 +1,11 @@
 // New Joiner Training: 4-stage tracker generated automatically from joining date
 import { crudPage, plantCol } from '../crud.js';
 import { ref, state, opts, canWrite, nm } from '../state.js';
-import { list, listBy, callFn, general } from '../data.js';
+import { list, listBy, callFn, general, remove } from '../data.js';
 import { $, esc, openModal, toast, badge, fmtDate, tableView, drill } from '../ui.js';
 import { addDays, today, isOverdue, pct, OPEN } from '../calc.js';
 import { assignmentCols, assignmentActions, handleAssignmentAction } from '../lib/assign.js';
+import { multiDelete } from '../lib/multidel.js';
 import { groupOf, orderOf, orderCode } from '../lib/qualify.js';
 import { activePlant } from '../state.js';
 
@@ -51,16 +52,20 @@ export async function render(root) {
 }
 
 async function openEmployee(emp, parentReload) {
-  const m = openModal(`New joiner – ${emp.code} ${emp.name}`, '<div data-t></div>', { size: 'xl' });
+  const m = openModal(`New joiner – ${emp.code} ${emp.name}`, '<div data-bd></div><div data-t></div>', { size: 'xl' });
+  let rows = [], multi, table;
   const load = async () => {
-    const rows = (await listBy('trainingAssignments', 'employeeId', emp.id)).filter(a => a.type === 'newJoiner')
+    rows = (await listBy('trainingAssignments', 'employeeId', emp.id)).filter(a => a.type === 'newJoiner')
       .map(a => { const order = orderOf(a, ref.byId.trainingModules, emp.group); return { ...a, order, level: orderCode(order, emp.group) }; })
       .sort((a, b) => (a.order || 999) - (b.order || 999) || (a.dueDate || '').localeCompare(b.dueDate || ''));
-    tableView($('[data-t]', m.el), {
-      cols: [{ label: emp.group === 'Associate' ? 'Stage' : 'Step', render: r => esc(emp.group === 'Associate' ? STAGES.find(s => s[0] === r.level)?.[1] || r.level : r.level) }, ...assignmentCols().filter(c => !['Code', 'Employee', 'Dept', 'Stage / Step'].includes(c.label))], rows, pageSize: 50,
+    multi ??= multiDelete({ bar: $('[data-bd]', m.el), table: $('[data-t]', m.el), visible: () => rows, redraw: () => { table.redraw(); multi.sync(); }, canPick: a => a.status !== 'Completed', title: `${emp.code} ${emp.name}`,
+      nameOf: a => a.moduleName, warning: 'Completed trainings cannot be selected.', delOne: a => remove('trainingAssignments', a.id, `${a.employeeCode} ${a.moduleName}`, a.plantId), after: async () => { await load(); parentReload(); } });
+    table = tableView($('[data-t]', m.el), {
+      cols: [...(multi ? [multi.column] : []), { label: emp.group === 'Associate' ? 'Stage' : 'Step', render: r => esc(emp.group === 'Associate' ? STAGES.find(s => s[0] === r.level)?.[1] || r.level : r.level) }, ...assignmentCols().filter(c => !['Code', 'Employee', 'Dept', 'Stage / Step'].includes(c.label))], rows, pageSize: 50,
       actions: r => assignmentActions.filter(a => (!a.show || a.show(r)) && canWrite('newjoiner')).map(a => `<button class="btn btn-sm btn-${a.cls || 'outline-secondary'} py-0 px-1" data-act="${a.act}" title="${esc(a.title)}"><i class="bi bi-${a.icon}"></i></button>`).join(' '),
       onAction: (act, a) => handleAssignmentAction(act, a, () => { load(); parentReload(); })
     });
+    multi?.sync();
   };
   load();
 }
