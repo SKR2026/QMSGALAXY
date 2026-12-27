@@ -21,10 +21,56 @@ function gradeMcq(questions, answers, key) {
   return { got, max, pct: max ? Math.round(1000 * got / max) / 10 : 0 };
 }
 
-/** Which new-joiner modules apply to an employee */
-function moduleApplies(m, emp) {
-  return m.active !== false && !!m.newJoinerApplies && (m.plantId === 'ALL' || m.plantId === emp.plantId) && (!m.departmentId || m.departmentId === emp.departmentId);
+const STAGES = ['S1', 'S2', 'S3', 'S4'];
+/** 'Associate' | 'STAMAN' for an employee category name. Set in Master Settings → Employee Categories; guessed from the name until then. */
+function groupOf(category, masters = [], keyword = 'operator') {
+  const name = String(category || '').trim().toLowerCase();
+  const m = masters.find(x => x.type === 'employeeCategory' && String(x.name || '').trim().toLowerCase() === name);
+  if (m?.group) return m.group;
+  return /associate|operator|trainee/.test(name) || (keyword && name.includes(String(keyword).toLowerCase())) ? 'Associate' : 'STAMAN';
 }
+
+/** Associates are matched by Section (= process), STAMAN by Department. A blank Section / Department on the topic means "everyone". */
+function topicMatches(m, emp, group) {
+  if (m.active === false || !(m.plantId === 'ALL' || !m.plantId || m.plantId === emp.plantId)) return false;
+  if (m.audience && m.audience !== 'Both' && m.audience !== group) return false;
+  if (group === 'Associate' && m.sectionId) return m.sectionId === emp.sectionId;
+  return !m.departmentId || m.departmentId === emp.departmentId;
+}
+
+const stageOf = (a, modules) => modules[a.moduleId]?.stage || a.stage || '';
+
+/** lowest stage that still has a topic to qualify ('' = nothing pending). A topic passed once never blocks again (refreshers). */
+function lowestPendingStage(assignments, modules, examModules) {
+  const passed = new Set(assignments.filter(a => a.status === 'Completed').map(a => a.moduleId));
+  return assignments.filter(a => !['Completed', 'Cancelled'].includes(a.status) && !passed.has(a.moduleId) && ((modules[a.moduleId]?.assessmentRequired ?? a.assessmentRequired) || examModules.has(a.moduleId)))
+    .map(a => stageOf(a, modules)).filter(s => STAGES.includes(s)).sort()[0] || '';
+}
+const isLocked = (stage, lowest) => !!stage && !!lowest && stage > lowest;
+
+/** how often a topic may be attempted: set per category in Master Settings; by default Associates daily, STAMAN monthly */
+const attemptEvery = (category, masters = [], keyword) => {
+  const name = String(category || '').trim().toLowerCase();
+  const set = masters.find(x => x.type === 'employeeCategory' && String(x.name || '').trim().toLowerCase() === name)?.attemptEvery;
+  return ['day', 'week', 'month', 'none'].includes(set) ? set : groupOf(category, masters, keyword) === 'Associate' ? 'day' : 'month';
+};
+/** first date (yyyy-mm-dd) the next attempt is allowed, '' = any time. "month" means the next calendar month. */
+const nextAttemptDate = (last, every) => {
+  if (!last || every === 'none') return '';
+  const d = new Date(last + 'T00:00:00Z');
+  if (every === 'month') d.setUTCMonth(d.getUTCMonth() + 1, 1); else d.setUTCDate(d.getUTCDate() + (every === 'week' ? 7 : 1));
+  return d.toISOString().slice(0, 10);
+};
+/** the date to wait for, or '' when an attempt is allowed today */
+const waitUntil = (a, every, today) => { const n = nextAttemptDate(a?.lastAttemptDate, every); return n > today ? n : ''; };
+/** a new joiner's topics that are due to him but not assigned yet also hold back the later stages */
+const notYetAssigned = (modules, assignments, emp, group, since) => !(emp.doj >= since) ? [] : modules
+  .filter(m => m.newJoinerApplies && topicMatches(m, emp, group) && !assignments.some(a => a.moduleId === m.id))
+  .map(m => ({ moduleId: m.id, status: 'Pending', stage: m.stage, assessmentRequired: m.assessmentRequired }));
+/** Which new-joiner modules apply to an employee */
+const moduleApplies = (m, emp, group = 'Associate') => !!m.newJoinerApplies && topicMatches(m, emp, group);
+/** an auto-generated assignment nobody has worked on yet – safe to remove when the topic or employee changes */
+const untouched = a => a.status === 'Pending' && !a.attempts && !a.ackAt && !a.startedDate && !a.planId;
 const dueDateFor = (emp, m) => addDays(emp.doj, Number(m.dueAfterDays ?? 30));
 const isNewJoiner = (emp, windowDays, t = today()) => emp.status === 'Active' && !!emp.doj && emp.doj >= addDays(t, -windowDays);
 
@@ -57,4 +103,4 @@ const summariseAttendance = rows => {
   return { headcount: emp.size, workingDays: days.size, absentManDays: absent, headcountPermanent: perm, absentPermanent: absentPerm, headcountContract: emp.size - perm, absentContract: absent - absentPerm };
 };
 
-module.exports = { attendanceKind, summariseAttendance, normalizeAppPassword, isValidAppPassword, isValidEmail, TZ, OPEN, today, addDays, shouldRun, gradeMcq, moduleApplies, dueDateFor, isNewJoiner, nextState, refresherDue };
+module.exports = { attemptEvery, nextAttemptDate, waitUntil, notYetAssigned, STAGES, groupOf, topicMatches, stageOf, lowestPendingStage, isLocked, untouched, attendanceKind, summariseAttendance, normalizeAppPassword, isValidAppPassword, isValidEmail, TZ, OPEN, today, addDays, shouldRun, gradeMcq, moduleApplies, dueDateFor, isNewJoiner, nextState, refresherDue };

@@ -12,7 +12,7 @@ const sent = []; let smtpDown = false;
 class HttpsError extends Error { constructor(code, m) { super(m); this.code = code; } }
 const pass = (a, b) => b || a;
 const mocks = {
-  'firebase-functions/v2/https': { onCall: pass, onRequest: pass, HttpsError }, 'firebase-functions/v2/firestore': { onDocumentCreated: pass, onDocumentUpdated: pass },
+  'firebase-functions/v2/https': { onCall: pass, onRequest: pass, HttpsError }, 'firebase-functions/v2/firestore': { onDocumentCreated: pass, onDocumentUpdated: pass, onDocumentWritten: pass, onDocumentDeleted: pass },
   'firebase-functions/v2/scheduler': { onSchedule: pass }, 'firebase-functions/v2': { setGlobalOptions() {} },
   'firebase-admin': { initializeApp() {}, firestore: Object.assign(() => fs, { FieldValue: { serverTimestamp: () => 'TS' } }) }, nodemailer: { createTransport: () => ({ sendMail: async m => { if (smtpDown) throw new Error('smtp down'); sent.push(m); } }) }
 };

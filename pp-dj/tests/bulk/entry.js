@@ -1,8 +1,8 @@
-export { BULK } from '../../public/js/modules/master.js';
-export { skillsBulk } from '../../public/js/modules/skillmatrix.js';
-export { usersBulk } from '../../public/js/modules/users.js';
-export * as S from '../../public/js/state.js';
-export * as B from '../../public/js/bulk.js';
-export { parseQuestionRows } from '../../public/js/modules/assessment.js';
-export { crudPage } from '../../public/js/crud.js';
-export { normalizeQuestions } from '../../public/js/modules/assessment.js';
+export { BULK } from '../../js/modules/master.js';
+export { skillsBulk } from '../../js/modules/skillmatrix.js';
+export { usersBulk } from '../../js/modules/users.js';
+export * as S from '../../js/state.js';
+export * as B from '../../js/bulk.js';
+export { parseQuestionRows } from '../../js/modules/assessment.js';
+export { crudPage } from '../../js/crud.js';
+export { normalizeQuestions } from '../../js/modules/assessment.js';

@@ -10,6 +10,7 @@
  * build({ today:'YYYY-MM-DD', batch:'…', ts:<timestamp value> }) → [{ col, id, data }]
  * All dates are relative to `today`, so the data always looks current (15 months of history + 3 months ahead).
  */
+const L = require('./logic');
 const DEMO_PREFIX = 'demo_';
 const DEMO_PLANTS = ['demo_p1', 'demo_p2'];
 const isDemoPlant = id => String(id || '').startsWith(DEMO_PREFIX);
@@ -26,6 +27,8 @@ const PLANTS = [
   { id: 'demo_p2', name: 'Demo Plant – Chennai', code: 'DP2', location: 'Chennai', seed: 23 }
 ];
 const DEPTS = [['asm', 'Assembly'], ['wld', 'Welding'], ['mld', 'Moulding'], ['qa', 'Quality'], ['mnt', 'Maintenance']];
+// Section = process: Associates are tested on their own section's topic
+const LINES = { asm: ['Assembly Line 1', 'Assembly Line 2'], wld: ['Spot Welding', 'MIG Welding'], mld: ['Moulding', 'Painting'], qa: ['Incoming Inspection', 'Final Inspection'], mnt: ['Tool Room', 'Utilities'] };
 const DESIG = [['op', 'Operator'], ['sv', 'Supervisor'], ['en', 'Engineer'], ['tc', 'Technician']];
 const CATS = [['induction', 'Induction', 'New Joiner'], ['safety', 'Safety', 'Both'], ['quality', 'Quality', 'Existing Employee'], ['technical', 'Technical / Process', 'Existing Employee'], ['behav', 'Behavioural', 'Existing Employee']];
 const FIRST = ['Amit', 'Priya', 'Rahul', 'Sneha', 'Vikram', 'Anita', 'Suresh', 'Kavita', 'Manoj', 'Deepa', 'Rajesh', 'Pooja', 'Sanjay', 'Meena', 'Arun', 'Lakshmi', 'Karthik', 'Divya', 'Naveen', 'Swati', 'Ramesh', 'Geeta', 'Ajay', 'Nisha', 'Prakash', 'Rekha', 'Mohan', 'Sunita', 'Vijay', 'Anjali'];
@@ -48,15 +51,15 @@ function build({ today, batch = 'demo', ts = null, perPlant = 26 } = {}) {
 
     // ----- structure -----
     const dep = {}, sec = {};
-    for (const [k, n] of DEPTS) { dep[k] = put('departments', `${pid}_d_${k}`, { plantId: pid, name: n, code: k.toUpperCase(), active: true }); for (const i of [1, 2]) sec[k + i] = put('sections', `${pid}_s_${k}${i}`, { plantId: pid, departmentId: dep[k], name: `${n} Line ${i}`, active: true }); }
+    for (const [k, n] of DEPTS) { dep[k] = put('departments', `${pid}_d_${k}`, { plantId: pid, name: n, code: k.toUpperCase(), active: true }); for (const i of [1, 2]) sec[k + i] = put('sections', `${pid}_s_${k}${i}`, { plantId: pid, departmentId: dep[k], name: LINES[k][i - 1], active: true }); }
     const desig = {}; for (const [k, n] of DESIG) desig[k] = put('designations', `${pid}_g_${k}`, { plantId: pid, name: n, active: true });
     const cat = {}; for (const [k, n, kind] of CATS) cat[k] = put('trainingCategories', `${pid}_c_${k}`, { plantId: pid, name: n, kind, description: 'Demo category', active: true });
 
     // ----- training modules (new-joiner stages S1–S4 + existing-employee topics) -----
-    const mk = (key, name, o) => put('trainingModules', `${pid}_m_${key}`, { plantId: pid, name, categoryId: cat[o.cat], departmentId: o.dept ? dep[o.dept] : '', newJoinerApplies: !!o.stage, stage: o.stage || '', dueAfterDays: o.due ?? 30, durationHrs: o.hrs ?? 1, passPct: o.pass ?? 70, maxAttempts: 3, assessmentRequired: !!o.assess, frequencyDays: o.freq || 0, certificate: !!o.cert, description: 'Demo module', active: true });
+    const mk = (key, name, o) => put('trainingModules', `${pid}_m_${key}`, { plantId: pid, name, categoryId: cat[o.cat], departmentId: o.dept ? dep[o.dept] : '', sectionId: o.sec ? sec[o.sec] : '', audience: o.aud || 'Both', newJoinerApplies: !!o.stage, stage: o.stage || '', dueAfterDays: o.due ?? 30, durationHrs: o.hrs ?? 1, passPct: o.pass ?? 70, maxAttempts: 3, assessmentRequired: !!o.assess, frequencyDays: o.freq || 0, certificate: !!o.cert, description: 'Demo module', active: true });
     const M = {
-      induction: mk('induction', 'Induction & Plant Safety', { cat: 'induction', stage: 'S1', due: 3, hrs: 2 }),
-      fire: mk('fire', 'Fire Safety Awareness', { cat: 'safety', stage: 'S1', due: 7, freq: 365 }),
+      induction: mk('induction', 'Induction & Plant Safety', { cat: 'induction', stage: 'S1', due: 3, hrs: 2, assess: true }),
+      fire: mk('fire', 'Fire Safety Awareness', { cat: 'safety', stage: 'S1', due: 7, freq: 365, assess: true }),
       qbasic: mk('qbasic', 'Quality Basics', { cat: 'quality', stage: 'S2', due: 15, assess: true, cert: true }),
       process: mk('process', 'Line Process Training', { cat: 'technical', stage: 'S3', due: 30, hrs: 4, assess: true }),
       ojt: mk('ojt', 'On-the-Job Evaluation', { cat: 'technical', stage: 'S4', due: 60, hrs: 8, assess: true, cert: true }),
@@ -66,15 +69,20 @@ function build({ today, batch = 'demo', ts = null, perPlant = 26 } = {}) {
       soft: mk('soft', 'Team Work & Communication', { cat: 'behav' }),
       weld: mk('weld', 'Welding Basics', { cat: 'technical', dept: 'wld', assess: true, cert: true })
     };
+    for (const [k, n] of DEPTS) {
+      M[`sys_${k}`] = mk(`sys_${k}`, `${n} – Systems & Reporting`, { cat: 'quality', dept: k, aud: 'STAMAN', stage: 'S2', due: 20, assess: true });
+      for (const i of [1, 2]) M[`proc_${k}${i}`] = mk(`proc_${k}${i}`, `${LINES[k][i - 1]} – Process Test`, { cat: 'technical', dept: k, sec: k + i, aud: 'Associate', stage: 'S2', due: 20, assess: true });
+    }
     const MOD = Object.fromEntries(Object.entries(M).map(([k, id]) => [id, out.find(x => x.id === id).data]));
-    const NJ = [M.induction, M.fire, M.qbasic, M.process, M.ojt], EX = [M.s5, M.poka, M.machine, M.soft, M.weld];
+    const PROC = Object.entries(M).filter(([k]) => /^(sys|proc)_/.test(k)).map(([, id]) => id);
+    const NJ = [M.induction, M.fire, M.qbasic, ...PROC, M.process, M.ojt], EX = [M.s5, M.poka, M.machine, M.soft, M.weld];
 
     // ----- assessments (online MCQ) for every module that needs one + answer keys -----
     const A = {};
     for (const id of Object.keys(MOD).filter(i => MOD[i].assessmentRequired)) {
       const m = MOD[id], qs = [], ans = {};
       for (let i = 1; i <= 5; i++) { qs.push({ id: 'q' + i, text: `${m.name}: sample question ${i}?`, options: ['Option A', 'Option B', 'Option C', 'Option D'], marks: 1 }); ans['q' + i] = (i + 1) % 4; }
-      A[id] = put('assessments', `${id}_exam`, { plantId: pid, title: m.name, moduleId: id, method: 'MCQ (online)', passPct: 70, maxScore: 100, active: true, timeLimitMin: 15, showResult: true, showAnswers: 'afterSubmit', allowCertificate: true, publicAccess: false, questions: qs, questionCount: qs.length });
+      A[id] = put('assessments', `${id}_exam`, { plantId: pid, title: m.name, moduleId: id, method: 'MCQ (online)', passPct: 70, maxScore: 100, active: true, timeLimitMin: 15, showResult: true, showAnswers: 'afterSubmit', allowCertificate: true, publicAccess: m.stage === 'S1', questions: qs, questionCount: qs.length });
       put('assessmentKeys', `${id}_exam`, { plantId: pid, answers: ans });
     }
 
@@ -82,10 +90,11 @@ function build({ today, batch = 'demo', ts = null, perPlant = 26 } = {}) {
     const emps = [];
     for (let i = 1; i <= perPlant; i++) {
       const dk = DEPTS[(i - 1) % DEPTS.length][0], recent = i <= 6, sep = i > perPlant - 2;            // first 6 are new joiners, last 2 have left
-      const doj = recent ? addDays(today, -between(5, 70)) : addDays(today, -between(120, 1400));
+      let doj = recent ? addDays(today, -between(5, 70)) : addDays(today, -between(120, 1400));
+      if (i === 1 || i === 5) doj = addDays(today, -2);                               // one fresh Associate and one fresh STAMAN to try the tests with
       const isOp = i % 5 !== 0, status = sep ? 'Separated' : 'Active', tr = TRAINERS[i % TRAINERS.length];
       const code = `${P.code}${pad(i)}`, name = `${FIRST[(i * 7 + P.seed) % FIRST.length]} ${LAST[(i * 3 + P.seed) % LAST.length]}`;
-      const e = { id: `${pid}__${code}`, plantId: pid, code, name, departmentId: dep[dk], dk, sectionId: sec[dk + (1 + (i % 2))], designationId: desig[isOp ? 'op' : pick(['sv', 'en', 'tc'])], category: isOp ? 'Operator' : pick(['Supervisor', 'Engineer', 'Staff']), doj, empType: chance(0.7) ? 'Permanent' : 'Contractual', status, skillLevel: recent ? 0 : between(1, 4), managerName: 'Demo Manager', trainerName: tr, qualification: pick(['ITI', 'Diploma', 'B.E.', '12th']), ...(sep ? { separationDate: addDays(today, -between(10, 120)) } : {}) };
+      const e = { id: `${pid}__${code}`, plantId: pid, code, name, departmentId: dep[dk], dk, sectionId: sec[dk + (1 + (i % 2))], designationId: desig[isOp ? 'op' : pick(['sv', 'en', 'tc'])], category: isOp ? 'Associates' : 'STAMAN', doj, empType: chance(0.7) ? 'Permanent' : 'Contractual', status, skillLevel: recent ? 0 : between(1, 4), managerName: 'Demo Manager', trainerName: tr, qualification: pick(['ITI', 'Diploma', 'B.E.', '12th']), ...(sep ? { separationDate: addDays(today, -between(10, 120)) } : {}) };
       emps.push(e); const { dk: _x, ...rec } = e; put('employees', e.id, rec);
     }
     const active = emps.filter(e => e.status === 'Active');
@@ -139,10 +148,18 @@ function build({ today, batch = 'demo', ts = null, perPlant = 26 } = {}) {
       put('trainingPlans', planId, { ...plan, numTrained: trained, targetCount: team.length });
     }
 
+    // takes back the result and certificate of a topic that has to stay pending
+    const undo = (id, a) => {
+      for (let i = out.length - 1; i >= 0; i--) if ((out[i].col === 'certificates' && out[i].id === id) || (out[i].col === 'assessmentResults' && out[i].data.assignmentId === id)) out.splice(i, 1);
+      delete a.completedDate; delete a.startedDate; Object.assign(a, { status: 'Pending', attempts: 0, lastScore: null, lastResult: '' });
+    };
+
     // ----- new-joiner assignments (the 6 recent joiners) -----
     for (const e of active.filter(x => x.doj >= addDays(today, -90))) {
       const age = Math.round((new Date(today) - new Date(e.doj)) / 864e5);
-      for (const m of NJ) {
+      const group = e.category === 'Associates' ? 'Associate' : 'STAMAN';
+      let pendingStage = '';                                                          // no later stage is passed before the earlier one
+      for (const m of NJ.filter(id => L.topicMatches(MOD[id], e, group))) {
         const md = MOD[m], due = addDays(e.doj, md.dueAfterDays), id = `${e.id}__${m}`, a = asgBase(e, m, { type: 'newJoiner', stage: md.stage, dueDate: due, planId: '', source: 'auto-new-joiner', status: 'Pending', lastScore: null, lastResult: '' });
         if (due < addDays(today, -2) || (age > 8 && chance(0.5))) {
           const done = chance(0.75);
@@ -152,12 +169,14 @@ function build({ today, batch = 'demo', ts = null, perPlant = 26 } = {}) {
           } else if (due < today) a.status = 'Pending';                                   // genuinely overdue
           else a.status = 'In Progress';
         } else if (age > 3 && chance(0.4)) a.status = 'In Progress';
+        if (pendingStage && md.stage > pendingStage && a.status === 'Completed') undo(id, a);
+        if (md.assessmentRequired && a.status !== 'Completed' && !pendingStage) pendingStage = md.stage;
         addAsg(id, a);
       }
     }
     // a few special-state assignments so every status chip / filter has data
     const specials = [['Assessment Pending', M.poka], ['Failed', M.machine], ['Reassessment Required', M.qbasic]];
-    specials.forEach(([status, m], i) => { const e = active[7 + i], id = `${pid}_sp_${i}__${e.id.split('__')[1]}`; const a = asgBase(e, m, { type: 'existing', stage: '', status, dueDate: addDays(today, -5 - i), planId: '', source: 'demo', lastScore: status === 'Assessment Pending' ? null : 55, lastResult: status === 'Assessment Pending' ? '' : 'Fail' }); if (status !== 'Assessment Pending') a.attempts = status === 'Failed' ? 3 : 1; addAsg(id, a); });
+    specials.forEach(([status, m], i) => { const e = active[7 + i], id = `${pid}_sp_${i}__${e.id.split('__')[1]}`; const a = asgBase(e, m, { type: 'existing', stage: '', status, dueDate: addDays(today, -5 - i), planId: '', source: 'demo', lastScore: status === 'Assessment Pending' ? null : 55, lastResult: status === 'Assessment Pending' ? '' : 'Fail' }); if (status !== 'Assessment Pending') a.attempts = status === 'Failed' ? 3 : 1; if (status === 'Reassessment Required') a.lastAttemptDate = today; addAsg(id, a); });
     // learning-material reads
     active.slice(0, 4).forEach((e, i) => addAsg(`${pid}_rd_${i}__${e.id.split('__')[1]}`, asgBase(e, M.s5, { type: 'learning', stage: '', status: i < 2 ? 'Completed' : 'Pending', dueDate: addDays(today, 10), completedDate: i < 2 ? addDays(today, -3) : undefined, planId: '', source: 'library' })));
 
@@ -186,7 +205,7 @@ function build({ today, batch = 'demo', ts = null, perPlant = 26 } = {}) {
     const TT = ['Safety rules', 'Quality standards', 'Work instruction knowledge', 'Defect handling', '5S'].map((n, i) => ({ id: put('theoryTopics', `${pid}_tt_${i}`, { plantId: pid, name: n, departmentId: '', sectionId: '', category: 1 + (i % 3), active: true }), name: n }));
     let wn = 0, tn = 0, pn = 0;
     const base = e => ({ plantId: pid, employeeId: e.id, employeeCode: e.code, employeeName: e.name, departmentId: e.departmentId, sectionId: e.sectionId || '' });
-    for (const e of active.filter(x => x.category === 'Operator')) {
+    for (const e of active.filter(x => x.category === 'Associates')) {
       const myWs = WS.filter(w => dep[w.dk] === e.departmentId);
       for (const w of myWs) { for (let b = 0; b < between(1, 4); b++) put('wsAssessments', `${pid}_wa_${++wn}`, { ...base(e), workstationId: w.id, workstationCode: w.code, workstationName: w.name, date: addDays(today, -between(5, 300)), score: Math.round(10 * between(700, 1000) / 10) / 10, type: pick(['Monthly observation', 'Initial qualification', 'Re-qualification']), remarks: '', assessedBy: 'demo', assessedByName: e.trainerName });
         if (chance(0.7)) put('msPlans', `${pid}_msp_${++pn}`, { ...base(e), workstationId: w.id, workstationCode: w.code, workstationName: w.name, month: addMonths(thisM, between(-2, 2)) }); }
@@ -248,7 +267,7 @@ function build({ today, batch = 'demo', ts = null, perPlant = 26 } = {}) {
 
 /** standard drop-down lists (same ids as Master Settings → Defaults), added with the demo data when they are missing */
 const DEFAULT_MASTERS = [
-  ...['Operator', 'Supervisor', 'Engineer', 'Staff', 'Trainee'].map(n => [`seed_cat_${n.toLowerCase()}`, { type: 'employeeCategory', name: n }]),
+  ...[['Associates', 'Associate'], ['STAMAN', 'STAMAN'], ['Operator', 'Associate'], ['Supervisor', 'STAMAN'], ['Engineer', 'STAMAN'], ['Staff', 'STAMAN'], ['Trainee', 'Associate']].map(([n, group]) => [`seed_cat_${n.toLowerCase()}`, { type: 'employeeCategory', name: n, group }]),
   ...['Process', 'Quality', 'Safety', 'Maintenance'].map(n => [`seed_skill_${n.toLowerCase()}`, { type: 'skillCategory', name: n }]),
   ...[['Monthly', 30], ['Quarterly', 90], ['Half-yearly', 180], ['Yearly', 365]].map(([n, days]) => [`seed_freq_${n.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`, { type: 'trainingFrequency', name: n, days }])
 ];

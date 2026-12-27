@@ -9,7 +9,7 @@
  *  Schedule : daily 07:30 IST – overdue / pending / upcoming / refresher / effectiveness / monthly-report notices
  */
 const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https');
-const { onDocumentCreated, onDocumentUpdated } = require('firebase-functions/v2/firestore');
+const { onDocumentCreated, onDocumentUpdated, onDocumentWritten, onDocumentDeleted } = require('firebase-functions/v2/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { setGlobalOptions } = require('firebase-functions/v2');
 const admin = require('firebase-admin');
@@ -288,8 +288,15 @@ exports.transferEmployee = onCall(async req => {
 });
 
 // ---------------------------------------------------------------- new joiner training generation
-async function ensureNewJoiner(emp, mods) {
-  const list = [...mods.values()].filter(m => L.moduleApplies(m, emp)); if (!list.length) return 0;
+const masterList = async () => (await db.collection('masters').get()).docs.map(d => d.data());
+const groupFor = (emp, masters, S) => L.groupOf(emp.category, masters, S?.general?.operatorKeyword || 'operator');
+/** removes auto-generated, untouched assignments that no longer apply (topic deleted / re-mapped, employee moved section or category) */
+async function prune(docs, stillApplies) {
+  const dead = docs.filter(d => d.data().source === 'auto-new-joiner' && L.untouched(d.data()) && !stillApplies(d.data()));
+  await commit(dead.map(d => b => b.delete(d.ref))); return dead.length;
+}
+async function ensureNewJoiner(emp, mods, group) {
+  const list = [...mods.values()].filter(m => L.moduleApplies(m, emp, group)); if (!list.length) return 0;
   const refs = list.map(m => db.doc(`trainingAssignments/${emp.id}__${m.id}`)), snaps = await db.getAll(...refs); const ops = [];
   snaps.forEach((s, i) => { if (s.exists) return; const m = list[i];
     ops.push(b => b.set(refs[i], { plantId: emp.plantId, employeeId: emp.id, employeeCode: emp.code, employeeName: emp.name, departmentId: emp.departmentId, sectionId: emp.sectionId || '', moduleId: m.id, moduleName: m.name, categoryId: m.categoryId || '', type: 'newJoiner', stage: m.stage || 'S1',
@@ -300,16 +307,82 @@ exports.generateNewJoinerTraining = onCall(async req => {
   const me = await caller(req, ['superAdmin', 'plantAdmin', 'trainer']), d = req.data || {}, S = await settings(), mods = await moduleMap(); let emps = [];
   if (d.employeeId) { const s = await db.doc(`employees/${d.employeeId}`).get(); if (!s.exists) throw bad('Employee not found'); if (!samePlant(me, s.data().plantId)) throw deny(); emps = [{ id: s.id, ...s.data() }]; }
   else { const plant = me.role === 'superAdmin' ? d.plantId : me.plantId; const q = plant ? db.collection('employees').where('plantId', '==', plant) : db.collection('employees'); emps = (await q.get()).docs.map(x => ({ id: x.id, ...x.data() })).filter(e => L.isNewJoiner(e, S.general.newJoinerWindowDays)); }
-  let created = 0; for (const e of emps) created += await ensureNewJoiner(e, mods);
+  const masters = await masterList(); let created = 0;
+  for (const e of emps) {
+    const group = groupFor(e, masters, S);
+    await prune((await db.collection('trainingAssignments').where('employeeId', '==', e.id).get()).docs, a => mods.has(a.moduleId) && L.moduleApplies(mods.get(a.moduleId), e, group));
+    created += await ensureNewJoiner(e, mods, group);
+  }
   await audit(me, 'CREATE', 'trainingAssignments', '', `new-joiner generation: ${created} for ${emps.length} employee(s)`); return { created, employees: emps.length };
 });
 exports.onEmployeeCreated = onDocumentCreated('employees/{id}', async ev => {
   if (ev.data.data().isDemo) return;                                              // seeded demo employees already come with their assignments
   const emp = { id: ev.params.id, ...ev.data.data() }, S = await settings(); let n = 0;
-  if (L.isNewJoiner(emp, S.general.newJoinerWindowDays)) n = await ensureNewJoiner(emp, await moduleMap());
+  if (L.isNewJoiner(emp, S.general.newJoinerWindowDays)) n = await ensureNewJoiner(emp, await moduleMap(), groupFor(emp, await masterList(), S));
   await notify(S, 'newEmployee', { plantId: emp.plantId, departmentId: emp.departmentId, subject: `New employee added: ${emp.code} ${emp.name}`, body: `<p><b>${emp.name}</b> (${emp.code}) joined on ${emp.doj}.</p><p>${n} new-joiner training assignment(s) were generated automatically.</p>`, key: `newEmp_${emp.id}`, onlyRoles: ['plantAdmin', 'deptHead', 'superAdmin'] });
   if (n) await notify(S, 'trainingAssigned', { plantId: emp.plantId, employeeId: emp.id, employeeEmail: emp.email, subject: 'Your induction & new-joiner training plan', body: `<p>Welcome ${emp.name}! ${n} training modules have been scheduled for you. Sign in to DOJO 2.0 to view your calendar and due dates.</p>`, key: `welcome_${emp.id}`, onlyRoles: ['employee'] });
 });
+
+// ---------------------------------------------------------------- keep assignments in step with edits and deletes
+exports.onModuleChanged = onDocumentWritten('trainingModules/{id}', async ev => {
+  const before = ev.data.before.exists ? ev.data.before.data() : null, after = ev.data.after.exists ? ev.data.after.data() : null;
+  if (!before || before.isDemo || after?.isDemo) return;                          // a new topic is assigned by "Generate training"
+  const id = ev.params.id, docs = (await db.collection('trainingAssignments').where('moduleId', '==', id).get()).docs;
+  if (!after) { await commit(docs.filter(d => L.untouched(d.data())).map(d => b => b.delete(d.ref))); return; }   // history is kept
+  const changed = keys => keys.some(k => (before[k] ?? '') !== (after[k] ?? ''));
+  let gone = new Set();
+  if (changed(['sectionId', 'departmentId', 'audience', 'newJoinerApplies', 'plantId', 'active'])) {
+    const S = await settings(), masters = await masterList(), mod = { id, ...after };
+    const emps = (await db.collection('employees').where('status', '==', 'Active').get()).docs.map(x => ({ id: x.id, ...x.data() }));
+    const byId = new Map(emps.map(e => [e.id, e]));
+    const stale = docs.filter(d => { const a = d.data(), e = byId.get(a.employeeId); return a.source === 'auto-new-joiner' && L.untouched(a) && (!e || !L.moduleApplies(mod, e, groupFor(e, masters, S))); });
+    gone = new Set(stale.map(d => d.id)); await commit(stale.map(d => b => b.delete(d.ref)));
+    for (const e of emps) if (!e.isDemo && L.isNewJoiner(e, S.general.newJoinerWindowDays)) await ensureNewJoiner(e, new Map([[id, mod]]), groupFor(e, masters, S));
+  }
+  if (changed(['name', 'stage', 'categoryId', 'assessmentRequired', 'dueAfterDays'])) {
+    const emp = new Map();
+    const open = docs.filter(d => !gone.has(d.id) && L.OPEN.includes(d.data().status));
+    if (changed(['dueAfterDays'])) for (const d of open) { const k = d.data().employeeId; if (!emp.has(k)) emp.set(k, (await db.doc(`employees/${k}`).get()).data()); }
+    await commit(open.map(d => b => {
+      const a = d.data(), up = { moduleName: after.name, categoryId: after.categoryId || '', assessmentRequired: !!after.assessmentRequired, updatedAt: FV.serverTimestamp() };
+      if (a.type === 'newJoiner') up.stage = after.stage || 'S1';
+      const e = emp.get(a.employeeId); if (e?.doj && a.source === 'auto-new-joiner' && L.untouched(a)) up.dueDate = L.dueDateFor(e, after);
+      b.update(d.ref, up);
+    }));
+  }
+});
+exports.onEmployeeChanged = onDocumentUpdated('employees/{id}', async ev => {
+  const before = ev.data.before.data(), emp = { id: ev.params.id, ...ev.data.after.data() };
+  if (emp.isDemo || before.plantId !== emp.plantId || !['category', 'departmentId', 'sectionId', 'doj'].some(k => (before[k] ?? '') !== (emp[k] ?? ''))) return;
+  const S = await settings(), mods = await moduleMap(), group = groupFor(emp, await masterList(), S);
+  await prune((await db.collection('trainingAssignments').where('employeeId', '==', emp.id).get()).docs, a => mods.has(a.moduleId) && L.moduleApplies(mods.get(a.moduleId), emp, group));
+  if (L.isNewJoiner(emp, S.general.newJoinerWindowDays)) await ensureNewJoiner(emp, mods, group);
+});
+exports.onEmployeeDeleted = onDocumentDeleted('employees/{id}', async ev => {
+  const docs = (await db.collection('trainingAssignments').where('employeeId', '==', ev.params.id).get()).docs;
+  await commit(docs.filter(d => L.untouched(d.data())).map(d => b => b.delete(d.ref)));
+});
+exports.onAssessmentDeleted = onDocumentDeleted('assessments/{id}', async ev => { await db.doc(`assessmentKeys/${ev.params.id}`).delete(); });
+
+// ---------------------------------------------------------------- attempt frequency (once a day / month …)
+async function frequencyOf(emp, S) { return L.attemptEvery(emp?.category, await masterList(), S.general.operatorKeyword || 'operator'); }
+const waitMsg = (name, every, date) => `${name}: only one attempt a ${every}. Next attempt from ${date.split('-').reverse().join('-')}`;
+
+// ---------------------------------------------------------------- S1 → S4 order
+/** ids of the training modules that have a usable online exam */
+const examModules = list => new Set(list.filter(x => x.active !== false && x.method === 'MCQ (online)' && x.questions?.length).map(x => x.moduleId));
+const assessmentList = async () => (await db.collection('assessments').get()).docs.map(d => ({ id: d.id, ...d.data() }));
+const assignmentsOf = async employeeId => (await db.collection('trainingAssignments').where('employeeId', '==', employeeId).get()).docs.map(d => ({ id: d.id, ...d.data() }));
+/** lowest stage the employee still has to qualify */
+async function pendingStage(emp, mine, mods, exams, S) {
+  const todo = emp ? L.notYetAssigned([...mods.values()], mine, emp, groupFor(emp, await masterList(), S), L.addDays(L.today(), -S.general.newJoinerWindowDays)) : [];
+  return L.lowestPendingStage([...mine, ...todo], Object.fromEntries(mods), examModules(exams));
+}
+async function assertUnlocked(asg) {
+  const map = await moduleMap(), mods = Object.fromEntries(map), stage = L.stageOf(asg, mods), e = await db.doc(`employees/${asg.employeeId}`).get();
+  const lowest = await pendingStage(e.exists ? { id: e.id, ...e.data() } : null, await assignmentsOf(asg.employeeId), map, await assessmentList(), await settings());
+  if (L.isLocked(stage, lowest)) throw bad(`Stage ${stage} is locked – first qualify all ${lowest} topics`);
+}
 
 // ---------------------------------------------------------------- grading / completion
 /** trainer of an assignment: its own trainer, else the plan's, else the employee's assigned trainer */
@@ -333,21 +406,24 @@ async function issueCertificate(a, mod, pct, passPct) {
 /** shared by online MCQ and staff-recorded assessments – transactional so attempts cannot be double-counted */
 async function applyResult({ assignmentId, method, score, maxScore, assessmentId, passPct, assessor, remarks, requireEmployee }) {
   const aRef = db.doc(`trainingAssignments/${assignmentId}`), mods = await moduleMap(), S = await settings();
+  const first = await aRef.get(); if (!first.exists) throw bad('Assignment not found');
+  const empS = await db.doc(`employees/${first.data().employeeId}`).get(), every = await frequencyOf(empS.data(), S);
   let out;
   await db.runTransaction(async tx => {
     const s = await tx.get(aRef); if (!s.exists) throw bad('Assignment not found'); const a = { id: s.id, ...s.data() };
     if (requireEmployee && a.employeeId !== requireEmployee) throw deny('This assessment is not assigned to you');
     if (!L.OPEN.includes(a.status)) throw bad(`Assignment is ${a.status} – assessment not allowed`);
-    const mod = mods.get(a.moduleId), max = Number(mod?.maxAttempts || S.general.maxAttempts), pp = passPct ?? mod?.passPct ?? S.general.defaultPassPct;
+    const mod = mods.get(a.moduleId), max = Number(mod?.maxAttempts || S.general.maxAttempts), pp = mod?.passPct ?? passPct ?? S.general.defaultPassPct;     // Master Settings (training module) first
     const pct = maxScore ? Math.round(1000 * score / maxScore) / 10 : 0, st = L.nextState({ attempts: a.attempts || 0, maxAttempts: max, pct, passPct: pp });
-    const upd = { attempts: st.attempt, lastScore: pct, lastResult: st.result, status: st.status, updatedAt: FV.serverTimestamp(), updatedBy: assessor.uid };
+    const wait = L.waitUntil(a, every, L.today()); if (wait) throw bad(waitMsg(a.moduleName, every, wait));
+    const upd = { attempts: st.attempt, lastAttemptDate: L.today(), lastScore: pct, lastResult: st.result, status: st.status, updatedAt: FV.serverTimestamp(), updatedBy: assessor.uid };
     if (st.status === 'Completed') Object.assign(upd, { completedDate: L.today(), completedAt: FV.serverTimestamp(), completedBy: assessor.uid });
     tx.update(aRef, upd);
     tx.set(db.collection('assessmentResults').doc(), { plantId: a.plantId, assignmentId: a.id, assessmentId: assessmentId || '', employeeId: a.employeeId, employeeCode: a.employeeCode, employeeName: a.employeeName, moduleId: a.moduleId, moduleName: a.moduleName, method, score, maxScore, pct, passPct: pp, result: st.result, attempt: st.attempt, date: L.today(), assessorId: assessor.uid, assessorName: assessor.name, remarks: remarks || '', createdAt: FV.serverTimestamp() });
-    out = { pct, result: st.result, status: st.status, attempt: st.attempt, a, mod, pp };
+    out = { pct, result: st.result, status: st.status, attempt: st.attempt, a, mod, pp, nextAttempt: st.status === 'Reassessment Required' ? L.nextAttemptDate(L.today(), every) : '' };
   });
   if (out.status === 'Completed') await issueCertificate(out.a, out.mod, out.pct, out.pp);
-  return { pct: out.pct, result: out.result, status: out.status, attempt: out.attempt };
+  return { pct: out.pct, result: out.result, status: out.status, attempt: out.attempt, nextAttempt: out.nextAttempt };
 }
 exports.submitAssessment = onCall(async req => {
   const me = await caller(req, ['employee']), { assignmentId, assessmentId, answers } = req.data || {};
@@ -355,6 +431,7 @@ exports.submitAssessment = onCall(async req => {
   const [as, key, a] = await Promise.all([db.doc(`assessments/${assessmentId}`).get(), db.doc(`assessmentKeys/${assessmentId}`).get(), db.doc(`trainingAssignments/${assignmentId}`).get()]);
   if (!as.exists || !key.exists || !a.exists) throw bad('Assessment not available'); const A = as.data(), asg = a.data();
   if (A.active === false || A.method !== 'MCQ (online)' || A.moduleId !== asg.moduleId || ![asg.plantId, 'ALL'].includes(A.plantId)) throw deny('This assessment does not apply to this training');
+  await assertUnlocked(asg);
   const g = L.gradeMcq(A.questions || [], answers || {}, key.data().answers || {});
   return applyResult({ assignmentId, method: 'MCQ', score: g.got, maxScore: g.max, assessmentId, passPct: A.passPct, assessor: { uid: me.uid, name: 'System (online MCQ)' }, requireEmployee: me.employeeId });
 });
@@ -363,6 +440,7 @@ exports.recordAssessment = onCall(async req => {
   const me = await caller(req, TRAINING_STAFF), d = req.data || {}, score = Number(d.score), max = Number(d.maxScore);
   if (!(max > 0) || !(score >= 0) || score > max) throw bad('Score must be between 0 and the maximum score');
   const a = await db.doc(`trainingAssignments/${d.assignmentId}`).get(); if (!a.exists) throw bad('Assignment not found'); if (!samePlant(me, a.data().plantId)) throw deny();
+  await assertUnlocked(a.data());
   const r = await applyResult({ assignmentId: d.assignmentId, method: d.method || 'Practical Examination', score, maxScore: max, assessor: me, remarks: d.remarks });
   await audit(me, 'ASSESSMENT', 'trainingAssignments', d.assignmentId, `${d.method} ${r.pct}% ${r.result}`, a.data().plantId); return r;
 });
@@ -512,7 +590,9 @@ exports.seedDemoData = onCall({ timeoutSeconds: 300, memory: '512MiB' }, async r
   const docs = DEMO.build({ today: L.today(), batch, ts: FV.serverTimestamp() });
   const old = (await demoRefs()).filter(x => x.isDemo);                          // a refresh starts clean: earlier demo records go, anything typed into the demo plants stays
   for (let i = 0; i < old.length; i += 400) { const b = db.batch(); old.slice(i, i + 400).forEach(x => b.delete(x.ref)); await b.commit(); }
-  for (const [id, data] of DEMO.DEFAULT_MASTERS) { const r = db.doc(`masters/${id}`); if (!(await r.get()).exists) await r.set({ ...data, plantId: 'ALL', active: true, createdAt: FV.serverTimestamp(), createdBy: me.uid }); }   // drop-down lists, added only if missing
+  const named = new Set((await db.collection('masters').get()).docs.map(d => `${d.data().type}|${String(d.data().name || '').toLowerCase()}`));
+  for (const [id, data] of DEMO.DEFAULT_MASTERS) { if (named.has(`${data.type}|${String(data.name).toLowerCase()}`)) continue;     // never a second copy of your own category
+    const r = db.doc(`masters/${id}`); if (!(await r.get()).exists) await r.set({ ...data, plantId: 'ALL', active: true, createdAt: FV.serverTimestamp(), createdBy: me.uid }); }   // drop-down lists, added only if missing
   for (let i = 0; i < docs.length; i += 400) { const b = db.batch(); docs.slice(i, i + 400).forEach(d => b.set(db.doc(`${d.col}/${d.id}`), d.data)); await b.commit(); }
   await audit(me, 'DEMO', 'demoData', batch, `demo data added: ${docs.length} records in ${DEMO.DEMO_PLANTS.length} demo plants`, 'ALL');
   return { written: docs.length, byCollection: tally(docs), plants: DEMO.PLANTS.map(p => p.name) };
@@ -572,8 +652,13 @@ async function checkPin(kind, id, pin) {
 exports.sessionPin = onCall(async req => {
   const me = await caller(req, STAFF), { kind, id, action = 'get', hours } = req.data || {};
   if (!['exam', 'att'].includes(kind) || !id || String(id).includes('/') || !['get', 'new', 'end'].includes(action)) throw bad('Invalid request');
-  const s = await db.doc(`${kind === 'exam' ? 'assessments' : 'trainingPlans'}/${id}`).get(); if (!s.exists) throw bad(kind === 'exam' ? 'Exam not found' : 'Training not found');
-  const plantId = s.data().plantId || 'ALL'; if (plantId !== 'ALL' && !samePlant(me, plantId)) throw deny();
+  const combo = kind === 'exam' ? parseCombo(id) : null; let plantId;
+  if (combo) { if (!combo.stage || !combo.plantId) throw bad('Invalid request'); plantId = combo.plantId; }
+  else {
+    const s = await db.doc(`${kind === 'exam' ? 'assessments' : 'trainingPlans'}/${id}`).get(); if (!s.exists) throw bad(kind === 'exam' ? 'Exam not found' : 'Training not found');
+    plantId = s.data().plantId || 'ALL';
+  }
+  if (plantId !== 'ALL' && !samePlant(me, plantId)) throw deny();
   const key = plantId !== 'ALL' ? plantId : me.role === 'superAdmin' ? 'ALL' : me.plantId;   // a shared exam keeps one PIN per plant
   if (!key) throw deny();
   const ref = pinRef(kind, id), d = (await ref.get()).data() || {}, pins = Object.fromEntries(livePins(d));
@@ -587,48 +672,116 @@ exports.sessionPin = onCall(async req => {
   return { pin: pins[key]?.pin || '', expiresAt: pins[key]?.expiresAt || 0 };
 });
 
+/** "combo~S1~<plantId>" = all pending topics of a stage (Dojo QR) · "combo~ids~<assignmentId>~…" = selected topics (signed-in only) */
+function parseCombo(id) {
+  if (!String(id || '').startsWith('combo~')) return null;
+  const [, kind, ...rest] = String(id).split('~');
+  if (kind === 'ids' && rest.length && rest.length <= 40 && rest.every(x => x && !x.includes('/'))) return { ids: [...new Set(rest)] };
+  if (L.STAGES.includes(kind) && rest[0]) return { stage: kind, plantId: rest[0] };
+  throw bad('This exam link is not valid');
+}
+const inWindow = (A, now = new Date()) => !(IST(A.startAt) && now < IST(A.startAt)) && !(IST(A.endAt) && now > IST(A.endAt));
+
+/** → { emp, items: [{ A, asg, mod, maxAtt, passPct }], combo } – one item for an ordinary exam, several for a combined test */
 async function examTarget(examId, code, req) {
   const user = await dojoUser(req);
   if (!user && !(await pubOn('exam'))) throw deny('Exams without sign-in are switched off by the administrator');
   code = upCode(code); if (!examId) throw bad('This exam link is not valid'); if (!code) throw bad('Enter your employee code');
-  const as = await db.doc(`assessments/${examId}`).get(); if (!as.exists) throw bad('This exam link is not valid');
-  const A = { id: as.id, ...as.data() };
-  if (A.active === false || A.method !== 'MCQ (online)' || A.publicAccess === false || !(A.questions || []).length) throw bad('This exam is not open');
-  const now = new Date(), st = IST(A.startAt), en = IST(A.endAt);
-  if (st && now < st) throw bad(`This exam opens on ${String(A.startAt).replace('T', ' at ')}`);
-  if (en && now > en) throw bad('The time for this exam is over');
-  const pinPlants = user ? null : await checkPin('exam', A.id, (req.data || {}).pin);
+  const combo = parseCombo(examId), usable = x => x.active !== false && x.method === 'MCQ (online)' && (x.questions || []).length;
+  const all = await assessmentList(); let single = null;
+  if (!combo) {
+    single = all.find(x => x.id === examId); if (!single) throw bad('This exam link is not valid');
+    if (!usable(single) || single.publicAccess === false) throw bad('This exam is not open');
+    const now = new Date(), st = IST(single.startAt), en = IST(single.endAt);
+    if (st && now < st) throw bad(`This exam opens on ${String(single.startAt).replace('T', ' at ')}`);
+    if (en && now > en) throw bad('The time for this exam is over');
+  }
+  if (combo?.ids && !user) throw deny('Please sign in to take a test of selected topics');
+  const pinPlants = user ? null : await checkPin('exam', examId, (req.data || {}).pin);
   let emp = null;
-  if (A.plantId && A.plantId !== 'ALL') { const e = await db.doc(`employees/${A.plantId}__${code}`).get(); if (e.exists) emp = { id: e.id, ...e.data() }; }
+  const plant = combo ? combo.plantId : single.plantId !== 'ALL' ? single.plantId : '';
+  if (combo?.ids) {
+    const first = await db.doc(`trainingAssignments/${combo.ids[0]}`).get(); if (!first.exists) throw bad('This training is no longer assigned');
+    const e = await db.doc(`employees/${first.data().employeeId}`).get(); if (e.exists && upCode(e.data().code) === code) emp = { id: e.id, ...e.data() };
+  } else if (plant) { const e = await db.doc(`employees/${plant}__${code}`).get(); if (e.exists) emp = { id: e.id, ...e.data() }; }
   else { const q = await db.collection('employees').where('code', '==', code).get(); if (q.docs.length > 1) throw bad('This code exists in more than one plant – please contact your trainer'); if (q.docs.length === 1) emp = { id: q.docs[0].id, ...q.docs[0].data() }; }
   if (!emp || emp.status !== 'Active') throw bad('Employee code not found');
   if (user?.role === 'employee' && user.employeeId !== emp.id) throw deny('This employee code does not belong to your login');
+  if (combo && user && !['superAdmin', 'employee'].includes(user.role) && user.plantId !== emp.plantId) throw deny('This employee belongs to another plant');
   if (pinPlants && !pinPlants.includes('ALL') && !pinPlants.includes(emp.plantId)) throw bad('This session PIN is for another plant');
-  const mods = await moduleMap(), mod = mods.get(A.moduleId);
-  const mine = (await db.collection('trainingAssignments').where('employeeId', '==', emp.id).get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(a => a.moduleId === A.moduleId);
-  const asg = mine.find(a => L.OPEN.includes(a.status));
-  if (!asg) throw bad(mine.some(a => a.status === 'Completed') ? 'You have already passed this exam' : mine.some(a => a.status === 'Failed') ? 'You have used all attempts for this exam – please contact your trainer' : 'This exam is not assigned to you – please contact your trainer');
-  const S = await settings(), maxAtt = Number(mod?.maxAttempts || S.general.maxAttempts);
-  return { A, emp, asg, mod, maxAtt, passPct: A.passPct ?? mod?.passPct ?? S.general.defaultPassPct };
+
+  const mods = await moduleMap(), modObj = Object.fromEntries(mods), mine = await assignmentsOf(emp.id), S = await settings();
+  const lowest = await pendingStage(emp, mine, mods, all, S);
+  const locked = a => L.isLocked(L.stageOf(a, modObj), lowest), lockMsg = a => `Stage ${L.stageOf(a, modObj)} is locked – first qualify all ${lowest} topics`;
+  const every = await frequencyOf(emp, S), wait = a => L.waitUntil(a, every, L.today());
+  const examFor = a => {
+    const ok = x => usable(x) && inWindow(x) && [a.plantId, 'ALL'].includes(x.plantId) && (user || x.publicAccess !== false);
+    return all.find(x => x.id === a.examId && ok(x)) || all.find(x => x.moduleId === a.moduleId && ok(x)) || null;
+  };
+  const item = (A, asg) => {
+    const mod = mods.get(asg.moduleId);
+    return { A, asg, mod, maxAtt: Number(mod?.maxAttempts || S.general.maxAttempts), passPct: mod?.passPct ?? A.passPct ?? S.general.defaultPassPct };
+  };
+  let items;
+  if (!combo) {
+    const own = mine.filter(a => a.moduleId === single.moduleId), asg = own.find(a => L.OPEN.includes(a.status));
+    if (!asg) throw bad(own.some(a => a.status === 'Completed') ? 'You have already passed this exam' : own.some(a => a.status === 'Failed') ? 'You have used all attempts for this exam – please contact your trainer' : 'This exam is not assigned to you – please contact your trainer');
+    if (locked(asg)) throw bad(lockMsg(asg));
+    if (wait(asg)) throw bad(waitMsg(asg.moduleName, every, wait(asg)));
+    items = [item(single, asg)];
+  } else if (combo.ids) {
+    items = combo.ids.map(id => {
+      const asg = mine.find(a => a.id === id);
+      if (!asg || !L.OPEN.includes(asg.status)) throw bad(`${asg?.moduleName || 'A selected topic'} is not pending any more – please refresh and select again`);
+      if (locked(asg)) throw bad(lockMsg(asg));
+      if (wait(asg)) throw bad(waitMsg(asg.moduleName, every, wait(asg)));
+      const A = examFor(asg); if (!A) throw bad(`No question bank is open for ${asg.moduleName}`);
+      return item(A, asg);
+    });
+  } else {
+    const due = mine.filter(a => L.OPEN.includes(a.status) && L.stageOf(a, modObj) === combo.stage);
+    if (due.length && locked(due[0])) throw bad(lockMsg(due[0]));
+    const seen = new Set();
+    const ready = due.filter(a => !wait(a));
+    if (due.length && !ready.length) throw bad(waitMsg(`${combo.stage} topics`, every, due.map(wait).sort()[0]));
+    items = ready.sort((a, b) => String(a.moduleName).localeCompare(String(b.moduleName))).filter(a => !seen.has(a.moduleId) && seen.add(a.moduleId)).map(a => ({ a, A: examFor(a) })).filter(x => x.A).map(x => item(x.A, x.a)).slice(0, 40);
+    if (!items.length) throw bad(due.length ? `No question bank is open for your ${combo.stage} topics – please contact your trainer` : `You have no pending ${combo.stage} topics`);
+  }
+  return { emp, items, combo };
 }
 const nameOf = async (col, id) => (id ? (await db.doc(`${col}/${id}`).get()).data()?.name || '' : '');
 
+const comboTitle = (combo, items) => combo.stage ? `Combined test – ${combo.stage}` : items.length === 1 ? items[0].asg.moduleName : `Combined test – ${items.length} topics`;
+const comboMinutes = items => items.every(i => Number(i.A.timeLimitMin) > 0) ? items.reduce((t, i) => t + Number(i.A.timeLimitMin), 0) : 0;
+const sameOr = (values, other) => values.every(v => v === values[0]) ? values[0] : other;
+
 exports.examLookup = onCall(async req => {
-  const { A, emp, asg, maxAtt, passPct } = await examTarget((req.data || {}).examId, (req.data || {}).code, req);
+  const { emp, items, combo } = await examTarget((req.data || {}).examId, (req.data || {}).code, req), { A, asg, maxAtt, passPct } = items[0];
   const [dep, des, pl] = await Promise.all([nameOf('departments', emp.departmentId), nameOf('designations', emp.designationId), nameOf('plants', emp.plantId)]);
-  return {
-    employee: { name: emp.name, code: emp.code || upCode((req.data || {}).code), department: dep, designation: des, plant: pl, category: emp.category || '' },
-    exam: { title: A.title, instructions: A.instructions || '', passPct, timeLimitMin: Number(A.timeLimitMin) || 0, endAt: A.endAt || '', questionCount: A.questions.length, attempt: (asg.attempts || 0) + 1, maxAttempts: maxAtt, moduleName: asg.moduleName }
-  };
+  const employee = { name: emp.name, code: emp.code || upCode((req.data || {}).code), department: dep, designation: des, plant: pl, category: emp.category || '' };
+  if (!combo) return { employee, exam: { title: A.title, instructions: A.instructions || '', passPct, timeLimitMin: Number(A.timeLimitMin) || 0, endAt: A.endAt || '', questionCount: A.questions.length, attempt: (asg.attempts || 0) + 1, maxAttempts: maxAtt, moduleName: asg.moduleName } };
+  const common = sameOr(items.map(i => i.passPct), null);             // when pass marks differ, each topic shows its own
+  return { employee, exam: { title: comboTitle(combo, items), combined: true, topics: items.map(i => i.asg.moduleName + (common == null ? ` (pass ${i.passPct}%)` : '')), moduleName: '',
+    instructions: items.length > 1 ? 'Each topic is passed or failed on its own. Only failed topics need to be taken again.' : items[0].A.instructions || '',
+    passPct: common, timeLimitMin: comboMinutes(items), endAt: items.map(i => i.A.endAt).filter(Boolean).sort()[0] || '',
+    questionCount: items.reduce((t, i) => t + i.A.questions.length, 0) } };
 });
 
+/** question ids repeat across question banks, so a combined paper prefixes them with the topic number */
+const qid = (combo, k, id) => combo ? `k${k}_${id}` : id;
+
 exports.examStart = onCall(async req => {
-  const { A, emp, asg } = await examTarget((req.data || {}).examId, (req.data || {}).code, req), now = Date.now(), limit = (Number(A.timeLimitMin) || 0) * 60000;
-  const open = (await db.collection('examSessions').where('assignmentId', '==', asg.id).get()).docs.map(d => ({ id: d.id, ...d.data() }))
-    .filter(x => !x.submitted && x.assessmentId === A.id && (!x.expiresAt || x.expiresAt + GRACE_MS > now)).sort((a, b) => b.startedAt - a.startedAt)[0];     // a page refresh resumes the same timer
-  const ses = open || { id: db.collection('examSessions').doc().id, assessmentId: A.id, assignmentId: asg.id, employeeId: emp.id, plantId: asg.plantId, startedAt: now, expiresAt: limit ? now + limit : 0, submitted: false };
+  const examId = (req.data || {}).examId, { emp, items, combo } = await examTarget(examId, (req.data || {}).code, req), now = Date.now();
+  const limit = (combo ? comboMinutes(items) : Number(items[0].A.timeLimitMin) || 0) * 60000, list = items.map(i => ({ assessmentId: i.A.id, assignmentId: i.asg.id }));
+  const sig = l => l.map(x => `${x.assessmentId}:${x.assignmentId}`).join(',');
+  const open = (await db.collection('examSessions').where('assignmentId', '==', list[0].assignmentId).get()).docs.map(d => ({ id: d.id, ...d.data() }))
+    .filter(x => !x.submitted && sig(x.items || [x]) === sig(list) && !!x.combined === !!combo && (!x.expiresAt || x.expiresAt + GRACE_MS > now)).sort((a, b) => b.startedAt - a.startedAt)[0];     // a page refresh resumes the same timer
+  // choosing a different set of topics must not restart the clock of a paper that is still running
+  const running = open || !limit ? [] : (await db.collection('examSessions').where('employeeId', '==', emp.id).get()).docs.map(d => d.data())
+    .filter(x => !x.submitted && x.expiresAt > now && (x.items || [x]).some(y => list.some(z => z.assignmentId === y.assignmentId))).map(x => x.expiresAt);
+  const ses = open || { id: db.collection('examSessions').doc().id, ...list[0], items: list, combined: !!combo, employeeId: emp.id, plantId: items[0].asg.plantId, startedAt: now, expiresAt: limit ? Math.min(now + limit, ...running) : 0, submitted: false };
   if (!open) { const { id, ...rest } = ses; await db.doc(`examSessions/${id}`).set({ ...rest, createdAt: FV.serverTimestamp() }); }
-  return { sessionId: ses.id, now, expiresAt: ses.expiresAt || 0, questions: A.questions.map(q => ({ id: q.id, text: q.text, options: q.options, marks: q.marks || 1, tr: q.tr || {} })) };
+  return { sessionId: ses.id, now, expiresAt: ses.expiresAt || 0, questions: items.flatMap((i, k) => i.A.questions.map(q => ({ id: qid(combo, k, q.id), text: q.text, options: q.options, marks: q.marks || 1, tr: q.tr || {}, ...(combo ? { topic: i.asg.moduleName } : {}) }))) };
 });
 
 /** the trainee picked a local language during the exam: questions in that language (grading and results stay on the English master) */
@@ -638,8 +791,15 @@ exports.examTranslate = onCall(async req => {
   const ss = await db.doc(`examSessions/${sessionId}`).get(); if (!ss.exists) throw bad('Exam session not found');
   const ses = ss.data(); if (ses.submitted || (ses.expiresAt && Date.now() > ses.expiresAt + GRACE_MS)) throw bad('This exam is already closed');
   if (!req.auth && !(await pubOn('exam'))) throw deny('Exams without sign-in are switched off by the administrator');
-  const as = await db.doc(`assessments/${ses.assessmentId}`).get(); if (!as.exists) throw bad('Exam not available');
-  try { return { tr: await TR.translateQuestions({ admin, db, assessmentId: ses.assessmentId, questions: as.data().questions || [], lang }) }; }
+  try {
+    const tr = {};
+    for (const [k, it] of (ses.items || [ses]).entries()) {
+      const as = await db.doc(`assessments/${it.assessmentId}`).get(); if (!as.exists) throw new Error('Exam not available');
+      const one = await TR.translateQuestions({ admin, db, assessmentId: it.assessmentId, questions: as.data().questions || [], lang });
+      for (const [id, v] of Object.entries(one)) tr[qid(ses.combined, k, id)] = v;
+    }
+    return { tr };
+  }
   catch (e) { console.error('examTranslate', e.message); throw new HttpsError('unavailable', 'Translation is not available right now'); }
 });
 
@@ -649,18 +809,42 @@ exports.examSubmit = onCall(async req => {
   const ses = ss.data(); if (ses.submitted) throw bad('This exam was already submitted');
   if (!req.auth && !(await pubOn('exam'))) throw deny('Exams without sign-in are switched off by the administrator');
   if (ses.expiresAt && Date.now() > ses.expiresAt + GRACE_MS) { await sRef.update({ submitted: true, outcome: 'expired' }); throw bad('Time is over – your answers could not be accepted. Please contact your trainer.'); }
-  const [as, key, asgS] = await Promise.all([db.doc(`assessments/${ses.assessmentId}`).get(), db.doc(`assessmentKeys/${ses.assessmentId}`).get(), db.doc(`trainingAssignments/${ses.assignmentId}`).get()]);
-  if (!as.exists || !key.exists || !asgS.exists) throw bad('Exam not available'); const A = as.data(), asg = { id: asgS.id, ...asgS.data() }, K = key.data().answers || {};
-  const g = L.gradeMcq(A.questions || [], answers || {}, K);
+  const S = await settings(), every = await frequencyOf((await db.doc(`employees/${ses.employeeId}`).get()).data(), S);
+  let blocked = '';
+  const found = await Promise.all((ses.items || [ses]).map(async (it, k) => {
+    const [as, key, asgS] = await Promise.all([db.doc(`assessments/${it.assessmentId}`).get(), db.doc(`assessmentKeys/${it.assessmentId}`).get(), db.doc(`trainingAssignments/${it.assignmentId}`).get()]);
+    if (!as.exists || !key.exists || !asgS.exists || !L.OPEN.includes(asgS.data().status)) return null;     // topic deleted or closed while the test was running
+    const wait = L.waitUntil(asgS.data(), every, L.today());
+    if (wait) { blocked = waitMsg(asgS.data().moduleName, every, wait); return null; }
+    return { k, assessmentId: it.assessmentId, A: as.data(), asg: { id: asgS.id, ...asgS.data() }, K: key.data().answers || {} };
+  }));
+  const items = found.filter(Boolean); if (!items.length) throw bad(blocked || 'Exam not available');
   await sRef.update({ submitted: true, outcome: 'graded', submittedAt: FV.serverTimestamp() });         // closed first: a double click cannot count two attempts
-  const r = await applyResult({ assignmentId: ses.assignmentId, method: 'MCQ', score: g.got, maxScore: g.max, assessmentId: ses.assessmentId, passPct: A.passPct, assessor: { uid: 'public-exam', name: 'System (online MCQ, no sign-in)' } });
-  const out = { submitted: true, showResult: A.showResult !== false };
-  if (out.showResult) Object.assign(out, { pct: r.pct, score: g.got, maxScore: g.max, result: r.result, status: r.status, attempt: r.attempt });
-  if (A.showAnswers === 'afterSubmit') out.review = (A.questions || []).map(q => ({ id: q.id, picked: answers?.[q.id] ?? null, correct: Number(K[q.id]) }));
-  const mod = (await moduleMap()).get(asg.moduleId);
-  if (A.allowCertificate && out.showResult && r.result === 'Pass' && (mod?.certificate || asg.materialId || asg.ackAt)) {
-    const [c, dep, pl] = await Promise.all([db.doc(`certificates/${asg.id}`).get(), nameOf('departments', asg.departmentId), nameOf('plants', asg.plantId)]);
-    out.certificate = { id: asg.id, trainerName: await trainerFor(asg), passPct: A.passPct ?? mod.passPct ?? null, employeeName: asg.employeeName, employeeCode: asg.employeeCode, departmentName: dep, plantName: pl, moduleName: asg.moduleName, score: r.pct, completedDate: L.today(), certNo: c.data()?.certNo || '', provisional: !c.data()?.certNo };
+  const topics = [], certificates = [], review = [], mods = await moduleMap();
+  for (const { k, assessmentId, A, asg, K } of items) {
+    const own = Object.fromEntries((A.questions || []).map(q => [q.id, answers?.[qid(ses.combined, k, q.id)]]).filter(([, v]) => v !== undefined));
+    const g = L.gradeMcq(A.questions || [], own, K);
+    const r = await applyResult({ assignmentId: asg.id, method: 'MCQ', score: g.got, maxScore: g.max, assessmentId, passPct: A.passPct, assessor: { uid: 'public-exam', name: 'System (online MCQ, no sign-in)' } });
+    const show = A.showResult !== false;
+    topics.push({ name: asg.moduleName, show, ...(show ? { nextAttempt: r.nextAttempt, pct: r.pct, score: g.got, maxScore: g.max, result: r.result, status: r.status, attempt: r.attempt } : {}) });
+    if (A.showAnswers === 'afterSubmit') review.push(...(A.questions || []).map(q => ({ id: qid(ses.combined, k, q.id), picked: own[q.id] ?? null, correct: Number(K[q.id]) })));
+    const mod = mods.get(asg.moduleId);
+    if (A.allowCertificate && show && r.result === 'Pass' && (mod?.certificate || asg.materialId || asg.ackAt)) {
+      const [c, dep, pl] = await Promise.all([db.doc(`certificates/${asg.id}`).get(), nameOf('departments', asg.departmentId), nameOf('plants', asg.plantId)]);
+      certificates.push({ id: asg.id, trainerName: await trainerFor(asg), passPct: mod?.passPct ?? A.passPct ?? null, employeeName: asg.employeeName, employeeCode: asg.employeeCode, departmentName: dep, plantName: pl, moduleName: asg.moduleName, score: r.pct, completedDate: L.today(), certNo: c.data()?.certNo || '', provisional: !c.data()?.certNo });
+    }
+  }
+  const out = { submitted: true, showResult: topics.some(t => t.show) };
+  if (review.length) out.review = review;
+  if (!ses.combined) {
+    const t = topics[0]; if (t.show) Object.assign(out, { nextAttempt: t.nextAttempt, pct: t.pct, score: t.score, maxScore: t.maxScore, result: t.result, status: t.status, attempt: t.attempt });
+    if (certificates[0]) out.certificate = certificates[0];
+    return out;
+  }
+  Object.assign(out, { combined: true, topics, certificates });
+  if (topics.every(t => t.show)) {
+    const score = topics.reduce((n, t) => n + t.score, 0), maxScore = topics.reduce((n, t) => n + t.maxScore, 0), pass = topics.every(t => t.result === 'Pass');
+    Object.assign(out, { score, maxScore, pct: maxScore ? Math.round(1000 * score / maxScore) / 10 : 0, result: pass ? 'Pass' : 'Fail' });
   }
   return out;
 });
@@ -742,7 +926,7 @@ exports.topMgmt = onCall(async req => {
 // The browser draws the Super Admin dashboard (js/modules/dashboard.js) from this snapshot. Personal data never leaves the server:
 // employee names/codes are replaced, contact/photo/comment fields and audit stamps are dropped. Switch: Master Settings → Public access → Top Management.
 const TM_COLS = { employees: 'employees', asg: 'trainingAssignments', plans: 'trainingPlans', skills: 'skillMatrices', comp: 'competencyRecords', rev: 'effectivenessReviews', def: 'defectLearning', mp: 'manpowerPlanning', abs: 'absenteeismRecords', attr: 'attritionRecords', vol: 'productionVolume' };
-const TM_REF = ['departments', 'sections', 'designations', 'trainingCategories', 'trainingModules'];
+const TM_REF = ['departments', 'sections', 'designations', 'trainingCategories', 'trainingModules', 'masters'];
 const TM_EMP_KEEP = ['plantId', 'departmentId', 'sectionId', 'designationId', 'status', 'category', 'doj', 'empType', 'gender'];
 const TM_ASG_KEEP = ['plantId', 'employeeId', 'departmentId', 'type', 'status', 'dueDate', 'completedDate', 'categoryId', 'moduleId', 'moduleName', 'defectId', 'examId', 'ackAt', 'assessmentRequired', 'sectionId'];
 const TM_DROP = /^(created|updated|assessed|approved|reviewed|verified)(By|At)?$|By(Name|Id)?$|^(assessorName|assessorId|userName|userId|displayName|fromName|employeeCodes|employeeNames|email|phone|mobile|photo|signature|comment|comments|remarks|note|notes|address|employeeName|employeeCode|trainer|trainerName|faculty|evidence|attachments?|url)$/i;
@@ -769,7 +953,7 @@ exports.topMgmtDashboard = onCall({ timeoutSeconds: 120, memory: '1GiB' }, async
   const all = async c => (await db.collection(c).get()).docs.map(x => ({ id: x.id, ...x.data() }));
   const [plants, ...refs] = await Promise.all([all('plants'), ...TM_REF.map(all)]);
   const out = { generatedAt: Date.now(), plants: plants.map(p => ({ id: p.id, name: p.name, code: p.code || '', active: p.active !== false })).sort((a, b) => String(a.name).localeCompare(String(b.name))) };
-  TM_REF.forEach((c, i) => { out[c] = refs[i].map(x => ({ id: x.id, name: x.name || '', plantId: x.plantId || 'ALL', departmentId: x.departmentId || '', active: x.active !== false, code: x.code || '' })); });
+  TM_REF.forEach((c, i) => { out[c] = refs[i].map(x => ({ id: x.id, name: x.name || '', ...(c === 'masters' ? { type: x.type || '', group: x.group || '' } : {}), plantId: x.plantId || 'ALL', departmentId: x.departmentId || '', active: x.active !== false, code: x.code || '' })); });
   const sets = await Promise.all(Object.values(TM_COLS).map(all));
   Object.keys(TM_COLS).forEach((k, i) => {
     let rows = sets[i];

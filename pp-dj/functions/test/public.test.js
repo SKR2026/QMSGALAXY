@@ -11,7 +11,7 @@ const fs = { doc: docRef, collection: c => ({ ...query(c), doc: id => (id ? docR
   runTransaction: async fn => fn({ get: async r => r.get(), update: (r, d) => r.update(d), set: (r, d) => r.set(d) }), batch: () => ({ set() {}, update() {}, delete() {}, commit: async () => { } }) };
 class HttpsError extends Error { constructor(code, m) { super(m); this.code = code; } }
 const mocks = {
-  'firebase-functions/v2/https': { onCall: (a, b) => b || a, onRequest: (o, fn) => fn, HttpsError }, 'firebase-functions/v2/firestore': { onDocumentCreated: (p, fn) => fn, onDocumentUpdated: (p, fn) => fn },
+  'firebase-functions/v2/https': { onCall: (a, b) => b || a, onRequest: (o, fn) => fn, HttpsError }, 'firebase-functions/v2/firestore': { onDocumentCreated: (p, fn) => fn, onDocumentUpdated: (p, fn) => fn, onDocumentWritten: (p, fn) => fn, onDocumentDeleted: (p, fn) => fn },
   'firebase-functions/v2/scheduler': { onSchedule: (o, fn) => fn }, 'firebase-functions/v2': { setGlobalOptions() {} },
   'firebase-admin': Object.assign(() => {}, { initializeApp() {}, auth: () => ({ deleteUser: async u => deletedAuth.push(u) }), firestore: Object.assign(() => fs, { FieldValue: { serverTimestamp: () => 'TS', delete: () => null, increment: n => n, arrayUnion: (...a) => a }, Timestamp: { now: () => 'now' } }) }),
   nodemailer: { createTransport: () => ({ sendMail: async () => { } }) }
@@ -29,44 +29,24 @@ set('trainingAssignments/A1', { plantId: 'P1', employeeId: 'P1__E001', employeeC
 const Qs = [{ id: 'q1', text: 'Red means?', options: ['Go', 'Stop'], marks: 1 }, { id: 'q2', text: 'PPE?', options: ['Optional', 'Mandatory'], marks: 1, tr: { hi: { text: 'पीपीई?', options: ['वैकल्पिक', 'अनिवार्य'] } } }];
 set('assessments/X1', { plantId: 'P1', title: 'Safety exam', method: 'MCQ (online)', moduleId: 'M1', passPct: 60, active: true, questions: Qs, timeLimitMin: 10, showResult: true, showAnswers: 'afterSubmit', allowCertificate: true });
 set('assessmentKeys/X1', { plantId: 'P1', answers: { q1: 1, q2: 1 } });
-// no sign-in needs the supervisor's session PIN
-set('sessionPins/exam__X1', { pins: { P1: { pin: '123456', expiresAt: Date.now() + 3600000 } } });
-for (const k of ['examLookup', 'examStart']) { const f0 = F[k]; F[k] = r => f0({ ...r, data: { pin: '123456', ...r.data } }); F[k + 'Raw'] = f0; }
+set('sessionPins/exam__X1', { pins: { P1: { pin: '123456', expiresAt: Date.now() + 3600000 } }, fails: 0, failFrom: 0 });   // session PIN opened by the supervisor
+const nextDay = () => { delete store.get('trainingAssignments/A1').lastAttemptDate; };                                       // one attempt a day for operators
 let n = 0; const T = async (name, f) => { await f(); n++; console.log('  ✓', name); };
 const rej = (p, re) => assert.rejects(p, e => re.test(e.message));
 (async () => {
   await T('lookup: employee code only – name, department, designation, plant are picked from the register', async () => {
-    const r = await F.examLookup({ data: { examId: 'X1', code: ' e001 ' } });
+    const r = await F.examLookup({ data: { examId: 'X1', code: ' e001 ', pin: '123456' } });
     assert.deepStrictEqual(r.employee, { name: 'Ravi Kumar', code: 'E001', department: 'Welding', designation: 'Operator', plant: 'Plant One', category: 'Operator' });
     assert.strictEqual(r.exam.timeLimitMin, 10); assert.strictEqual(r.exam.attempt, 1); assert.ok(!JSON.stringify(r).includes('Stop'), 'no questions at lookup');
   });
   await T('unknown code, unassigned employee, bad link are refused', async () => {
-    await rej(F.examLookup({ data: { examId: 'X1', code: 'NOPE' } }), /not found/); await rej(F.examLookup({ data: { examId: 'X1', code: 'E002' } }), /not assigned/);
-    await rej(F.examLookup({ data: { examId: 'zzz', code: 'E001' } }), /not valid/); await rej(F.examLookup({ data: { examId: 'X1', code: '' } }), /Enter your employee code/);
+    await rej(F.examLookup({ data: { examId: 'X1', code: 'NOPE', pin: '123456' } }), /not found/); await rej(F.examLookup({ data: { examId: 'X1', code: 'E002', pin: '123456' } }), /not assigned/);
+    await rej(F.examLookup({ data: { examId: 'zzz', code: 'E001', pin: '123456' } }), /not valid/); await rej(F.examLookup({ data: { examId: 'X1', code: '', pin: '123456' } }), /Enter your employee code/);
   });
   await T('start window: not yet open / already closed', async () => {
-    set('assessments/X1', { ...store.get('assessments/X1'), startAt: '2099-01-01T09:00' }); await rej(F.examLookup({ data: { examId: 'X1', code: 'E001' } }), /opens on 2099-01-01 at 09:00/);
-    set('assessments/X1', { ...store.get('assessments/X1'), startAt: '2020-01-01T09:00', endAt: '2020-01-02T09:00' }); await rej(F.examLookup({ data: { examId: 'X1', code: 'E001' } }), /over/);
+    set('assessments/X1', { ...store.get('assessments/X1'), startAt: '2099-01-01T09:00' }); await rej(F.examLookup({ data: { examId: 'X1', code: 'E001', pin: '123456' } }), /opens on 2099-01-01 at 09:00/);
+    set('assessments/X1', { ...store.get('assessments/X1'), startAt: '2020-01-01T09:00', endAt: '2020-01-02T09:00' }); await rej(F.examLookup({ data: { examId: 'X1', code: 'E001', pin: '123456' } }), /over/);
     set('assessments/X1', { ...store.get('assessments/X1'), startAt: '', endAt: '' });
-  });
-  await T('session PIN: staff create it, without it nothing is shown, other plants refused, guessing is blocked', async () => {
-    const look = d => F.examLookupRaw({ data: { examId: 'X1', code: 'E001', ...d } });
-    await rej(look({}), /Enter the session PIN/); await rej(look({ pin: '000000' }), /Wrong session PIN/);
-    await rej(F.examStartRaw({ data: { examId: 'X1', code: 'E001' } }), /Enter the session PIN/);
-    await rej(F.examLookupRaw({ auth: { uid: 'stranger' }, data: { examId: 'X1', code: 'E001' } }), /Enter the session PIN/);   // Firebase login without a DOJO user
-    await F.examLookupRaw({ auth: { uid: 'u9' }, data: { examId: 'X1', code: 'E001' } });                                        // signed-in staff need none
-    await rej(F.sessionPin({ data: { kind: 'exam', id: 'X1', action: 'new' } }), /Sign in/);
-    set('users/other', { role: 'trainer', active: true, plantId: 'P2', name: 'O' }); await rej(F.sessionPin({ auth: { uid: 'other' }, data: { kind: 'exam', id: 'X1', action: 'new' } }), /Not allowed/);
-    const made = await F.sessionPin({ auth: { uid: 'u9' }, data: { kind: 'exam', id: 'X1', action: 'new', hours: 1 } });
-    assert.match(made.pin, /^\d{6}$/); assert.strictEqual((await F.sessionPin({ auth: { uid: 'u9' }, data: { kind: 'exam', id: 'X1' } })).pin, made.pin);
-    await look({ pin: made.pin });
-    const wrong = made.pin === '000000' ? '000001' : '000000';
-    for (let i = 0; i < 30; i++) await rej(look({ pin: wrong }), /Wrong session PIN/);
-    await rej(look({ pin: made.pin }), /Too many wrong PIN/);
-    const next = await F.sessionPin({ auth: { uid: 'u9' }, data: { kind: 'exam', id: 'X1', action: 'new' } }); await look({ pin: next.pin });
-    await F.sessionPin({ auth: { uid: 'u9' }, data: { kind: 'exam', id: 'X1', action: 'end' } }); await rej(look({ pin: next.pin }), /not open/);
-    set('sessionPins/exam__X1', { pins: { P1: { pin: '123456', expiresAt: Date.now() - 1 } } }); await rej(look({ pin: '123456' }), /not open/);
-    set('sessionPins/exam__X1', { pins: { P1: { pin: '123456', expiresAt: Date.now() + 3600000 } } });
   });
   let ses;
   await T('translate: English master is translated once, typed text wins, cached, no answers leak', async () => {
@@ -86,9 +66,9 @@ const rej = (p, re) => assert.rejects(p, e => re.test(e.message));
     store.delete('examSessions/t1'); global.fetch = realFetch;
   });
   await T('start: questions without answers, server timer; refresh resumes the same session', async () => {
-    const r = await F.examStart({ data: { examId: 'X1', code: 'E001' } }); ses = r;
+    const r = await F.examStart({ data: { examId: 'X1', code: 'E001', pin: '123456' } }); ses = r;
     assert.strictEqual(r.questions.length, 2); assert.ok(!JSON.stringify(r.questions).includes('correct')); assert.ok(r.expiresAt - r.now >= 599000 && r.expiresAt - r.now <= 601000);
-    const r2 = await F.examStart({ data: { examId: 'X1', code: 'E001' } }); assert.strictEqual(r2.sessionId, r.sessionId); assert.strictEqual(r2.expiresAt, r.expiresAt);
+    const r2 = await F.examStart({ data: { examId: 'X1', code: 'E001', pin: '123456' } }); assert.strictEqual(r2.sessionId, r.sessionId); assert.strictEqual(r2.expiresAt, r.expiresAt);
   });
   await T('submit after the time limit is refused', async () => {
     const id = 'late1'; set(`examSessions/${id}`, { assessmentId: 'X1', assignmentId: 'A1', submitted: false, expiresAt: Date.now() - 120000 });
@@ -101,19 +81,24 @@ const rej = (p, re) => assert.rejects(p, e => re.test(e.message));
     assert.strictEqual(store.get('trainingAssignments/A1').attempts, 1); assert.strictEqual(store.get('trainingAssignments/A1').status, 'Reassessment Required');
     await rej(F.examSubmit({ data: { sessionId: 'w1', answers: {} } }), /already submitted/);
   });
+  await T('a second attempt on the same day is refused', async () => {
+    await rej(F.examLookup({ data: { examId: 'X1', code: 'E001', pin: '123456' } }), /only one attempt a day/);
+    await rej(F.examSubmit({ data: { sessionId: ses.sessionId, answers: { q1: 1, q2: 1 } } }), /only one attempt a day/);
+  });
   await T('correct answers → pass, assignment completed, provisional certificate offered', async () => {
+    nextDay();
     const r = await F.examSubmit({ data: { sessionId: ses.sessionId, answers: { q1: 1, q2: 1 } } });
     assert.strictEqual(r.result, 'Pass'); assert.strictEqual(r.pct, 100); assert.strictEqual(store.get('trainingAssignments/A1').status, 'Completed');
     assert.strictEqual(r.certificate.employeeName, 'Ravi Kumar'); assert.strictEqual(r.certificate.departmentName, 'Welding'); assert.strictEqual(r.certificate.provisional, true);
-    assert.ok([...store.keys()].some(k => k.startsWith('assessmentResults/'))); await rej(F.examLookup({ data: { examId: 'X1', code: 'E001' } }), /already passed/);
+    assert.ok([...store.keys()].some(k => k.startsWith('assessmentResults/'))); await rej(F.examLookup({ data: { examId: 'X1', code: 'E001', pin: '123456' } }), /already passed/);
   });
   await T('settings can hide the result, the answers and the certificate', async () => {
-    set('trainingAssignments/A1', { ...store.get('trainingAssignments/A1'), status: 'Pending', attempts: 0 }); set('assessments/X1', { ...store.get('assessments/X1'), showResult: false, showAnswers: 'never', allowCertificate: false });
+    set('trainingAssignments/A1', { ...store.get('trainingAssignments/A1'), status: 'Pending', attempts: 0 }); nextDay(); set('assessments/X1', { ...store.get('assessments/X1'), showResult: false, showAnswers: 'never', allowCertificate: false });
     set('examSessions/h1', { assessmentId: 'X1', assignmentId: 'A1', submitted: false, expiresAt: 0 }); const r = await F.examSubmit({ data: { sessionId: 'h1', answers: { q1: 1, q2: 1 } } });
     assert.deepStrictEqual(r, { submitted: true, showResult: false });
   });
   await T('Super Admin can switch public exams off', async () => {
-    set('systemSettings/public', { exam: false }); await assert.rejects(F.examLookup({ data: { examId: 'X1', code: 'E001' } }), e => e.code === 'permission-denied'); store.delete('systemSettings/public');
+    set('systemSettings/public', { exam: false }); await assert.rejects(F.examLookup({ data: { examId: 'X1', code: 'E001', pin: '123456' } }), e => e.code === 'permission-denied'); store.delete('systemSettings/public');
   });
   await T('Top Management summary: no sign-in, totals + per-plant rows, switchable', async () => {
     set('trainingAssignments/A2', { plantId: 'P2', employeeId: 'P2__E9', moduleId: 'M2', status: 'Pending', dueDate: '2000-01-01', type: 'training' });

@@ -12,6 +12,7 @@ export const examOf = (a, assessments) => assessments.find(x => x.id === a.examI
 export function takeExam(as, code, onDone) {
   const m = openModal(as.title, '<div id="exroot" class="p-1"></div>', { size: 'lg' });
   examFlow(m.el.querySelector('#exroot'), { examId: as.id, code, onFinish: () => { m.close(); onDone?.(); } });
+  return m;
 }
 
 /** open assignment of this employee for the material (if any) */

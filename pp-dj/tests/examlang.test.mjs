@@ -1,7 +1,7 @@
 // Exam language is each operator's own choice, remembered per employee code (not per device) – run: node tests/examlang.test.mjs
 import assert from 'assert';
 const store = new Map(); globalThis.localStorage = { getItem: k => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)) };
-const { examLang, setExamLang } = await import('../public/js/i18n.js');
+const { examLang, setExamLang } = await import('../js/i18n.js');
 let n = 0; const t = (name, f) => { f(); n++; console.log('  ✓', name); };
 t('a new operator starts in English', () => assert.strictEqual(examLang('E100'), 'en'));
 t('one operator picking Tamil does not change another operator on the same device', () => { setExamLang('ta', 'E100'); setExamLang('hi', 'E200'); assert.strictEqual(examLang('E100'), 'ta'); assert.strictEqual(examLang('E200'), 'hi'); assert.strictEqual(examLang('E300'), 'en'); });

@@ -1,6 +1,6 @@
 // Verifies every named import from a LOCAL module is actually exported (catches typos that only fail at runtime in the browser)
 import fs from 'fs'; import path from 'path';
-const root = new URL('../public/js/', import.meta.url).pathname;
+const root = new URL('../js/', import.meta.url).pathname;
 const files = []; const walk = d => fs.readdirSync(d, { withFileTypes: true }).forEach(e => e.isDirectory() ? walk(path.join(d, e.name)) : e.name.endsWith('.js') && files.push(path.join(d, e.name))); walk(root);
 const exportsOf = f => { const s = fs.readFileSync(f, 'utf8'), out = new Set();
   for (const m of s.matchAll(/export\s+(?:async\s+)?(?:function\*?|const|let|class)\s+([A-Za-z0-9_$]+)/g)) out.add(m[1]);

@@ -63,7 +63,7 @@ function loadPub() {
 }
 /** Draws the Super Admin dashboard inside `el` for the sign-in-free Top Management view. snap = result of the topMgmtDashboard function. */
 export async function renderPublic(el, snap) {
-  PUB = snap; ref.plants = snap.plants; for (const k of ['departments', 'sections', 'designations', 'trainingCategories', 'trainingModules']) ref[k] = snap[k] || []; ref.masters = []; indexRef();
+  PUB = snap; ref.plants = snap.plants; for (const k of ['departments', 'sections', 'designations', 'trainingCategories', 'trainingModules', 'masters']) ref[k] = snap[k] || []; indexRef();
   state.settings = { general: snap.settings?.general || {}, competency: snap.settings?.competency || {}, notifications: {} };
   state.profile = { role: 'superAdmin', name: 'Top Management' }; state.plantFilter = 'ALL';
   const pills = () => `<div class="filter-bar tm-bar mb-3 no-print"><div class="fgroup"><span class="flabel"><i class="bi bi-building"></i></span>${[['ALL', 'All Plants'], ...snap.plants.filter(p => p.active).map(p => [p.id, p.name])].map(([id, l]) => `<button type="button" class="fpill ${state.plantFilter === id ? 'on' : ''}" data-pl="${esc(id)}">${esc(l)}</button>`).join('')}</div></div>`;
@@ -79,7 +79,7 @@ const g = () => general();
 function ctx() {
   const y = fy, m = fmon, t = today(), empById = new Map(D.employees.map(e => [e.id, e]));
   const A = D.asg.filter(a => a.type !== 'learning'), Ap = A.filter(a => inFY(a.dueDate, y, m));
-  const act = D.employees.filter(e => e.status === 'Active'), opRe = new RegExp(g().operatorKeyword || 'operator', 'i'), ops = act.filter(e => opRe.test(e.category || ''));
+  const act = D.employees.filter(e => e.status === 'Active'), opRe = new RegExp(g().operatorKeyword || 'operator', 'i'), ops = act.filter(e => opRe.test(e.category || '') || ref.masters.some(x => x.type === 'employeeCategory' && x.name === e.category && x.group === 'Associate'));
   const skills = [...new Map([...D.skillsP, ...D.skillsA].map(s => [s.id, s])).values()];
   const dOf = a => a.departmentId || empById.get(a.employeeId)?.departmentId || '';
   return { y, m, t, empById, A, Ap, act, ops, opRe, skills, dOf, ks: fyKeys(y), ml: fyMonthLabels(), plans: D.plans.filter(p => p.status !== 'Cancelled' && p.status !== 'Proposed') };

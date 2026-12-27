@@ -57,7 +57,7 @@ export function crudPage(root, cfg) {
   }
   async function del(row) {
     if (!(await confirmBox(`Delete "${cfg.label?.(row) || row.name || row.title || row.id}"? This cannot be undone.`))) return;
-    try { await remove(cfg.collection, row.id, cfg.label?.(row) || row.name || row.title, row.plantId); toast('Deleted'); reload(); }
+    try { await remove(cfg.collection, row.id, cfg.label?.(row) || row.name || row.title, row.plantId); toast('Deleted'); await (cfg.afterDelete || cfg.afterBulk)?.(); reload(); }
     catch (e) { toast(e.message, 'error'); }
   }
   root.onclick = e => {

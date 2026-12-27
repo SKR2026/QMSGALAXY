@@ -1,1 +1,1 @@
-import '../../public/js/app.js';
+import '../../js/app.js';

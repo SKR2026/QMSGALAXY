@@ -257,3 +257,16 @@ The in-app PDF reader fetches files from Firebase Storage, so the bucket must al
 - **DOJO Learning Library** – Trainer and Employee: view only. Plant Admin: add, edit and assign for own plant. Delete: Super Admin only.
 - Deploy: website files **and** `firebase deploy --only firestore:rules,storage`.
 
+
+## v2.18.0
+- **Master Settings → Employee Categories**: each category has an *Assessment group* – **Associate** (topics by Section = process) or **STAMAN** (topics by Department). Until set, names containing associate / operator / trainee count as Associate.
+- **Training Modules**: new *Section / process* and *Applies to* fields; the stage is the qualification order S1 → S4.
+- **Competency Assessment → Take Test**: single or combined test for one employee; **Dojo combined test QR** (session PIN) for a whole S1 batch.
+- **My Training**: combined test of selected assigned topics.
+- Pass mark and maximum attempts come from the training module in Master Settings (then System Rules), for single and combined tests. The question bank's Passing % applies only when the module has none.
+- **Attempt frequency** (Master Settings → Employee Categories): once a day / week / month / no limit, per topic. Default: Associates once a day, STAMAN once a calendar month. Applies to online, QR and trainer-recorded assessments.
+- Each topic in a combined test passes or fails on its own. A later stage opens only after the earlier one is passed.
+- Lists refresh after delete; open assignments follow topic edits / deletes and employee section / category changes.
+- Deploy: website files **and** `firebase deploy --only functions` (combined exam and four new triggers).
+- **Demo data** now includes Associates and STAMAN, a process topic for every Section, a systems topic per Department, question banks for every stage and two fresh joiners (codes ending 001 = Associate, 005 = STAMAN) to try single and combined tests.
+- **Tests** restored from v2.16 and updated for the session PIN, the new triggers and the attempt limit: `npm install`, then `npm test`. `npm run test:tabs` opens every tab for every role on the demo data.

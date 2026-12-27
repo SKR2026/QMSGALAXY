@@ -1,11 +1,12 @@
 // Employee self-service portal: assigned training, online MCQ assessments, history, certificates, skills, materials
 import { state, ref, nm, mod, levelName, competencyScale, opts, isSuper } from '../state.js';
-import { list, listBy, getOne, save, callFn } from '../data.js';
+import { list, listBy, getOne, save, callFn, general } from '../data.js';
 import { $, esc, openModal, toast, badge, fmtDate, tableView, spinner, btn } from '../ui.js';
 import { openMaterial, assignmentFor, takeExam, examOf } from '../lib/readflow.js';
 import { isOverdue, isOpen, today, addDays, skillCells, OPEN } from '../calc.js';
 import { effStatus } from '../lib/assign.js';
 import { makeCertificate, trainerOf } from '../certpdf.js';
+import { lowestPendingStage, notYetAssigned, groupOf, attemptEvery, waitUntil, isLocked, stageOf, byStage } from '../lib/qualify.js';
 import { buildCard, mountCard } from '../lib/skillcard.js';
 import { examFlow } from '../public.js';
 import { openExtFeedback, openEffSheet, printExtFeedback, printEffSheet, pendingExternal, furtherCell, feedbackState, dtLabel, sheetDue, sheetState, sheetLate } from '../lib/trg.js';
@@ -24,13 +25,16 @@ export async function render(root) {
     <ul class="nav nav-tabs mb-3" id="mt">${[['open', 'Assigned training'], ['hist', 'Training history'], ['cert', 'Certificates'], ['card', 'My skill card'], ['skill', 'My skill matrix'], ['lib', 'Learning material'], ['trg', 'Feedback & effectiveness']].map(([k, l], i) => `<li class="nav-item"><a class="nav-link ${i ? '' : 'active'}" data-t="${k}" href="#">${l}</a></li>`).join('')}</ul><div id="mp"></div>`;
   const pane = $('#mp', root);
   const T = {
-    open: () => tableView(pane, {
-      cols: [{ label: 'Training', render: r => `<b>${esc(r.moduleName)}</b>${matsFor(r).length ? `<div class="small text-muted"><i class="bi bi-book"></i> ${matsFor(r).length} learning material${assess(r) ? ' · exam after reading' : ''}</div>` : ''}` },
+    open: () => { const n = combinable().length;
+      pane.innerHTML = `${n > 1 ? `<div class="text-end mb-2"><button class="btn btn-sm btn-success" id="mt-combo"><i class="bi bi-ui-checks"></i> Combined test (${n} topics)</button></div>` : ''}<div id="mt-open"></div>`;
+      $('#mt-combo', pane)?.addEventListener('click', combinedTest);
+      tableView($('#mt-open', pane), {
+      cols: [{ label: 'Stage', render: r => esc(stg(r)) }, { label: 'Training', render: r => `<b>${esc(r.moduleName)}</b>${matsFor(r).length ? `<div class="small text-muted"><i class="bi bi-book"></i> ${matsFor(r).length} learning material${assess(r) ? ' · exam after reading' : ''}</div>` : ''}` },
         { label: 'What to do', render: r => nextStep(r) },
         { label: 'Due', render: r => fmtDate(r.dueDate) }, { label: 'Status', render: r => badge(effStatus(r)) }, { label: 'Tries', render: r => r.attempts || 0 }],
-      rows: open.sort((a, b) => a.dueDate.localeCompare(b.dueDate)).concat(asg.filter(a => a.type === 'learning' && !a.ackAt && a.status !== 'Completed' && !open.includes(a))),
+      rows: open.sort((a, b) => (stg(a) || 'S9').localeCompare(stg(b) || 'S9') || a.dueDate.localeCompare(b.dueDate)).concat(asg.filter(a => a.type === 'learning' && !a.ackAt && a.status !== 'Completed' && !open.includes(a))),
       onAction: (act, a) => act === 'take' ? takeQuiz(a, assess(a)) : act === 'read' ? readMaterial(a) : ack(a), empty: 'No pending training 🎉'
-    }),
+    }); },
     trg: async () => {
       pane.innerHTML = spinner();
       const [plansL, fbs, sheets] = await Promise.all([list('trainingPlans').catch(() => []), listBy('externalFeedback', 'employeeId', eid).catch(() => []), listBy('effectivenessSheets', 'employeeId', eid).catch(() => [])]);
@@ -62,7 +66,22 @@ export async function render(root) {
   const matsFor = a => mats.filter(m => m.status !== 'Obsolete' && m.file?.url && (m.id === a.materialId || (a.moduleId && (m.moduleId === a.moduleId || assessments.find(x => x.id === m.examId)?.moduleId === a.moduleId))));
   const assess = a => { const m = mod(a.moduleId); return (m?.assessmentRequired || a.assessmentRequired || matsFor(a).length) && a.status !== 'Failed' ? examOf(a, assessments.filter(x => x.method === 'MCQ (online)')) : null; };
   // the single next action for a row: read first (if there is material), then the exam
-  const nextStep = r => matsFor(r).length && !r.ackAt ? `<button class="btn btn-sm btn-primary" data-act="read"><i class="bi bi-book"></i> Read material</button>`
+  // S1 before S2 …: a later stage stays locked until the earlier topics are qualified
+  const examModules = new Set(assessments.filter(x => x.method === 'MCQ (online)' && x.active !== false && x.questions?.length).map(x => x.moduleId));
+  const todo = emp ? notYetAssigned(ref.trainingModules, asg, emp, groupOf(emp.category, ref.masters, general().operatorKeyword), addDays(today(), -general().newJoinerWindowDays)) : [];
+  const lowest = lowestPendingStage([...asg, ...todo], ref.byId.trainingModules, examModules), stg = a => stageOf(a, ref.byId.trainingModules), locked = a => isLocked(stg(a), lowest);
+  const every = attemptEvery(emp?.category, ref.masters, general().operatorKeyword), wait = a => waitUntil(a, every, today());
+  const combinable = () => open.filter(a => OPEN.includes(a.status) && !locked(a) && !wait(a) && assess(a) && !(matsFor(a).length && !a.ackAt)).sort((a, b) => byStage({ stage: stg(a), name: a.moduleName }, { stage: stg(b), name: b.moduleName }));
+  const combinedTest = () => {
+    const list_ = combinable();
+    const m = openModal('Combined test – choose topics', list_.map(a => `<div class="form-check py-1"><input class="form-check-input" type="checkbox" value="${a.id}" id="cb-${a.id}" checked><label class="form-check-label" for="cb-${a.id}">${stg(a) ? `<b>${stg(a)}</b> · ` : ''}${esc(a.moduleName)}</label></div>`).join(''),
+      { size: 'md', footer: '<button class="btn btn-light" data-bs-dismiss="modal">Cancel</button><button class="btn btn-success" data-go><i class="bi bi-play-fill"></i> Start test</button>' });
+    m.el.querySelector('[data-go]').onclick = () => {
+      const ids = [...m.el.querySelectorAll('input:checked')].map(c => c.value); if (!ids.length) return toast('Select at least one topic', 'error');
+      m.el.addEventListener('hidden.bs.modal', () => takeExam({ id: `combo~ids~${ids.join('~')}`, title: `Combined test – ${ids.length} topic(s)` }, emp?.code, () => render(root)), { once: true }); m.close();
+    };
+  };
+  const nextStep = r => locked(r) ? `<span class="text-muted small"><i class="bi bi-lock"></i> Opens after ${lowest} is passed</span>` : wait(r) ? `<span class="text-muted small"><i class="bi bi-clock"></i> Next attempt from ${fmtDate(wait(r))}</span>` : matsFor(r).length && !r.ackAt ? `<button class="btn btn-sm btn-primary" data-act="read"><i class="bi bi-book"></i> Read material</button>`
     : assess(r) ? `<button class="btn btn-sm btn-success" data-act="take"><i class="bi bi-pencil-square"></i> Take exam</button>`
     : r.type === 'learning' && !r.materialId ? `<button class="btn btn-sm btn-outline-success" data-act="ack">Mark as read</button>` : '<span class="text-muted small">Your trainer will complete this</span>';
   const show = k => { root.querySelectorAll('#mt .nav-link').forEach(a => a.classList.toggle('active', a.dataset.t === k)); T[k](); };

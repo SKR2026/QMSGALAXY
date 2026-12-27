@@ -1,5 +1,5 @@
 import assert from 'assert';
-import * as C from '../public/js/calc.js';
+import * as C from '../js/calc.js';
 let n = 0; const t = (name, f) => { f(); n++; console.log('  ✓', name); };
 
 t('completion % counts only actually completed assignments (not scheduled/pending), ignoring cancelled', () => {

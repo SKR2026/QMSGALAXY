@@ -20,7 +20,7 @@ class HttpsError extends Error { constructor(code, m) { super(m); this.code = co
 const wrap = (a, b) => (typeof a === 'function' ? a : b);
 const mocks = {
   'firebase-functions/v2/https': { onCall: wrap, onRequest: wrap, HttpsError },
-  'firebase-functions/v2/firestore': { onDocumentCreated: (p, h) => h, onDocumentUpdated: (p, h) => h },
+  'firebase-functions/v2/firestore': { onDocumentCreated: (p, h) => h, onDocumentUpdated: (p, h) => h, onDocumentWritten: (p, h) => h, onDocumentDeleted: (p, h) => h },
   'firebase-functions/v2/scheduler': { onSchedule: (o, h) => h }, 'firebase-functions/v2': { setGlobalOptions() {} },
   'firebase-admin': Object.assign({ initializeApp() {}, auth: () => ({}) }, { firestore: Object.assign(() => fakeDb, { FieldValue: { serverTimestamp: () => ({ __ts: 1 }), arrayUnion: (...v) => v } }) }),
   nodemailer: { createTransport: () => ({ sendMail: async m => { SENT.push(m); } }) }

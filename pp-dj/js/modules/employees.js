@@ -2,7 +2,8 @@
 import { crudPage, plantField, plantCol } from '../crud.js';
 import { ref, state, opts, nm, masterOpts, plantOpts, plantName, isSuper, myPlant, activePlant, canWrite, competencyScale, levelName, levelLabel } from '../state.js';
 import { openSkillCard } from '../lib/skillcard.js';
-import { list, listBy, callFn, batchWrite, getOne } from '../data.js';
+import { list, listBy, callFn, batchWrite, getOne, general } from '../data.js';
+import { groupOf } from '../lib/qualify.js';
 import { $, esc, openModal, openForm, toast, badge, fmtDate, tableView } from '../ui.js';
 import { today } from '../calc.js';
 import { loadCodeConfigs, saveCodeConfig, allocateCodes, fmtCode, isAuto } from '../lib/empcode.js';
@@ -63,6 +64,7 @@ export async function render(root) {
       }
       d.code = String(d.code).trim().toUpperCase();
       if (!existing && await getOne('employees', `${d.plantId}__${d.code}`)) throw new Error(`Employee code ${d.code} already exists in this plant.`);
+      if (!d.sectionId && groupOf(d.category, ref.masters, general().operatorKeyword) === 'Associate') toast('No Section selected – process-wise topics will not be found for this Associate.', 'warning');
       if (d.skillLevel !== '' && d.skillLevel != null) d.skillLevel = Number(d.skillLevel);
       d.trainerName = trainers.find(t => t.id === d.trainerId)?.name || '';
       if (['Separated', 'Inactive'].includes(d.status) && !d.separationDate) d.separationDate = today();

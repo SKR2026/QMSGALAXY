@@ -7,6 +7,8 @@ import { $, esc, openModal, toast, badge, fmtDate } from '../ui.js';
 import { OPEN } from '../calc.js';
 import { LANGS, langName } from '../i18n.js';
 import { showExamQr } from '../examqr.js';
+import { render as takeTest } from './taketest.js';
+import { STAGES } from '../lib/qualify.js';
 import { bulkUpload, downloadTemplate, numOr } from '../bulk.js';
 import { workbook, toPDF } from '../exporter.js';
 import { assignmentCols, handleAssignmentAction, assignmentActions, effStatus } from '../lib/assign.js';
@@ -14,11 +16,12 @@ import { assignmentCols, handleAssignmentAction, assignmentActions, effStatus } 
 const METHODS = ['MCQ (online)', 'Written Examination', 'Practical Examination', 'Verbal Assessment', 'Trainer Evaluation', 'Department Head Evaluation'];
 
 export async function render(root) {
-  root.innerHTML = `<ul class="nav nav-tabs mb-3" id="at"><li class="nav-item"><a class="nav-link active" data-t="pending" href="#">Pending Assessments</a></li><li class="nav-item"><a class="nav-link" data-t="bank" href="#">Assessments &amp; Question Bank</a></li><li class="nav-item"><a class="nav-link" data-t="results" href="#">Results &amp; History</a></li></ul><div id="ap"></div>`;
+  root.innerHTML = `<ul class="nav nav-tabs mb-3" id="at"><li class="nav-item"><a class="nav-link active" data-t="pending" href="#">Pending Assessments</a></li>${canWrite('assessment') ? '<li class="nav-item"><a class="nav-link" data-t="take" href="#">Take Test (single / combined)</a></li>' : ''}<li class="nav-item"><a class="nav-link" data-t="bank" href="#">Assessments &amp; Question Bank</a></li><li class="nav-item"><a class="nav-link" data-t="results" href="#">Results &amp; History</a></li></ul><div id="ap"></div>`;
   const pane = $('#ap', root);
   const show = t => {
     root.querySelectorAll('#at .nav-link').forEach(a => a.classList.toggle('active', a.dataset.t === t));
-    t === 'pending' ? pending(pane) : t === 'bank' ? bank(pane) : results(pane);
+    pane.onclick = null; pane.onchange = null;
+    t === 'pending' ? pending(pane) : t === 'take' ? takeTest(pane) : t === 'bank' ? bank(pane) : results(pane);
   };
   $('#at', root).onclick = e => { const a = e.target.closest('[data-t]'); if (a) { e.preventDefault(); show(a.dataset.t); } };
   show('pending');
@@ -27,9 +30,9 @@ export async function render(root) {
 function pending(pane) {
   crudPage(pane, { dateKey: 'dueDate',
     title: 'Employees awaiting assessment / reassessment', collection: 'trainingAssignments', write: false, exportName: 'pending_assessments',
-    load: async () => (await list('trainingAssignments')).filter(a => OPEN.includes(a.status) && (ref.byId.trainingModules[a.moduleId]?.assessmentRequired ?? a.assessmentRequired)).sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || '')),
+    load: async () => (await list('trainingAssignments')).filter(a => OPEN.includes(a.status) && (ref.byId.trainingModules[a.moduleId]?.assessmentRequired ?? a.assessmentRequired)).map(a => ({ ...a, stage: ref.byId.trainingModules[a.moduleId]?.stage || a.stage || '' })).sort((a, b) => (a.stage || 'S9').localeCompare(b.stage || 'S9') || (a.dueDate || '').localeCompare(b.dueDate || '')),
     columns: [plantCol(), ...assignmentCols()], rowActions: canWrite('assessment') ? assignmentActions.filter(a => ['assess', 'prog'].includes(a.act)) : [],
-    filters: [{ get: effStatus, label: 'Status', options: ['Pending', 'In Progress', 'Assessment Pending', 'Reassessment Required', 'Overdue'] }],
+    filters: [{ key: 'stage', label: 'Stage', options: STAGES }, { get: effStatus, label: 'Status', options: ['Pending', 'In Progress', 'Assessment Pending', 'Reassessment Required', 'Overdue'] }],
     onAction: (act, a, reload) => handleAssignmentAction(act, a, reload)
   });
 }
@@ -40,13 +43,13 @@ function bank(pane) {
     defaults: { method: 'MCQ (online)', passPct: general().defaultPassPct, maxScore: 100, active: true, timeLimitMin: 0, showResult: true, showAnswers: 'never', allowCertificate: true, publicAccess: true, plantId: isSuper() ? 'ALL' : undefined },
     fields: [plantField(true), { key: 'title', label: 'Assessment title', required: true, col: 8 }, { key: 'method', label: 'Method', type: 'select', required: true, options: METHODS, col: 4 },
       { key: 'moduleId', label: 'Training module', type: 'select', required: true, options: () => opts('trainingModules') },
-      { key: 'passPct', label: 'Passing %', type: 'number', required: true, min: 0, max: 100, col: 3 }, { key: 'maxScore', label: 'Max score (non-MCQ)', type: 'number', min: 1, col: 3 },
+      { key: 'passPct', label: 'Passing % (only if the module has none)', type: 'number', required: true, min: 0, max: 100, col: 3 }, { key: 'maxScore', label: 'Max score (non-MCQ)', type: 'number', min: 1, col: 3 },
       { key: 'active', label: 'Active', type: 'checkbox' }, { key: 'instructions', label: 'Instructions / criteria', type: 'textarea', col: 12 },
       { key: 'timeLimitMin', label: 'Exam setting – time limit (minutes, 0 = none)', type: 'number', min: 0, col: 4 }, { key: 'startAt', label: 'Exam opens at (Indian time)', type: 'datetime-local', col: 4, help: 'Blank = open from now' }, { key: 'endAt', label: 'Exam closes at (Indian time)', type: 'datetime-local', col: 4, help: 'Blank = no closing time' },
       { key: 'showResult', label: 'Show result to the employee', type: 'checkbox', col: 4 }, { key: 'allowCertificate', label: 'Allow certificate download after passing', type: 'checkbox', col: 4 }, { key: 'publicAccess', label: 'Allow QR / link exam without sign-in', type: 'checkbox', col: 4 },
       { key: 'showAnswers', label: 'Employee can view answers after submitting', type: 'select', options: [{ v: 'never', l: 'No' }, { v: 'afterSubmit', l: 'Yes – show correct answers' }], col: 6 }],
     load: async () => (await list('assessments', [], { shared: true })).map(r => ({ ...r, showResult: r.showResult !== false, publicAccess: r.publicAccess !== false, showAnswers: r.showAnswers || 'never' })),
-    columns: [plantCol(), { key: 'title', label: 'Assessment' }, { key: 'moduleId', label: 'Training', lookup: 'trainingModules' }, { key: 'method', label: 'Method' }, { key: 'passPct', label: 'Pass %' },
+    columns: [plantCol(), { key: 'title', label: 'Assessment' }, { key: 'moduleId', label: 'Training', lookup: 'trainingModules' }, { key: 'method', label: 'Method' }, { key: 'passPct', label: 'Pass %', render: r => esc(ref.byId.trainingModules[r.moduleId]?.passPct ?? r.passPct ?? ''), exp: r => ref.byId.trainingModules[r.moduleId]?.passPct ?? r.passPct ?? '' },
       { label: 'Questions', render: r => r.questions?.length || 0, exp: r => r.questions?.length || 0 }, { label: 'Status', render: r => badge(r.active === false ? 'Inactive' : 'Active'), exp: r => r.active === false ? 'Inactive' : 'Active' }],
     rowActions: [...(canWrite('assessment') ? [{ act: 'q', icon: 'list-ol', title: 'Edit questions', show: r => r.method === 'MCQ (online)' }] : []), { act: 'qr', icon: 'qr-code', title: 'Exam QR code (scan to take exam)', show: r => r.method === 'MCQ (online)' && r.questions?.length }],
     toolbar: canWrite('assessment') ? [{ id: 'bank', label: 'Question bank upload', icon: 'upload' }] : [], onToolbar: (id, reload) => bankUpload(reload),

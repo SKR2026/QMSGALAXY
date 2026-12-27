@@ -1,6 +1,6 @@
 // Dignity score / workstation skill matrix rules (run: npm run test:dignity)
 import assert from 'assert';
-import * as D from '../public/js/lib/dignity.js';
+import * as D from '../js/lib/dignity.js';
 let n = 0; const t = (name, f) => { f(); n++; console.log('  ✓', name); };
 
 const emp = { id: 'E1', plantId: 'P1', departmentId: 'D1', sectionId: 'S1' };

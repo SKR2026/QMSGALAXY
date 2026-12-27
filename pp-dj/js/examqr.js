@@ -83,7 +83,7 @@ export function showExamQr(a) {
   const { el } = openModal(`Exam QR – ${a.title}`, `<div class="text-center">
     <div id="qpin"></div><div class="mx-auto" style="max-width:320px">${svg}</div>
     <div class="fw-semibold mt-2">${esc(a.title)}</div>
-    <div class="small text-muted">${(a.questions?.length || 0)} question(s) · pass mark ${esc(a.passMark ?? '')}${a.passMark != null ? '%' : ''}</div>
+    <div class="small text-muted">${a.questions ? `${a.questions.length} question(s)` : 'Questions are picked from each trainee’s pending topics'}${a.passMark != null ? ` · pass mark ${esc(a.passMark)}%` : ''}</div>
     <div class="input-group input-group-sm my-3"><input class="form-control" id="qru" readonly value="${esc(url)}"><button class="btn btn-outline-secondary" id="qrc">Copy link</button></div>
     <div class="d-flex gap-2 justify-content-center flex-wrap"><button class="btn btn-primary btn-sm" id="qrp"><i class="bi bi-printer"></i> Print poster</button><button class="btn btn-outline-primary btn-sm" id="qrd"><i class="bi bi-download"></i> Download PNG</button></div>
     <div class="form-text mt-3">Workers scan this with the phone camera, enter their <b>employee code</b> and the <b>session PIN</b>, and the exam opens – no user ID or password. Name, department and other details come from the employee register. Only employees who have this training assigned and pending can take it.</div></div>`, { size: 'md' });
