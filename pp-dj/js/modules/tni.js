@@ -9,7 +9,7 @@ import { bulkUpload, downloadTemplate } from '../bulk.js';
 const PRIO = ['High', 'Medium', 'Low'], TYPES = ['Internal', 'External'];
 const slug = t => String(t).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
 const keyOf = (moduleId, custom) => moduleId || 'custom:' + slug(custom);
-let tab = 'topic', dept = '';
+let tab = 'topic', dept = 'ALL';                     // 'ALL' = all departments of the plant
 
 const HEAD = ['Employee Code', 'Training Topic', 'Priority', 'Training Type', 'Needed By', 'Reason'];
 /** yyyy-mm-dd or dd-mm-yyyy (also with / or .) → yyyy-mm-dd; blank → fallback; anything else → '' */
@@ -26,17 +26,18 @@ export async function render(root) {
   if (!plant) { root.innerHTML = '<div class="alert alert-warning">Select one plant in the plant bar to identify training needs.</div>'; return; }
   const own = state.profile?.role === 'deptHead' && state.profile.departmentId;
   const depts = opts('departments', { plantId: plant });
-  dept = own || (depts.some(d => d.v === dept) ? dept : depts[0]?.v || '');
+  dept = own || (depts.some(d => d.v === dept) ? dept : 'ALL');
   root.innerHTML = spinner();
   const [emps, needs, asg] = await Promise.all([list('employees'), list('trainingNeeds'), list('trainingAssignments')]);
   const mods = ref.trainingModules.filter(m => m.active !== false && (m.plantId === 'ALL' || m.plantId === plant)).sort((a, b) => a.name.localeCompare(b.name));
   const write = canWrite('tni');
   const draw = () => {
-    const E = emps.filter(e => e.departmentId === dept && (e.status || 'Active') === 'Active').sort((a, b) => a.name.localeCompare(b.name));
-    const N = needs.filter(n => n.departmentId === dept);
+    const inDept = x => dept === 'ALL' || x.departmentId === dept;
+    const E = emps.filter(e => e.plantId === plant && inDept(e) && (e.status || 'Active') === 'Active').sort((a, b) => String(a.code).localeCompare(String(b.code), undefined, { numeric: true }));
+    const N = needs.filter(n => n.plantId === plant && inDept(n));
     const open = N.filter(n => n.status === 'Identified').length;
     root.innerHTML = `<div class="d-flex flex-wrap align-items-center gap-2 mb-3"><h5 class="mb-0 me-auto"><i class="bi bi-bullseye"></i> Training Need Identification</h5>
-      ${write ? '<button class="btn btn-sm btn-outline-secondary" id="tpl" title="Download Excel template"><i class="bi bi-download"></i> Template</button><button class="btn btn-sm btn-outline-primary" id="blk"><i class="bi bi-upload"></i> Bulk upload</button>' : ''}<label class="small text-muted">Department</label><select id="dp" class="form-select form-select-sm w-auto" ${own ? 'disabled' : ''}>${depts.map(d => `<option value="${d.v}" ${d.v === dept ? 'selected' : ''}>${esc(d.l)}</option>`).join('')}</select></div>
+      ${write ? '<button class="btn btn-sm btn-outline-secondary" id="tpl" title="Download Excel template"><i class="bi bi-download"></i> Template</button><button class="btn btn-sm btn-outline-primary" id="blk"><i class="bi bi-upload"></i> Bulk upload</button>' : ''}<label class="small text-muted">Department</label><select id="dp" class="form-select form-select-sm w-auto" ${own ? 'disabled' : ''}>${own ? '' : `<option value="ALL" ${dept === 'ALL' ? 'selected' : ''}>All departments</option>`}${depts.map(d => `<option value="${d.v}" ${d.v === dept ? 'selected' : ''}>${esc(d.l)}</option>`).join('')}</select></div>
       <div class="row g-2 mb-3">${[['Employees', E.length], ['Needs identified', open], ['Planned', N.filter(n => n.status === 'Planned').length], ['High priority open', N.filter(n => n.status === 'Identified' && n.priority === 'High').length]].map(([l, v]) => `<div class="col-6 col-md-3"><div class="kpi"><div class="v">${v}</div><div class="l">${l}</div></div></div>`).join('')}</div>
       <ul class="nav nav-pills mb-3" id="tt">${[['topic', 'By training topic'], ['emp', 'By employee'], ['list', `Identified needs (${N.length})`]].map(([k, l]) => `<li class="nav-item"><a href="#" class="nav-link ${k === tab ? 'active' : ''}" data-t="${k}">${l}</a></li>`).join('')}</ul><div id="tp"></div>`;
     $('#dp', root).onchange = e => { dept = e.target.value; draw(); };
@@ -60,7 +61,7 @@ export async function render(root) {
     await batchWrite(ops); toast(`${ops.length} training need(s) recorded`); reload();
   }
   // ----- bulk upload from Excel: one row = one employee + one topic
-  const sample = () => emps.filter(e => e.departmentId === dept && (e.status || 'Active') === 'Active').slice(0, 1).map(e => [e.code, mods[0]?.name || 'Topic name', 'Medium', 'Internal', addDays(today(), 60), 'e.g. new machine']);
+  const sample = () => emps.filter(e => e.plantId === plant && (dept === 'ALL' || e.departmentId === dept) && (e.status || 'Active') === 'Active').slice(0, 1).map(e => [e.code, mods[0]?.name || 'Topic name', 'Medium', 'Internal', addDays(today(), 60), 'e.g. new machine']);
   function bulk() {
     bulkUpload({
       title: 'training needs', name: 'training_needs', head: HEAD, optionalCols: HEAD.slice(2), sample: sample(),
@@ -91,47 +92,69 @@ export async function render(root) {
       doneMsg: c => `${c} training need(s) recorded`, onDone: () => { tab = 'list'; reload(); }
     });
   }
-  // ----- topic-wise: choose topic → department employees open for selection
+  const empLabel = e => `${e.code} – ${e.name}`;
+  /** all words typed must appear somewhere in the text */
+  const matches = (text, q) => q.toLowerCase().split(/\s+/).every(w => text.toLowerCase().includes(w));
+  const deptName = x => nm('departments', x.departmentId);
+  // ----- topic-wise: choose topic → employees open for selection
   function byTopic(pane, E, N) {
-    pane.innerHTML = `<div class="panel"><div class="row g-2 mb-3"><div class="col-md-6"><label class="form-label small mb-1">1. Select training topic</label><select id="tm" class="form-select form-select-sm"><option value="">— choose topic —</option>${mods.map(m => `<option value="${m.id}">${esc(m.name)}</option>`).join('')}<option value="__other">Other / external topic (type below)</option></select></div>
-      <div class="col-md-6 d-none" id="cw"><label class="form-label small mb-1">Topic name</label><input id="ct" class="form-control form-control-sm" placeholder="Type the training topic"></div></div><div id="el" class="text-muted small">Select a topic – the employees of ${esc(nm('departments', dept))} will open for selection.</div></div>`;
-    const sel = $('#tm', pane), paint = () => {
-      const v = sel.value; $('#cw', pane).classList.toggle('d-none', v !== '__other');
-      if (!v) { $('#el', pane).innerHTML = 'Select a topic – the department employees will open for selection.'; return; }
-      const mid = v === '__other' ? '' : v;
-      $('#el', pane).innerHTML = `<div class="d-flex align-items-center mb-1"><b class="me-auto small">2. Select employees who need this training</b><label class="small"><input type="checkbox" id="all"> Select all</label></div>
-        <div class="border rounded mb-3" style="max-height:340px;overflow:auto"><table class="table table-sm mb-0 align-middle"><tbody>${E.map(e => { const s = mid ? state_(e, mid, N) : ''; return `<tr><td style="width:34px"><input type="checkbox" class="pk" value="${e.id}" ${s ? 'disabled' : ''}></td><td>${esc(e.name)} <small class="text-muted">${esc(e.code)}</small></td><td class="small text-muted">${esc(nm('designations', e.designationId))}</td><td>${hint(s)}</td></tr>`; }).join('') || '<tr><td class="text-muted p-3">No active employees in this department.</td></tr>'}</tbody></table></div>${common}${write ? '<button class="btn btn-primary" id="sv"><i class="bi bi-check2-square"></i> Save training need(s)</button>' : ''}`;
-      $('#all', pane).onchange = e => pane.querySelectorAll('.pk:not(:disabled)').forEach(c => c.checked = e.target.checked);
-      $('#sv', pane)?.addEventListener('click', async b => {
-        const topic = mid ? mod(mid)?.name : $('#ct', pane).value.trim(); if (!topic) return toast('Please type the topic name.', 'error');
-        const picked = [...pane.querySelectorAll('.pk:checked')].map(c => E.find(e => e.id === c.value));
-        b.target.disabled = true; try { await submit(picked.map(emp => ({ emp, moduleId: mid, topic })), pane); } catch (x) { toast(x.message, 'error'); b.target.disabled = false; }
+    const who = dept === 'ALL' ? 'all departments' : nm('departments', dept);
+    pane.innerHTML = `<div class="panel"><div class="row g-2 mb-3"><div class="col-md-6"><label class="form-label small mb-1" for="tm">1. Search or select training topic (${mods.length})</label>
+      <input id="tm" class="form-control form-control-sm" list="tm-list" placeholder="Type any part of the topic name…" autocomplete="off"><datalist id="tm-list">${mods.map(m => `<option value="${esc(m.name)}"></option>`).join('')}</datalist>
+      <div class="form-text" id="th">A topic that is not in the list is saved as an “other” topic.</div></div></div><div id="el" class="text-muted small">Choose a topic – the employees of ${esc(who)} will open for selection.</div></div>`;
+    const input = $('#tm', pane);
+    let shown = null;
+    const paint = () => {
+      const typed = input.value.trim(), found = mods.find(x => x.name.trim().toLowerCase() === typed.toLowerCase()), mid = found?.id || '';
+      if (typed === shown) return; shown = typed;
+      $('#th', pane).innerHTML = typed && !found ? '<span class="text-danger">Not in the topic list – it will be saved as an “other” topic.</span>' : 'A topic that is not in the list is saved as an “other” topic.';
+      if (!typed) { $('#el', pane).innerHTML = `Choose a topic – the employees of ${esc(who)} will open for selection.`; return; }
+      $('#el', pane).innerHTML = `<div class="d-flex flex-wrap align-items-center gap-2 mb-1"><b class="me-auto small">2. Select employees who need this training</b>
+          <input id="es" class="form-control form-control-sm w-auto" placeholder="Search code, name, department…" aria-label="Search employees"><label class="small"><input type="checkbox" id="all"> Select all shown</label></div>
+        <div class="border rounded mb-3" style="max-height:340px;overflow:auto"><table class="table table-sm mb-0 align-middle"><tbody>${E.map(e => { const st = state_(e, mid || keyOf('', typed), N); return `<tr data-n="${esc(`${e.code} ${e.name} ${deptName(e)} ${nm('designations', e.designationId)}`)}"><td style="width:34px"><input type="checkbox" class="pk" value="${e.id}" ${st ? 'disabled' : ''}></td><td>${esc(e.code)}</td><td>${esc(e.name)}</td><td class="small text-muted">${esc(deptName(e))}</td><td class="small text-muted">${esc(nm('designations', e.designationId))}</td><td>${hint(st)}</td></tr>`; }).join('') || '<tr><td class="text-muted p-3">No active employees.</td></tr>'}</tbody></table></div>${common}${write ? '<button class="btn btn-primary" id="sv"><i class="bi bi-check2-square"></i> Save training need(s)</button>' : ''}`;
+      $('#es', pane).oninput = ev => pane.querySelectorAll('tr[data-n]').forEach(r => r.classList.toggle('d-none', !matches(r.dataset.n, ev.target.value)));
+      $('#all', pane).onchange = ev => pane.querySelectorAll('tr:not(.d-none) .pk:not(:disabled)').forEach(c => c.checked = ev.target.checked);
+      $('#sv', pane)?.addEventListener('click', async ev => {
+        const button = ev.currentTarget, picked = [...pane.querySelectorAll('.pk:checked')].map(c => E.find(e => e.id === c.value));
+        button.disabled = true; try { await submit(picked.map(emp => ({ emp, moduleId: mid, topic: found?.name || typed })), pane); } catch (x) { toast(x.message, 'error'); }
+        button.disabled = false;
       });
     };
-    sel.onchange = paint; $('#ct', pane).oninput = () => {};
+    input.onchange = paint;
+    input.oninput = () => { if (mods.some(m => m.name.trim().toLowerCase() === input.value.trim().toLowerCase())) paint(); };   // picked from the list
   }
   // ----- employee-wise: choose employee → topic list opens
   function byEmp(pane, E, N) {
-    pane.innerHTML = `<div class="panel"><div class="row g-2 mb-3"><div class="col-md-6"><label class="form-label small mb-1">1. Select employee</label><select id="em" class="form-select form-select-sm"><option value="">— choose employee —</option>${E.map(e => `<option value="${e.id}">${esc(e.name)} (${esc(e.code)})</option>`).join('')}</select></div></div><div id="tl" class="text-muted small">Select an employee – training topics will open for selection.</div></div>`;
-    $('#em', pane).onchange = ev => {
-      const emp = E.find(e => e.id === ev.target.value); if (!emp) { $('#tl', pane).innerHTML = 'Select an employee – training topics will open for selection.'; return; }
-      $('#tl', pane).innerHTML = `<div class="small fw-semibold mb-1">2. Select training topics needed by ${esc(emp.name)}</div><input id="q" class="form-control form-control-sm mb-2" placeholder="Search topics…">
-        <div class="border rounded mb-2" style="max-height:300px;overflow:auto"><table class="table table-sm mb-0 align-middle" id="mt"><tbody>${mods.map(m => { const s = state_(emp, m.id, N); return `<tr data-n="${esc(m.name.toLowerCase())}"><td style="width:34px"><input type="checkbox" class="pk" value="${m.id}" ${s ? 'disabled' : ''}></td><td>${esc(m.name)}</td><td class="small text-muted">${esc(nm('trainingCategories', m.categoryId))}</td><td>${hint(s)}</td></tr>`; }).join('') || '<tr><td class="p-3 text-muted">No training modules defined.</td></tr>'}</tbody></table></div>
+    pane.innerHTML = `<div class="panel"><div class="row g-2 mb-3"><div class="col-md-6"><label class="form-label small mb-1" for="em">1. Search or select employee by code or name (${E.length})</label><input id="em" class="form-control form-control-sm" list="em-list" placeholder="Type employee code or name…" autocomplete="off"><datalist id="em-list">${E.map(e => `<option value="${esc(empLabel(e))}">${esc(deptName(e))}</option>`).join('')}</datalist></div></div><div id="tl" class="text-muted small">Select an employee – training topics will open for selection.</div></div>`;
+    const input = $('#em', pane);
+    let shown = '';
+    const pickEmp = () => {
+      const v = input.value.trim().toLowerCase(), emp = E.find(e => empLabel(e).toLowerCase() === v) || E.find(e => String(e.code).toLowerCase() === v);
+      if ((emp?.id || '') === shown) return; shown = emp?.id || '';
+      if (!emp) { $('#tl', pane).innerHTML = 'Select an employee – training topics will open for selection.'; return; }
+      $('#tl', pane).innerHTML = `<div class="small fw-semibold mb-1">2. Select training topics needed by ${esc(emp.name)} <span class="text-muted fw-normal">(${esc(emp.code)} · ${esc(deptName(emp))})</span></div><input id="q" class="form-control form-control-sm mb-2" placeholder="Search topics…">
+        <div class="border rounded mb-2" style="max-height:300px;overflow:auto"><table class="table table-sm mb-0 align-middle" id="mt"><tbody>${mods.map(m => { const s = state_(emp, m.id, N); return `<tr data-n="${esc(`${m.name} ${nm('trainingCategories', m.categoryId)}`)}"><td style="width:34px"><input type="checkbox" class="pk" value="${m.id}" ${s ? 'disabled' : ''}></td><td>${esc(m.name)}</td><td class="small text-muted">${esc(nm('trainingCategories', m.categoryId))}</td><td>${hint(s)}</td></tr>`; }).join('') || '<tr><td class="p-3 text-muted">No training modules defined.</td></tr>'}</tbody></table></div>
         <div class="mb-3"><label class="form-label small mb-1">Other / external topic (optional)</label><input id="ct" class="form-control form-control-sm" placeholder="Type a topic that is not in the list"></div>${common}${write ? '<button class="btn btn-primary" id="sv"><i class="bi bi-check2-square"></i> Save training need(s)</button>' : ''}`;
-      $('#q', pane).oninput = e => pane.querySelectorAll('#mt tr').forEach(r => r.classList.toggle('d-none', !r.dataset.n.includes(e.target.value.toLowerCase())));
-      $('#sv', pane)?.addEventListener('click', async b => {
-        const items = [...pane.querySelectorAll('.pk:checked')].map(c => ({ emp, moduleId: c.value, topic: mod(c.value)?.name })), ct = $('#ct', pane).value.trim(); if (ct) items.push({ emp, moduleId: '', topic: ct });
-        b.target.disabled = true; try { await submit(items, pane); } catch (x) { toast(x.message, 'error'); b.target.disabled = false; }
+      $('#q', pane).oninput = e => pane.querySelectorAll('#mt tr').forEach(r => r.classList.toggle('d-none', !matches(r.dataset.n || '', e.target.value)));
+      $('#sv', pane)?.addEventListener('click', async ev => {
+        const button = ev.currentTarget, items = [...pane.querySelectorAll('.pk:checked')].map(c => ({ emp, moduleId: c.value, topic: mod(c.value)?.name })), ct = $('#ct', pane).value.trim(); if (ct) items.push({ emp, moduleId: '', topic: ct });
+        button.disabled = true; try { await submit(items, pane); } catch (x) { toast(x.message, 'error'); }
+        button.disabled = false;
       });
     };
+    input.onchange = pickEmp;
+    input.oninput = () => { if (input.value.includes(' – ')) pickEmp(); };                   // picked from the list
   }
   // ----- consolidated list
   function listing(pane, E, N) {
     const canPlan = ['superAdmin', 'plantAdmin'].includes(role()), rows = N.slice().sort((a, b) => (a.status === 'Identified' ? 0 : 1) - (b.status === 'Identified' ? 0 : 1) || (a.targetDate || '').localeCompare(b.targetDate || ''));
-    pane.innerHTML = `<div class="d-flex align-items-center mb-2"><span class="me-auto text-muted small">${canPlan ? 'Plant Admin can turn identified needs into a training plan (Training Planning).' : 'The Plant Admin converts identified needs into the training plan.'}</span>${canPlan ? '<button class="btn btn-sm btn-primary" id="mk">Create training plan from topic…</button>' : ''}</div><div id="nt"></div>`;
-    tableView($('#nt', pane), { rows, pageSize: 20, empty: 'No training needs identified for this department yet.',
-      cols: [{ label: 'Employee', render: r => `${esc(r.employeeName)} <small class="text-muted">${esc(r.employeeCode)}</small>` }, { label: 'Topic', render: r => esc(r.topic) }, { label: 'Type', render: r => esc(r.trainingType) }, { label: 'Priority', render: r => badge(r.priority === 'High' ? 'Overdue' : r.priority === 'Medium' ? 'Due' : 'Pending') + ' ' + esc(r.priority) }, { label: 'Needed by', render: r => fmtDate(r.targetDate) }, { label: 'Reason', render: r => esc(r.reason) }, { label: 'Identified by', render: r => esc(r.identifiedByName) }, { label: 'Status', render: r => badge(r.status) }],
+    pane.innerHTML = `<div class="d-flex align-items-center mb-2"><span class="me-auto text-muted small">${canPlan ? 'Plant Admin can turn identified needs into a training plan (Training Planning).' : 'The Plant Admin converts identified needs into the training plan.'}</span>${canPlan ? '<button class="btn btn-sm btn-primary" id="mk">Create training plan from topic…</button>' : ''}</div>
+      <input id="ns" class="form-control form-control-sm mb-2" placeholder="Search employee code, name, department or topic…" aria-label="Search identified needs"><div id="nt"></div>`;
+    const table = rows => tableView($('#nt', pane), { rows, pageSize: 20, empty: 'No training needs found.',
+      cols: [{ label: 'Employee', render: r => `${esc(r.employeeName)} <small class="text-muted">${esc(r.employeeCode)}</small>` }, { label: 'Department', render: r => esc(deptName(r)) }, { label: 'Topic', render: r => esc(r.topic) }, { label: 'Type', render: r => esc(r.trainingType) }, { label: 'Priority', render: r => badge(r.priority === 'High' ? 'Overdue' : r.priority === 'Medium' ? 'Due' : 'Pending') + ' ' + esc(r.priority) }, { label: 'Needed by', render: r => fmtDate(r.targetDate) }, { label: 'Reason', render: r => esc(r.reason) }, { label: 'Identified by', render: r => esc(r.identifiedByName) }, { label: 'Status', render: r => badge(r.status) }],
       actions: r => write && r.status === 'Identified' ? btn('del', 'x-circle', 'Withdraw this need', 'outline-danger') : '', onAction: async (a, r) => { if (!(await confirmBox(`Withdraw the need "${r.topic}" for ${r.employeeName}?`))) return; await save('trainingNeeds', r.id, { status: 'Rejected' }, { label: r.topic }); toast('Withdrawn'); reload(); } });
+    table(rows);
+    $('#ns', pane).oninput = e => table(rows.filter(r => matches(`${r.employeeCode} ${r.employeeName} ${deptName(r)} ${r.topic}`, e.target.value)));
     $('#mk', pane)?.addEventListener('click', () => {
       const topics = [...new Map(N.filter(n => n.status === 'Identified').map(n => [n.topicKey, n])).values()];
       if (!topics.length) return toast('No open needs to plan.', 'info');
@@ -139,7 +162,7 @@ export async function render(root) {
         fields: [{ key: 'topicKey', label: 'Topic', type: 'select', options: topics.map(n => ({ v: n.topicKey, l: `${n.topic} (${N.filter(x => x.topicKey === n.topicKey && x.status === 'Identified').length} employees)` })), required: true, col: 12 }, { key: 'plannedDate', label: 'Planned date', type: 'date', required: true, col: 6 }],
         onSubmit: async v => {
           const g = N.filter(x => x.topicKey === v.topicKey && x.status === 'Identified'), f = g[0], id = 'tp_' + Date.now().toString(36);
-          await batchWrite([{ col: 'trainingPlans', id, data: { plantId: f.plantId, title: f.topic, departmentId: f.departmentId, trainingType: f.trainingType, moduleId: f.moduleId || '', plannedDate: v.plannedDate, status: 'Planned', objective: `Identified via TNI for: ${g.map(x => x.employeeName).join(', ')}` } }, ...g.map(x => ({ col: 'trainingNeeds', id: x.id, data: { status: 'Planned', planId: id }, merge: true }))]);
+          await batchWrite([{ col: 'trainingPlans', id, data: { plantId: f.plantId, title: f.topic, departmentId: g.every(x => x.departmentId === f.departmentId) ? f.departmentId : '', trainingType: f.trainingType, moduleId: f.moduleId || '', plannedDate: v.plannedDate, status: 'Planned', objective: `Identified via TNI for: ${g.map(x => x.employeeName).join(', ')}` } }, ...g.map(x => ({ col: 'trainingNeeds', id: x.id, data: { status: 'Planned', planId: id }, merge: true }))]);
           toast('Training plan created – assign participants from Training Planning.'); reload();
         } });
     });

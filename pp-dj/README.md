@@ -258,6 +258,10 @@ The in-app PDF reader fetches files from Firebase Storage, so the bucket must al
 - Deploy: website files **and** `firebase deploy --only firestore:rules,storage`.
 
 
+## v2.20.0
+
+- **Training Need Identification:** new **All departments** option (the default; a Department Head still sees only their own). Employees are searchable by code or name, topics by name, and the identified-needs list has a search box. A training plan made from needs of several departments has no department set.
+
 ## v2.19.0
 
 - **S1 → S4 applies to Associates only.** Their topics are picked by Section / process (Moulding, Plating, Painting …).

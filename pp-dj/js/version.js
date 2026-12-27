@@ -1,1 +1,1 @@
-export const APP_VERSION = 'v2.19.0 · 27 Dec 2026 · S1–S4 for Associates, Step 1-2-3 by department for STAMAN';
+export const APP_VERSION = 'v2.20.0 · 27 Dec 2026 · Training needs: all departments, employee and topic search';
