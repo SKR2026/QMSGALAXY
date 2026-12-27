@@ -2,7 +2,7 @@
 export const db = { __fake: true }, auth = { currentUser: { uid: 'u', email: 'a@b.c' } }, storage = {}, functions = {};
 export const STORE = globalThis.__STORE = {};           // { collection: { id: data } }
 export const CALLS = globalThis.__CALLS = [];           // every callable invoked
-export const HANDLERS = globalThis.__FN = {};           // name → async (data) => result
+export const HANDLERS = globalThis.__FN = { sessionPin: () => ({ pin: '', expiresAt: 0 }) };                     // name → async (data) => result
 const col = n => (STORE[n] ||= {});
 const ts = () => { const ms = Date.now(); return { toMillis: () => ms, toDate: () => new Date(ms), __ts: true }; };
 export const serverTimestamp = () => ({ __sentinel: 'ts' });
