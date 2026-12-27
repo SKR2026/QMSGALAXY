@@ -45,13 +45,22 @@ const notYetAssigned = (modules, assignments, emp, group, since) => !(emp.doj >=
 
 export const stageOf = (a, modules) => modules[a.moduleId]?.stage || a.stage || '';
 
-/** lowest stage that still has a topic to qualify ('' = nothing pending). A topic passed once never blocks again (refreshers). */
-export function lowestPendingStage(assignments, modules, examModules) {
-  const passed = new Set(assignments.filter(a => a.status === 'Completed').map(a => a.moduleId));
-  return assignments.filter(a => !['Completed', 'Cancelled'].includes(a.status) && !passed.has(a.moduleId) && ((modules[a.moduleId]?.assessmentRequired ?? a.assessmentRequired) || examModules.has(a.moduleId)))
-    .map(a => stageOf(a, modules)).filter(s => STAGES.includes(s)).sort()[0] || '';
-}
-export const isLocked = (stage, lowest) => !!stage && !!lowest && stage > lowest;
+/**
+ * Qualification order as a number (0 = no fixed order).
+ * Associates: the stage S1 → S4. STAMAN: the Step No. of the topic (1, 2, 3 …); stages do not apply to them.
+ */
+export const orderOf = (a, modules, group) => group === 'Associate' ? STAGES.indexOf(stageOf(a, modules)) + 1 : Number(modules[a.moduleId]?.step) > 0 ? Number(modules[a.moduleId].step) : 0;
+export const orderCode = (n, group) => !n ? '' : group === 'Associate' ? `S${n}` : `Step ${n}`;
+export const orderTitle = (n, group) => !n ? 'Other topics' : group === 'Associate' ? `S${n} – ${STAGE_NAMES['S' + n]}` : `Step ${n}`;
 
-/** ascending S1 → S4, topics without a stage last */
-export const byStage = (a, b) => (a.stage || 'S9').localeCompare(b.stage || 'S9') || String(a.name || a.moduleName || '').localeCompare(String(b.name || b.moduleName || ''));
+/** lowest stage / step that still has a topic to qualify (0 = nothing pending). A topic passed once never blocks again (refreshers). */
+export function lowestPending(assignments, modules, examModules, group) {
+  const passed = new Set(assignments.filter(a => a.status === 'Completed').map(a => a.moduleId));
+  const open = assignments.filter(a => !['Completed', 'Cancelled'].includes(a.status) && !passed.has(a.moduleId) && ((modules[a.moduleId]?.assessmentRequired ?? a.assessmentRequired) || examModules.has(a.moduleId)))
+    .map(a => orderOf(a, modules, group)).filter(Boolean);
+  return open.length ? Math.min(...open) : 0;
+}
+export const isLocked = (order, lowest) => !!order && !!lowest && order > lowest;
+
+/** ascending stage (Associates) or step (STAMAN), topics without one last */
+export const byOrder = (a, b) => (a.order || 999) - (b.order || 999) || String(a.name || a.moduleName || '').localeCompare(String(b.name || b.moduleName || ''));

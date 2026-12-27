@@ -8,7 +8,7 @@ import { OPEN } from '../calc.js';
 import { LANGS, langName } from '../i18n.js';
 import { showExamQr } from '../examqr.js';
 import { render as takeTest } from './taketest.js';
-import { STAGES } from '../lib/qualify.js';
+import { STAGES, groupOf, orderOf, orderCode } from '../lib/qualify.js';
 import { bulkUpload, downloadTemplate, numOr } from '../bulk.js';
 import { workbook, toPDF } from '../exporter.js';
 import { assignmentCols, handleAssignmentAction, assignmentActions, effStatus } from '../lib/assign.js';
@@ -30,9 +30,15 @@ export async function render(root) {
 function pending(pane) {
   crudPage(pane, { dateKey: 'dueDate',
     title: 'Employees awaiting assessment / reassessment', collection: 'trainingAssignments', write: false, exportName: 'pending_assessments',
-    load: async () => (await list('trainingAssignments')).filter(a => OPEN.includes(a.status) && (ref.byId.trainingModules[a.moduleId]?.assessmentRequired ?? a.assessmentRequired)).map(a => ({ ...a, stage: ref.byId.trainingModules[a.moduleId]?.stage || a.stage || '' })).sort((a, b) => (a.stage || 'S9').localeCompare(b.stage || 'S9') || (a.dueDate || '').localeCompare(b.dueDate || '')),
+    load: async () => {
+      const [asg, emps] = await Promise.all([list('trainingAssignments'), list('employees')]), cat = new Map(emps.map(e => [e.id, e.category]));
+      return asg.filter(a => OPEN.includes(a.status) && (ref.byId.trainingModules[a.moduleId]?.assessmentRequired ?? a.assessmentRequired)).map(a => {
+        const group = groupOf(cat.get(a.employeeId), ref.masters, general().operatorKeyword), order = orderOf(a, ref.byId.trainingModules, group);
+        return { ...a, order, level: orderCode(order, group) };
+      }).sort((a, b) => (a.order || 999) - (b.order || 999) || (a.dueDate || '').localeCompare(b.dueDate || ''));
+    },
     columns: [plantCol(), ...assignmentCols()], rowActions: canWrite('assessment') ? assignmentActions.filter(a => ['assess', 'prog'].includes(a.act)) : [],
-    filters: [{ key: 'stage', label: 'Stage', options: STAGES }, { get: effStatus, label: 'Status', options: ['Pending', 'In Progress', 'Assessment Pending', 'Reassessment Required', 'Overdue'] }],
+    filters: [{ key: 'level', label: 'Stage / Step', options: () => [...STAGES, ...[...new Set(ref.trainingModules.map(m => Number(m.step)).filter(n => n > 0))].sort((a, b) => a - b).map(n => `Step ${n}`)] }, { get: effStatus, label: 'Status', options: ['Pending', 'In Progress', 'Assessment Pending', 'Reassessment Required', 'Overdue'] }],
     onAction: (act, a, reload) => handleAssignmentAction(act, a, reload)
   });
 }

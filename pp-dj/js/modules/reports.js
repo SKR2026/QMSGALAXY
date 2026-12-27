@@ -18,12 +18,14 @@ function agg(rows, keyFn, labelFn, label) {
     rows: [...groupBy(rows.filter(a => a.status !== 'Cancelled'), keyFn).entries()].map(([k, l]) => ({ k: labelFn(k), n: l.length, d: l.filter(a => a.status === 'Completed').length, p: l.filter(a => isPending(a)).length, o: l.filter(a => isOverdue(a)).length, pc: pct(l.filter(a => a.status === 'Completed').length, l.length) })) };
 }
 
+import { groupOf } from '../lib/qualify.js';
 // each report: needs[] datasets, date field(s) used for Month/Year filter, build(D, F) → {cols, rows}
 const REPORTS = [
   { name: '1. Employee-wise Training History', needs: ['asg'], date: 'dueDate', build: D => ({ cols: asgCols(), rows: asgBase(D).sort((a, b) => (a.employeeCode || '').localeCompare(b.employeeCode) || (a.dueDate || '').localeCompare(b.dueDate)) }) },
   { name: '2. New Joiner Training Report', needs: ['employees', 'asg'], date: null, build: (D, F) => {
     const by = groupBy(D.asg.filter(a => a.type === 'newJoiner'), a => a.employeeId), S = k => l => { const s = l.filter(a => a.stage === k); return s.length ? pct(s.filter(a => a.status === 'Completed').length, s.length) : ''; };
-    const rows = D.employees.filter(e => by.has(e.id) && (!F.year || inPeriod(e.doj, F.year, F.month))).map(e => { const l = by.get(e.id); return { ...e, S1: S('S1')(l), S2: S('S2')(l), S3: S('S3')(l), S4: S('S4')(l), all: pct(l.filter(a => a.status === 'Completed').length, l.length), pend: l.filter(a => isPending(a)).length, over: l.filter(a => isOverdue(a)).length }; });
+    const rows = D.employees.filter(e => by.has(e.id) && (!F.year || inPeriod(e.doj, F.year, F.month))).map(e => { const l = by.get(e.id); const assoc = groupOf(e.category, ref.masters, general().operatorKeyword) === 'Associate', st = assoc ? l : [];     // S1–S4 are for Associates only
+      return { ...e, S1: S('S1')(st), S2: S('S2')(st), S3: S('S3')(st), S4: S('S4')(st), all: pct(l.filter(a => a.status === 'Completed').length, l.length), pend: l.filter(a => isPending(a)).length, over: l.filter(a => isOverdue(a)).length }; });
     return { cols: [...plantC(), C('Code', r => r.code), C('Name', r => r.name), C('Department', dept), C('DOJ', r => r.doj), C('Induction %', r => r.S1), C('Departmental %', r => r.S2), C('OJT %', r => r.S3), C('Final %', r => r.S4), C('Overall %', r => r.all), C('Pending', r => r.pend), C('Overdue', r => r.over), C('Final status', r => r.all >= 100 ? 'Completed' : r.over ? 'Overdue' : 'In Progress')], rows };
   } },
   { name: '3. Existing Employee Training Report', needs: ['asg'], date: 'dueDate', build: D => ({ cols: asgCols(), rows: asgBase(D).filter(a => a.type !== 'newJoiner') }) },

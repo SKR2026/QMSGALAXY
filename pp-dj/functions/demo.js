@@ -58,11 +58,11 @@ function build({ today, batch = 'demo', ts = null, perPlant = 26 } = {}) {
     // ----- training modules (new-joiner stages S1–S4 + existing-employee topics) -----
     const mk = (key, name, o) => put('trainingModules', `${pid}_m_${key}`, { plantId: pid, name, categoryId: cat[o.cat], departmentId: o.dept ? dep[o.dept] : '', sectionId: o.sec ? sec[o.sec] : '', audience: o.aud || 'Both', newJoinerApplies: !!o.stage, stage: o.stage || '', dueAfterDays: o.due ?? 30, durationHrs: o.hrs ?? 1, passPct: o.pass ?? 70, maxAttempts: 3, assessmentRequired: !!o.assess, frequencyDays: o.freq || 0, certificate: !!o.cert, description: 'Demo module', active: true });
     const M = {
-      induction: mk('induction', 'Induction & Plant Safety', { cat: 'induction', stage: 'S1', due: 3, hrs: 2, assess: true }),
-      fire: mk('fire', 'Fire Safety Awareness', { cat: 'safety', stage: 'S1', due: 7, freq: 365, assess: true }),
-      qbasic: mk('qbasic', 'Quality Basics', { cat: 'quality', stage: 'S2', due: 15, assess: true, cert: true }),
-      process: mk('process', 'Line Process Training', { cat: 'technical', stage: 'S3', due: 30, hrs: 4, assess: true }),
-      ojt: mk('ojt', 'On-the-Job Evaluation', { cat: 'technical', stage: 'S4', due: 60, hrs: 8, assess: true, cert: true }),
+      induction: mk('induction', 'Induction & Plant Safety', { cat: 'induction', stage: 'S1', step: 1, due: 3, hrs: 2, assess: true }),
+      fire: mk('fire', 'Fire Safety Awareness', { cat: 'safety', stage: 'S1', step: 1, due: 7, freq: 365, assess: true }),
+      qbasic: mk('qbasic', 'Quality Basics', { cat: 'quality', stage: 'S2', step: 2, due: 15, assess: true, cert: true }),
+      process: mk('process', 'Line Process Training', { cat: 'technical', stage: 'S3', step: 4, due: 30, hrs: 4, assess: true }),
+      ojt: mk('ojt', 'On-the-Job Evaluation', { cat: 'technical', stage: 'S4', step: 5, due: 60, hrs: 8, assess: true, cert: true }),
       s5: mk('s5', '5S & Housekeeping', { cat: 'quality', freq: 365 }),
       poka: mk('poka', 'Poka-Yoke Awareness', { cat: 'quality', assess: true }),
       machine: mk('machine', 'Machine Safety', { cat: 'safety', assess: true, cert: true, freq: 365 }),
@@ -70,7 +70,7 @@ function build({ today, batch = 'demo', ts = null, perPlant = 26 } = {}) {
       weld: mk('weld', 'Welding Basics', { cat: 'technical', dept: 'wld', assess: true, cert: true })
     };
     for (const [k, n] of DEPTS) {
-      M[`sys_${k}`] = mk(`sys_${k}`, `${n} – Systems & Reporting`, { cat: 'quality', dept: k, aud: 'STAMAN', stage: 'S2', due: 20, assess: true });
+      M[`sys_${k}`] = mk(`sys_${k}`, `${n} – Systems & Reporting`, { cat: 'quality', dept: k, aud: 'STAMAN', stage: 'S2', step: 3, due: 20, assess: true });
       for (const i of [1, 2]) M[`proc_${k}${i}`] = mk(`proc_${k}${i}`, `${LINES[k][i - 1]} – Process Test`, { cat: 'technical', dept: k, sec: k + i, aud: 'Associate', stage: 'S2', due: 20, assess: true });
     }
     const MOD = Object.fromEntries(Object.entries(M).map(([k, id]) => [id, out.find(x => x.id === id).data]));
@@ -158,9 +158,10 @@ function build({ today, batch = 'demo', ts = null, perPlant = 26 } = {}) {
     for (const e of active.filter(x => x.doj >= addDays(today, -90))) {
       const age = Math.round((new Date(today) - new Date(e.doj)) / 864e5);
       const group = e.category === 'Associates' ? 'Associate' : 'STAMAN';
-      let pendingStage = '';                                                          // no later stage is passed before the earlier one
-      for (const m of NJ.filter(id => L.topicMatches(MOD[id], e, group))) {
-        const md = MOD[m], due = addDays(e.doj, md.dueAfterDays), id = `${e.id}__${m}`, a = asgBase(e, m, { type: 'newJoiner', stage: md.stage, dueDate: due, planId: '', source: 'auto-new-joiner', status: 'Pending', lastScore: null, lastResult: '' });
+      let pending = 0;                                                                // no later stage / step is passed before the earlier one
+      const orderOf = id => L.orderOf({ moduleId: id }, MOD, group);
+      for (const m of NJ.filter(id => L.topicMatches(MOD[id], e, group)).sort((a, b) => orderOf(a) - orderOf(b))) {
+        const md = MOD[m], due = addDays(e.doj, md.dueAfterDays), id = `${e.id}__${m}`, a = asgBase(e, m, { type: 'newJoiner', stage: group === 'Associate' ? md.stage : '', dueDate: due, planId: '', source: 'auto-new-joiner', status: 'Pending', lastScore: null, lastResult: '' });
         if (due < addDays(today, -2) || (age > 8 && chance(0.5))) {
           const done = chance(0.75);
           if (done) { a.completedDate = addDays(due, -between(0, 2)); a.startedDate = a.completedDate;
@@ -169,8 +170,9 @@ function build({ today, batch = 'demo', ts = null, perPlant = 26 } = {}) {
           } else if (due < today) a.status = 'Pending';                                   // genuinely overdue
           else a.status = 'In Progress';
         } else if (age > 3 && chance(0.4)) a.status = 'In Progress';
-        if (pendingStage && md.stage > pendingStage && a.status === 'Completed') undo(id, a);
-        if (md.assessmentRequired && a.status !== 'Completed' && !pendingStage) pendingStage = md.stage;
+        const order = orderOf(m);
+        if (L.isLocked(order, pending) && a.status === 'Completed') undo(id, a);
+        if (md.assessmentRequired && a.status !== 'Completed' && !pending) pending = order;
         addAsg(id, a);
       }
     }

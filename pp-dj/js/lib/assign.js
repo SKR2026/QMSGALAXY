@@ -7,7 +7,7 @@ import { today, isOverdue, OPEN } from '../calc.js';
 export const effStatus = a => (isOverdue(a) ? 'Overdue' : a.status);
 export const assignmentCols = () => [
   { key: 'employeeCode', label: 'Code' }, { key: 'employeeName', label: 'Employee' }, { key: 'departmentId', label: 'Dept', lookup: 'departments' },
-  { key: 'moduleName', label: 'Training' }, { key: 'stage', label: 'Stage' }, { label: 'Due', render: r => fmtDate(r.dueDate), exp: r => r.dueDate },
+  { key: 'moduleName', label: 'Training' }, { key: 'stage', label: 'Stage / Step', render: r => esc(r.level ?? r.stage ?? ''), exp: r => r.level ?? r.stage ?? '' }, { label: 'Due', render: r => fmtDate(r.dueDate), exp: r => r.dueDate },
   { label: 'Completed', render: r => fmtDate(r.completedDate), exp: r => r.completedDate }, { label: 'Score', render: r => r.lastScore != null ? r.lastScore + '%' : '', exp: r => r.lastScore },
   { label: 'Tries', render: r => r.attempts || 0, exp: r => r.attempts || 0 }, { label: 'Status', render: r => badge(effStatus(r)), exp: r => effStatus(r) }
 ];

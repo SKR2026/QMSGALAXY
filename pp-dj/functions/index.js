@@ -299,7 +299,7 @@ async function ensureNewJoiner(emp, mods, group) {
   const list = [...mods.values()].filter(m => L.moduleApplies(m, emp, group)); if (!list.length) return 0;
   const refs = list.map(m => db.doc(`trainingAssignments/${emp.id}__${m.id}`)), snaps = await db.getAll(...refs); const ops = [];
   snaps.forEach((s, i) => { if (s.exists) return; const m = list[i];
-    ops.push(b => b.set(refs[i], { plantId: emp.plantId, employeeId: emp.id, employeeCode: emp.code, employeeName: emp.name, departmentId: emp.departmentId, sectionId: emp.sectionId || '', moduleId: m.id, moduleName: m.name, categoryId: m.categoryId || '', type: 'newJoiner', stage: m.stage || 'S1',
+    ops.push(b => b.set(refs[i], { plantId: emp.plantId, employeeId: emp.id, employeeCode: emp.code, employeeName: emp.name, departmentId: emp.departmentId, sectionId: emp.sectionId || '', moduleId: m.id, moduleName: m.name, categoryId: m.categoryId || '', type: 'newJoiner', stage: group === 'Associate' ? m.stage || 'S1' : '',
       status: 'Pending', dueDate: L.dueDateFor(emp, m), attempts: 0, assessmentRequired: !!m.assessmentRequired, trainerName: emp.trainerName || '', source: 'auto-new-joiner', createdAt: FV.serverTimestamp(), createdBy: 'system', updatedAt: FV.serverTimestamp() })); });
   await commit(ops); return ops.length;
 }
@@ -345,7 +345,7 @@ exports.onModuleChanged = onDocumentWritten('trainingModules/{id}', async ev => 
     if (changed(['dueAfterDays'])) for (const d of open) { const k = d.data().employeeId; if (!emp.has(k)) emp.set(k, (await db.doc(`employees/${k}`).get()).data()); }
     await commit(open.map(d => b => {
       const a = d.data(), up = { moduleName: after.name, categoryId: after.categoryId || '', assessmentRequired: !!after.assessmentRequired, updatedAt: FV.serverTimestamp() };
-      if (a.type === 'newJoiner') up.stage = after.stage || 'S1';
+      if (a.type === 'newJoiner' && a.stage) up.stage = after.stage || 'S1';        // STAMAN assignments carry no stage
       const e = emp.get(a.employeeId); if (e?.doj && a.source === 'auto-new-joiner' && L.untouched(a)) up.dueDate = L.dueDateFor(e, after);
       b.update(d.ref, up);
     }));
@@ -368,20 +368,22 @@ exports.onAssessmentDeleted = onDocumentDeleted('assessments/{id}', async ev => 
 async function frequencyOf(emp, S) { return L.attemptEvery(emp?.category, await masterList(), S.general.operatorKeyword || 'operator'); }
 const waitMsg = (name, every, date) => `${name}: only one attempt a ${every}. Next attempt from ${date.split('-').reverse().join('-')}`;
 
-// ---------------------------------------------------------------- S1 → S4 order
+// ---------------------------------------------------------------- qualification order: S1 → S4 (Associates), Step 1, 2, 3 … (STAMAN)
 /** ids of the training modules that have a usable online exam */
 const examModules = list => new Set(list.filter(x => x.active !== false && x.method === 'MCQ (online)' && x.questions?.length).map(x => x.moduleId));
 const assessmentList = async () => (await db.collection('assessments').get()).docs.map(d => ({ id: d.id, ...d.data() }));
 const assignmentsOf = async employeeId => (await db.collection('trainingAssignments').where('employeeId', '==', employeeId).get()).docs.map(d => ({ id: d.id, ...d.data() }));
-/** lowest stage the employee still has to qualify */
-async function pendingStage(emp, mine, mods, exams, S) {
-  const todo = emp ? L.notYetAssigned([...mods.values()], mine, emp, groupFor(emp, await masterList(), S), L.addDays(L.today(), -S.general.newJoinerWindowDays)) : [];
-  return L.lowestPendingStage([...mine, ...todo], Object.fromEntries(mods), examModules(exams));
+const lockedMsg = (order, lowest, group) => `${L.orderCode(order, group)} is locked – first qualify all ${L.orderCode(lowest, group)} topics`;
+/** lowest stage (Associate) or step (STAMAN) the employee still has to qualify */
+async function pendingOrder(emp, mine, mods, exams, group, S) {
+  const todo = emp ? L.notYetAssigned([...mods.values()], mine, emp, group, L.addDays(L.today(), -S.general.newJoinerWindowDays)) : [];
+  return L.lowestPending([...mine, ...todo], Object.fromEntries(mods), examModules(exams), group);
 }
 async function assertUnlocked(asg) {
-  const map = await moduleMap(), mods = Object.fromEntries(map), stage = L.stageOf(asg, mods), e = await db.doc(`employees/${asg.employeeId}`).get();
-  const lowest = await pendingStage(e.exists ? { id: e.id, ...e.data() } : null, await assignmentsOf(asg.employeeId), map, await assessmentList(), await settings());
-  if (L.isLocked(stage, lowest)) throw bad(`Stage ${stage} is locked – first qualify all ${lowest} topics`);
+  const map = await moduleMap(), mods = Object.fromEntries(map), e = await db.doc(`employees/${asg.employeeId}`).get(), S = await settings();
+  const emp = e.exists ? { id: e.id, ...e.data() } : null, group = groupFor(emp || {}, await masterList(), S);
+  const order = L.orderOf(asg, mods, group), lowest = await pendingOrder(emp, await assignmentsOf(asg.employeeId), map, await assessmentList(), group, S);
+  if (L.isLocked(order, lowest)) throw bad(lockedMsg(order, lowest, group));
 }
 
 // ---------------------------------------------------------------- grading / completion
@@ -711,8 +713,10 @@ async function examTarget(examId, code, req) {
   if (pinPlants && !pinPlants.includes('ALL') && !pinPlants.includes(emp.plantId)) throw bad('This session PIN is for another plant');
 
   const mods = await moduleMap(), modObj = Object.fromEntries(mods), mine = await assignmentsOf(emp.id), S = await settings();
-  const lowest = await pendingStage(emp, mine, mods, all, S);
-  const locked = a => L.isLocked(L.stageOf(a, modObj), lowest), lockMsg = a => `Stage ${L.stageOf(a, modObj)} is locked – first qualify all ${lowest} topics`;
+  const group = groupFor(emp, await masterList(), S);
+  if (combo?.stage && group !== 'Associate') throw bad('The S1–S4 combined test is for Associates. STAMAN: please sign in and take your department topics from My Training.');
+  const lowest = await pendingOrder(emp, mine, mods, all, group, S);
+  const order = a => L.orderOf(a, modObj, group), locked = a => L.isLocked(order(a), lowest), lockMsg = a => lockedMsg(order(a), lowest, group);
   const every = await frequencyOf(emp, S), wait = a => L.waitUntil(a, every, L.today());
   const examFor = a => {
     const ok = x => usable(x) && inWindow(x) && [a.plantId, 'ALL'].includes(x.plantId) && (user || x.publicAccess !== false);

@@ -258,6 +258,14 @@ The in-app PDF reader fetches files from Firebase Storage, so the bucket must al
 - Deploy: website files **and** `firebase deploy --only firestore:rules,storage`.
 
 
+## v2.19.0
+
+- **S1 → S4 applies to Associates only.** Their topics are picked by Section / process (Moulding, Plating, Painting …).
+- **STAMAN qualify step by step within their Department:** set **Step No.** (1, 2, 3 …) on each training module. A later step opens only after the earlier ones are passed. Common topics (Department blank) take part in the same numbering. A topic with no Step No. is always open.
+- The S1–S4 Dojo QR test is for Associates.
+- Training Modules list: sorted by Department, with filters for Applies to, Department and Section / process. Bulk upload has an optional **Step No.** column.
+- **After updating:** open the existing STAMAN topics and fill in Step No.; nothing is locked for STAMAN until you do.
+
 ## v2.18.0
 - **Master Settings → Employee Categories**: each category has an *Assessment group* – **Associate** (topics by Section = process) or **STAMAN** (topics by Department). Until set, names containing associate / operator / trainee count as Associate.
 - **Training Modules**: new *Section / process* and *Applies to* fields; the stage is the qualification order S1 → S4.

@@ -40,13 +40,17 @@ function topicMatches(m, emp, group) {
 
 const stageOf = (a, modules) => modules[a.moduleId]?.stage || a.stage || '';
 
-/** lowest stage that still has a topic to qualify ('' = nothing pending). A topic passed once never blocks again (refreshers). */
-function lowestPendingStage(assignments, modules, examModules) {
+/** qualification order (0 = none): Associates by stage S1 → S4, STAMAN by the topic's Step No. */
+const orderOf = (a, modules, group) => group === 'Associate' ? STAGES.indexOf(stageOf(a, modules)) + 1 : Number(modules[a.moduleId]?.step) > 0 ? Number(modules[a.moduleId].step) : 0;
+const orderCode = (n, group) => !n ? '' : group === 'Associate' ? `S${n}` : `Step ${n}`;
+/** lowest stage / step that still has a topic to qualify (0 = nothing pending). A topic passed once never blocks again (refreshers). */
+function lowestPending(assignments, modules, examModules, group) {
   const passed = new Set(assignments.filter(a => a.status === 'Completed').map(a => a.moduleId));
-  return assignments.filter(a => !['Completed', 'Cancelled'].includes(a.status) && !passed.has(a.moduleId) && ((modules[a.moduleId]?.assessmentRequired ?? a.assessmentRequired) || examModules.has(a.moduleId)))
-    .map(a => stageOf(a, modules)).filter(s => STAGES.includes(s)).sort()[0] || '';
+  const open = assignments.filter(a => !['Completed', 'Cancelled'].includes(a.status) && !passed.has(a.moduleId) && ((modules[a.moduleId]?.assessmentRequired ?? a.assessmentRequired) || examModules.has(a.moduleId)))
+    .map(a => orderOf(a, modules, group)).filter(Boolean);
+  return open.length ? Math.min(...open) : 0;
 }
-const isLocked = (stage, lowest) => !!stage && !!lowest && stage > lowest;
+const isLocked = (order, lowest) => !!order && !!lowest && order > lowest;
 
 /** how often a topic may be attempted: set per category in Master Settings; by default Associates daily, STAMAN monthly */
 const attemptEvery = (category, masters = [], keyword) => {
@@ -103,4 +107,4 @@ const summariseAttendance = rows => {
   return { headcount: emp.size, workingDays: days.size, absentManDays: absent, headcountPermanent: perm, absentPermanent: absentPerm, headcountContract: emp.size - perm, absentContract: absent - absentPerm };
 };
 
-module.exports = { attemptEvery, nextAttemptDate, waitUntil, notYetAssigned, STAGES, groupOf, topicMatches, stageOf, lowestPendingStage, isLocked, untouched, attendanceKind, summariseAttendance, normalizeAppPassword, isValidAppPassword, isValidEmail, TZ, OPEN, today, addDays, shouldRun, gradeMcq, moduleApplies, dueDateFor, isNewJoiner, nextState, refresherDue };
+module.exports = { attemptEvery, nextAttemptDate, waitUntil, notYetAssigned, STAGES, groupOf, topicMatches, stageOf, orderOf, orderCode, lowestPending, isLocked, untouched, attendanceKind, summariseAttendance, normalizeAppPassword, isValidAppPassword, isValidEmail, TZ, OPEN, today, addDays, shouldRun, gradeMcq, moduleApplies, dueDateFor, isNewJoiner, nextState, refresherDue };

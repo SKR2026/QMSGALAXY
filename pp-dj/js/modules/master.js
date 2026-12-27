@@ -2,7 +2,7 @@
 import { crudPage, plantField, plantCol } from '../crud.js';
 import { state, ref, opts, nm, plantOpts, plantName, competencyScale, isSuper } from '../state.js';
 import { loadRef, list, general, save, getOne, log } from '../data.js';
-import { GROUPS, AUDIENCE, ATTEMPTS, ATTEMPT_TEXT, groupOf, attemptEvery, byStage } from '../lib/qualify.js';
+import { GROUPS, AUDIENCE, ATTEMPTS, ATTEMPT_TEXT, groupOf, attemptEvery } from '../lib/qualify.js';
 import { ci, yn, numOr, plantOf, byName } from '../bulk.js';
 import { logoFromFile, setCachedLogo, applyLogo } from '../brand.js';
 import { demoPanel } from '../lib/demopanel.js';
@@ -46,6 +46,12 @@ const mkBulk = (col, head, sample, row, key, optionalCols = []) => ({
   }
 });
 const T = (r, k) => String(r[k] ?? '').trim();
+/** department by department (common topics first), then stage / step ascending */
+const byDeptOrder = (a, b) => {
+  const name = (col, id) => ref.byId[col]?.[id]?.name || '';
+  return name('departments', a.departmentId).localeCompare(name('departments', b.departmentId)) || name('sections', a.sectionId).localeCompare(name('sections', b.sectionId))
+    || (a.stage || 'S9').localeCompare(b.stage || 'S9') || (Number(a.step) || 999) - (Number(b.step) || 999) || String(a.name).localeCompare(String(b.name));
+};
 export const BULK = {
   plants: () => { const b = mkBulk('plants', ['Plant Name', 'Plant Code', 'Location'], [['Pune Plant', 'P1', 'Pune']], r => { const name = T(r, 'Plant Name'), code = T(r, 'Plant Code').toUpperCase(), errs = []; if (!name) errs.push('Plant name missing'); if (!code) errs.push('Plant code missing'); return { label: name, errs, data: { name, code, location: T(r, 'Location'), active: true } }; }, d => d.code.toLowerCase(), ['Location']); return b; },
   departments: () => mkBulk('departments', ['Plant', 'Department', 'Code'], [['ALL', 'Assembly', 'ASM']], r => { const pl = plantOf(r, { allowAll: true }), name = T(r, 'Department'), errs = []; if (pl.err) errs.push(pl.err); if (!name) errs.push('Department missing'); return { label: name, errs, data: { plantId: pl.id, name, code: T(r, 'Code'), active: true } }; }, d => `${d.plantId}|${d.name.toLowerCase()}`, ['Code']),
@@ -53,19 +59,20 @@ export const BULK = {
   designations: () => mkBulk('designations', ['Plant', 'Designation'], [['ALL', 'Operator']], r => { const pl = plantOf(r, { allowAll: true }), name = T(r, 'Designation'), errs = []; if (pl.err) errs.push(pl.err); if (!name) errs.push('Designation missing'); return { label: name, errs, data: { plantId: pl.id, name, active: true } }; }, d => `${d.plantId}|${d.name.toLowerCase()}`),
   master: (type, extra, grouped) => mkBulk('masters', extra ? ['Name', 'Interval (days)'] : grouped ? ['Name', 'Assessment Group', 'Attempts Allowed'] : ['Name'], [extra ? ['Monthly', 30] : grouped ? ['Associates', 'Associate', 'Once a day'] : ['Sample']], r => { const name = T(r, 'Name'), errs = [], data = { type, plantId: 'ALL', name, active: true }; if (!name) errs.push('Name missing'); if (grouped) { const g = GROUPS.find(x => ci(x.v, T(r, 'Assessment Group'))); if (!g) errs.push('Assessment Group must be Associate or STAMAN'); else data.group = g.v; const f = T(r, 'Attempts Allowed'), o = f && Object.entries(ATTEMPT_TEXT).find(([, l]) => ci(l, f)); if (f && !o) errs.push('Attempts Allowed must be: ' + Object.values(ATTEMPT_TEXT).join(', ')); else data.attemptEvery = o ? o[0] : 'auto'; } if (extra) { const d = numOr(r['Interval (days)'], NaN); if (!(d > 0)) errs.push('Interval (days) must be a positive number'); data.days = d; } return { label: name, errs, data }; }, d => d.name.toLowerCase(), grouped ? ['Attempts Allowed'] : []),
   trainingCategories: () => mkBulk('trainingCategories', ['Plant', 'Category', 'Applicability', 'Description'], [['ALL', 'Safety Training', 'Both', '']], r => { const pl = plantOf(r, { allowAll: true }), name = T(r, 'Category'), errs = [], kind = ['New Joiner', 'Existing Employee', 'Both'].find(k => ci(k, T(r, 'Applicability') || 'Existing Employee')); if (pl.err) errs.push(pl.err); if (!name) errs.push('Category missing'); if (!kind) errs.push('Applicability must be New Joiner, Existing Employee or Both'); return { label: name, errs, data: { plantId: pl.id, name, kind, description: T(r, 'Description'), active: true } }; }, d => `${d.plantId}|${d.name.toLowerCase()}`, ['Description']),
-  trainingModules: () => mkBulk('trainingModules', ['Plant', 'Module Name', 'Training Category', 'Department', 'Section', 'Applies To', 'Auto-assign to new joiners', 'Stage', 'Due within (days of joining)', 'Duration (hrs)', 'Pass %', 'Max attempts', 'Assessment required', 'Refresher every (days)', 'Issue certificate', 'Description'],
-    [['ALL', 'Fire safety', 'Safety Training', '', '', 'Both', 'Yes', 'S1', 5, 1, 70, 3, 'No', 365, 'No', '']],
+  trainingModules: () => mkBulk('trainingModules', ['Plant', 'Module Name', 'Training Category', 'Department', 'Section', 'Applies To', 'Auto-assign to new joiners', 'Stage', 'Step No.', 'Due within (days of joining)', 'Duration (hrs)', 'Pass %', 'Max attempts', 'Assessment required', 'Refresher every (days)', 'Issue certificate', 'Description'],
+    [['ALL', 'Fire safety', 'Safety Training', '', '', 'Both', 'Yes', 'S1', 1, 5, 1, 70, 3, 'No', 365, 'No', '']],
     r => {
       const pl = plantOf(r, { allowAll: true }), name = T(r, 'Module Name'), errs = []; if (pl.err) errs.push(pl.err); if (!name) errs.push('Module name missing');
       const cat = byName('trainingCategories', T(r, 'Training Category'), pl.id); if (!cat) errs.push('Training category not found');
       const dep = T(r, 'Department') ? byName('departments', T(r, 'Department'), pl.id) : null; if (T(r, 'Department') && !dep) errs.push('Department not found');
       const sec = T(r, 'Section') ? ref.sections.find(x => ci(x.name, T(r, 'Section')) && (!dep || x.departmentId === dep.id) && (x.plantId === 'ALL' || x.plantId === pl.id)) : null; if (T(r, 'Section') && !sec) errs.push('Section not found');
       const aud = AUDIENCE.find(x => ci(x.v, T(r, 'Applies To') || 'Both')); if (!aud) errs.push('Applies To must be Both, Associate or STAMAN');
-      const nj = yn(r['Auto-assign to new joiners'], false), stage = T(r, 'Stage').toUpperCase(); if (nj && !['S1', 'S2', 'S3', 'S4'].includes(stage)) errs.push('Stage must be S1–S4 for new-joiner modules');
+      const nj = yn(r['Auto-assign to new joiners'], false), stage = T(r, 'Stage').toUpperCase(); if (nj && aud?.v !== 'STAMAN' && !['S1', 'S2', 'S3', 'S4'].includes(stage)) errs.push('Stage must be S1–S4 for new-joiner modules of Associates');
+      const step = numOr(r['Step No.'], 0); if (!(step >= 0 && Number.isInteger(step))) errs.push('Step No. must be a whole number (1, 2, 3 …) or blank');
       const n = (k, d) => numOr(r[k], d), due = n('Due within (days of joining)', 30), dur = n('Duration (hrs)', 1), pass = n('Pass %', 70), att = n('Max attempts', 3), fr = n('Refresher every (days)', 0);
       if ([due, dur, pass, att, fr].some(Number.isNaN) || pass < 0 || pass > 100 || att < 1) errs.push('Check the numeric columns (Pass % 0–100, attempts ≥ 1)');
-      return { label: name, errs, data: { plantId: pl.id, name, categoryId: cat?.id || '', departmentId: dep?.id || sec?.departmentId || '', sectionId: sec?.id || '', audience: aud?.v || 'Both', newJoinerApplies: nj, stage: ['S1', 'S2', 'S3', 'S4'].includes(stage) ? stage : '', dueAfterDays: due, durationHrs: dur, passPct: pass, maxAttempts: att, assessmentRequired: yn(r['Assessment required'], false), frequencyDays: fr, certificate: yn(r['Issue certificate'], false), description: T(r, 'Description'), active: true } };
-    }, d => `${d.plantId}|${d.name.toLowerCase()}`, ['Description', 'Section', 'Applies To'])
+      return { label: name, errs, data: { plantId: pl.id, name, categoryId: cat?.id || '', departmentId: dep?.id || sec?.departmentId || '', sectionId: sec?.id || '', audience: aud?.v || 'Both', newJoinerApplies: nj, stage: aud?.v !== 'STAMAN' && ['S1', 'S2', 'S3', 'S4'].includes(stage) ? stage : '', step: aud?.v !== 'Associate' && step > 0 ? step : '', dueAfterDays: due, durationHrs: dur, passPct: pass, maxAttempts: att, assessmentRequired: yn(r['Assessment required'], false), frequencyDays: fr, certificate: yn(r['Issue certificate'], false), description: T(r, 'Description'), active: true } };
+    }, d => `${d.plantId}|${d.name.toLowerCase()}`, ['Description', 'Section', 'Applies To', 'Step No.'])
 };
 
 const TABS = [
@@ -109,7 +116,8 @@ const TABS = [
       { key: 'sectionId', label: 'Section / process (for Associates, blank = all)', type: 'select', dependsOn: ['plantId', 'departmentId'], options: v => ref.sections.filter(s => s.active !== false && s.departmentId === v?.departmentId).map(s => ({ v: s.id, l: s.name })) },
       { key: 'audience', label: 'Applies to', type: 'select', options: AUDIENCE },
       { key: 'newJoinerApplies', label: 'Auto-assign to new joiners', type: 'checkbox', col: 4 },
-      { key: 'stage', label: 'Qualification stage (S1 → S4)', type: 'select', col: 4, options: [{ v: 'S1', l: 'Stage 1 – Induction' }, { v: 'S2', l: 'Stage 2 – Departmental' }, { v: 'S3', l: 'Stage 3 – Practical / OJT' }, { v: 'S4', l: 'Stage 4 – Final Assessment' }] },
+      { key: 'stage', label: 'Associates: stage (S1 → S4)', type: 'select', col: 4, options: [{ v: 'S1', l: 'Stage 1 – Induction' }, { v: 'S2', l: 'Stage 2 – Departmental' }, { v: 'S3', l: 'Stage 3 – Practical / OJT' }, { v: 'S4', l: 'Stage 4 – Final Assessment' }] },
+      { key: 'step', label: 'STAMAN: Step No. in the department (1, 2, 3 …)', type: 'number', min: 1, col: 4 },
       { key: 'dueAfterDays', label: 'Due within (days of joining)', type: 'number', min: 0, col: 4 },
       { key: 'durationHrs', label: 'Planned duration (hrs)', type: 'number', min: 0, step: '0.25', col: 3 },
       { key: 'assessmentRequired', label: 'Assessment required', type: 'checkbox', col: 3 },
@@ -118,8 +126,10 @@ const TABS = [
       { key: 'frequencyDays', label: 'Refresher every (days, 0 = none)', type: 'number', min: 0, col: 4 },
       { key: 'certificate', label: 'Issue certificate on completion', type: 'checkbox', col: 4 }, act,
       { key: 'description', label: 'Description / criteria', type: 'textarea', col: 12 }],
-    load: async () => (await list('trainingModules', [], { shared: true })).map(m => ({ ...m, audience: m.audience || 'Both' })).sort(byStage),
-    columns: [pcol, { key: 'stage', label: 'Stage' }, { key: 'name', label: 'Module' }, { key: 'categoryId', label: 'Category', lookup: 'trainingCategories' }, { key: 'departmentId', label: 'Department', lookup: 'departments' }, { key: 'sectionId', label: 'Section / process', lookup: 'sections' }, { label: 'For', render: r => esc(r.audience || 'Both'), exp: r => r.audience || 'Both' },
+    load: async () => (await list('trainingModules', [], { shared: true })).map(m => ({ ...m, audience: m.audience || 'Both' })).sort(byDeptOrder),
+    filters: [{ key: 'audience', label: 'Applies to', options: AUDIENCE }, { key: 'departmentId', label: 'Department', options: () => opts('departments') }, { key: 'sectionId', label: 'Section / process', options: () => opts('sections') }],
+    beforeSave: d => ({ ...d, stage: d.audience === 'STAMAN' ? '' : d.stage || '', step: d.audience === 'Associate' || !(Number(d.step) > 0) ? '' : Math.floor(Number(d.step)) }),
+    columns: [pcol, { key: 'stage', label: 'Stage (Assoc.)' }, { key: 'step', label: 'Step (STAMAN)' }, { key: 'name', label: 'Module' }, { key: 'categoryId', label: 'Category', lookup: 'trainingCategories' }, { key: 'departmentId', label: 'Department', lookup: 'departments' }, { key: 'sectionId', label: 'Section / process', lookup: 'sections' }, { label: 'For', render: r => esc(r.audience || 'Both'), exp: r => r.audience || 'Both' },
       { key: 'dueAfterDays', label: 'Due (days)' }, { key: 'passPct', label: 'Pass %' }, { key: 'frequencyDays', label: 'Refresher (d)' },
       { label: 'Assess', render: r => r.assessmentRequired ? '✔' : '', exp: r => r.assessmentRequired ? 'Y' : 'N' }, activeCol],
     afterSave: async (d, existing, id) => { await reloadRef(); if (!existing) setTimeout(() => import('./assessment.js').then(a => a.offerQuestionBank(id, d)), 450); }, defaults: { active: true, plantId: 'ALL', audience: 'Both', passPct: 70, maxAttempts: 3, dueAfterDays: 30, frequencyDays: 0 }
@@ -243,7 +253,7 @@ function seed(pane) {
       for (const [k, n, kind] of CATS) await put('trainingCategories', 'seed_' + k, { name: n, kind });
       const stages = [['S1', S1, 'induction', 5, 'Induction'], ['S2', S2, 'departmental', 14, 'Departmental'], ['S3', S3, 'ojt', 30, 'OJT'], ['S4', S4, 'final', 45, 'Final']];
       for (const [st, items, cat, due] of stages)
-        for (const it of items) await put('trainingModules', `seed_${st}_${slug(it)}`, { name: it, stage: st, categoryId: 'seed_' + cat, newJoinerApplies: true, dueAfterDays: due, durationHrs: 1, passPct: 70, maxAttempts: 3, assessmentRequired: st === 'S4' || it === 'Safety induction', frequencyDays: 0, certificate: it === 'Final competency status' });
+        for (const it of items) await put('trainingModules', `seed_${st}_${slug(it)}`, { name: it, stage: st, step: Number(st.slice(1)), categoryId: 'seed_' + cat, newJoinerApplies: true, dueAfterDays: due, durationHrs: 1, passPct: 70, maxAttempts: 3, assessmentRequired: st === 'S4' || it === 'Safety induction', frequencyDays: 0, certificate: it === 'Final competency status' });
       for (const [n, group] of [['Associates', 'Associate'], ['STAMAN', 'STAMAN'], ['Operator', 'Associate'], ['Supervisor', 'STAMAN'], ['Engineer', 'STAMAN'], ['Staff', 'STAMAN'], ['Trainee', 'Associate']].filter(([x]) => !ref.masters.some(m => m.type === 'employeeCategory' && String(m.name).toLowerCase() === x.toLowerCase()))) await put('masters', 'seed_cat_' + slug(n), { type: 'employeeCategory', name: n, group });
       for (const n of ['Process', 'Quality', 'Safety', 'Maintenance']) await put('masters', 'seed_skill_' + slug(n), { type: 'skillCategory', name: n });
       for (const [n, d] of [['Monthly', 30], ['Quarterly', 90], ['Half-yearly', 180], ['Yearly', 365]]) await put('masters', 'seed_freq_' + slug(n), { type: 'trainingFrequency', name: n, days: d });
