@@ -111,6 +111,13 @@ async function companies(editId) {
 }
 
 // ---- applications ----------------------------------------------------------
+// Picking an expiry date means a custom licence. Without this the date is ignored
+// and the selected type (Annual by default) decides the expiry.
+function syncExpiry(e) {
+  const { type, expiryDate } = e.target.form.elements;
+  if (e.target === expiryDate && expiryDate.value) type.value = 'custom';
+  else if (e.target === type && type.value !== 'custom') expiryDate.value = '';
+}
 function appForm(companyList, a) {
   const isNew = !a.id;
   let logo = a.logo || '';
@@ -127,6 +134,7 @@ function appForm(companyList, a) {
   });
   return h('form', {
     class: 'form',
+    oninput: isNew ? syncExpiry : undefined,
     onsubmit: submit(async (v) => {
       const doc = {
         ...v, id: a.id || v.id, logo,
@@ -195,6 +203,7 @@ async function appDetail(id) {
         h('input', { type: 'date', name: 'expiryDate', required: true, 'aria-label': 'New expiry date' }), h('button', { class: 'alt' }, 'Extend expiry')),
       h('form', {
         class: 'form',
+        oninput: syncExpiry,
         onsubmit: submit(async (v) => {
           if (current && !window.confirm('This replaces the current license. Continue?')) return;
           if (await run(() => api.call('generateLicense', { applicationId: id, ...v }), 'License generated')) render();
@@ -216,7 +225,7 @@ async function appDetail(id) {
       if (kind === 'secret') secretBox.replaceChildren(h('p', {}, 'Copy this server secret now. It is not shown again.'), h('pre', {}, r.value));
       else render();
     };
-    const snippet = `<script src="${api.serviceUrl}/sdk/clms-sdk.js"></script>\n<script>\n  CLMS.init({\n    apiBase: "${api.serviceUrl}/api",\n    applicationId: "${app.id}",\n    companyId: "${app.companyId}",\n    publicKey: "${i.publicKey}",\n    verifyKey: /* contents of verify-key.json, see the integration guide */\n  });\n</script>`;
+    const snippet = `<script src="${api.serviceUrl}/sdk/clms-sdk.js" data-app="${app.id}"></script>`;
     parts.push(panel('Integration',
       h('p', {}, `Last validation: ${when(i.lastValidationAt)}${i.legacyStatus ? ` · old panel says "${i.legacyStatus}" (${i.legacyMatches ? 'matches' : 'DOES NOT MATCH'})` : ''}`),
       h('pre', {}, snippet),
