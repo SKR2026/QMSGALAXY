@@ -1,4 +1,5 @@
 // Licence validation endpoint used by integrated applications.
+import { createPublicKey } from 'node:crypto';
 import { effectivePolicy } from './domain.js';
 import { safeEqual, sha256, signToken } from './keys.js';
 import { evaluateApp, getDoc } from './repo.js';
@@ -22,6 +23,18 @@ function secretMatches(integration, secret, now) {
   if (integration.secretHash && safeEqual(hash, integration.secretHash)) return true;
   return Boolean(integration.previousSecretHash && integration.previousSecretUntil > now.toISOString()
     && safeEqual(hash, integration.previousSecretHash));
+}
+
+// Public settings for the one-line integration. Given only to the app's allowed origins.
+export async function appConfig({ db, signingKey, limit, now = new Date() }, { applicationId, origin, ip }) {
+  const fail = (status, error) => ({ status, body: { error } });
+  if (limit && !limit(`ip:${ip}`, now.getTime())) return fail(429, 'rate_limited');
+  if (typeof applicationId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(applicationId)) return fail(400, 'bad_request');
+  const [app, integration] = await Promise.all([getDoc(db, 'applications', applicationId), getDoc(db, 'app_integrations', applicationId)]);
+  // Same answer for an unknown app and a wrong origin, so ids cannot be probed.
+  if (!app || !integration || !origin || !(integration.allowedOrigins || []).includes(origin)) return fail(403, 'not_allowed');
+  const verifyKey = createPublicKey(signingKey).export({ format: 'jwk' });
+  return { status: 200, body: { applicationId, companyId: app.companyId, publicKey: integration.publicKey, verifyKey } };
 }
 
 export async function validateLicense(deps, { body, origin, secret, ip }) {

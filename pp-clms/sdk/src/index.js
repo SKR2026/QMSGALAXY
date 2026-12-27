@@ -90,3 +90,29 @@ export function init(config) {
     },
   };
 }
+
+// One-line integration: <script src=".../sdk/clms-sdk.js" data-app="APPLICATION_ID"></script>
+async function autoStart(script) {
+  const applicationId = script.dataset.app;
+  const apiBase = new URL('../api', script.src).href;
+  const key = `clms:config:${applicationId}`;
+  let config = null;
+  try {
+    const res = await fetch(`${apiBase}/v1/config?app=${encodeURIComponent(applicationId)}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    config = await res.json();
+    try { localStorage.setItem(key, JSON.stringify(config)); } catch { /* storage blocked */ }
+  } catch (e) {
+    // Use the last known settings during an outage.
+    try { config = JSON.parse(localStorage.getItem(key)); } catch { /* none */ }
+    if (!config) return console.warn(`[CLMS] not started (${e.message}). Check the Application ID and Allowed origins.`);
+  }
+  const { slot, header, align } = script.dataset;
+  return init({ ...config, apiBase, badge: { slot, header, align } });
+}
+
+const tag = typeof document !== 'undefined' ? document.currentScript : null;
+if (tag?.dataset.app) {
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => autoStart(tag));
+  else autoStart(tag);
+}

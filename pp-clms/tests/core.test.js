@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addMonths, computeExpiry, dueEvent, effectivePolicy, evaluate, todayIn } from '../functions/src/domain.js';
-import { rateLimiter, validateLicense } from '../functions/src/api.js';
+import { appConfig, rateLimiter, validateLicense } from '../functions/src/api.js';
 import { runDailyCheck, retryFailed } from '../functions/src/notifications.js';
 import { verifyToken } from '../sdk/src/verify.js';
 import { findSpot } from '../shared-components/badge.js';
@@ -171,4 +171,15 @@ test('badge geometry never returns an overlapping spot', () => {
 
 test('CSV export neutralises spreadsheet formulas', () => {
   assert.equal(toCsv(['a'], [['=1+1']]), '"a"\r\n"\'=1+1"');
+});
+
+test('one-line config is given only to allowed origins', async () => {
+  const s = await withApp();
+  const get = (applicationId, origin) => appConfig({ db: s.db, signingKey: s.signingKey }, { applicationId, origin, ip: '1' });
+  const ok = await get('qms-galaxy', 'https://qms.example');
+  assert.equal(ok.body.publicKey, s.publicKey);
+  assert.equal(ok.body.verifyKey.x, s.verifyKey.x);
+  assert.ok(!('d' in ok.body.verifyKey)); // never the private part
+  assert.equal((await get('qms-galaxy', 'https://evil.example')).status, 403);
+  assert.equal((await get('no-such-app', 'https://qms.example')).status, 403);
 });

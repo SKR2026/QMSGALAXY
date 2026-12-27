@@ -108,6 +108,12 @@ try:
         check(page.evaluate("document.documentElement.scrollWidth <= 376"), "dashboard fits a phone screen")
         check(not errors, f"no page errors {errors}")
 
+        page.goto(BASE + "/blank")
+        page.set_content("<header style='display:flex;justify-content:space-between;height:56px;align-items:center'><b>Task Planner</b><button>Logout</button></header>")
+        page.evaluate("""() => new Promise(ok => { const s = document.createElement('script'); s.src = '/sdk/clms-sdk.js'; s.dataset.app = 'qms-galaxy'; s.onload = ok; document.head.appendChild(s) })""")
+        page.wait_for_selector("clms-badge", state="attached")
+        check(True, "one-line integration shows the badge using only the Application ID")
+
         # enforcement: only after an application is moved to live
         page.goto(BASE + "/blank")
         cfg = page.evaluate("fetch('/__test/config').then(r => r.json())")

@@ -6,7 +6,7 @@ import { HttpsError, onCall, onRequest } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { defineInt, defineSecret, defineString } from 'firebase-functions/params';
 import { runAction } from './src/admin.js';
-import { rateLimiter, validateLicense } from './src/api.js';
+import { appConfig, rateLimiter, validateLicense } from './src/api.js';
 import { AppError } from './src/domain.js';
 import { createMailer } from './src/mailer.js';
 import { retryFailed, runDailyCheck } from './src/notifications.js';
@@ -61,11 +61,22 @@ export const licenseApi = onRequest({ secrets: [SIGNING_KEY], invoker: 'public' 
     res.set({ 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '3600' });
     return res.status(204).send('');
   }
+  const ip = req.get('fastly-client-ip') || req.ip;
+  if (req.method === 'GET' && /\/v1\/config\/?$/.test(req.path)) {
+    try {
+      const out = await appConfig({ db: getFirestore(), signingKey: SIGNING_KEY.value(), limit }, { applicationId: req.query.app, origin, ip });
+      if (out.status === 200) res.set('Access-Control-Allow-Origin', origin);
+      return res.status(out.status).json(out.body);
+    } catch (e) {
+      console.error(e);
+      return res.status(500).json({ error: 'internal' });
+    }
+  }
   if (req.method !== 'POST' || !/\/v1\/validate\/?$/.test(req.path)) return res.status(404).json({ error: 'not_found' });
   try {
     const out = await validateLicense(
       { db: getFirestore(), signingKey: SIGNING_KEY.value(), limit },
-      { body: req.body, origin, ip: req.get('fastly-client-ip') || req.ip, secret: /^Bearer (.+)$/.exec(req.get('authorization') || '')?.[1] },
+      { body: req.body, origin, ip, secret: /^Bearer (.+)$/.exec(req.get('authorization') || '')?.[1] },
     );
     if (out.status === 200) res.set('Access-Control-Allow-Origin', origin);
     return res.status(out.status).json(out.body);

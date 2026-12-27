@@ -4,6 +4,13 @@
 In CLMS: add the company, then register the application (ID, URL, first license). Check **Allowed origins** lists every address the app is served from.
 
 ## 2. Add the badge (one time)
+**One line** (before `</body>`). The Application ID is enough:
+```html
+<script src="https://YOUR-CLMS.web.app/sdk/clms-sdk.js" data-app="task-planner"></script>
+```
+Optional: `data-slot`, `data-header`, `data-align`. CLMS returns the public settings only to the app's **Allowed origins**.
+
+**Manual setup** (if you want the verification key fixed in the app's own code):
 Copy the snippet from the application's **Integration** panel, and paste in the contents of `verify-key.json`:
 ```html
 <script src="https://YOUR-CLMS.web.app/sdk/clms-sdk.js"></script>

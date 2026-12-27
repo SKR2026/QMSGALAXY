@@ -2,7 +2,7 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { setup } from './helpers.js';
-import { validateLicense } from '../functions/src/api.js';
+import { appConfig, validateLicense } from '../functions/src/api.js';
 
 const PORT = 4599;
 // Serve with the same security headers as production hosting.
@@ -28,6 +28,11 @@ createServer(async (req, res) => {
     try { return json(200, { result: await s.admin(action, data) }); } catch (e) { return json(200, { error: e.message }); }
   }
   if (path === '/__test/config') return json(200, { publicKey: app.publicKey, companyId: s.companyId, verifyKey: s.verifyKey });
+  if (path === '/api/v1/config') {
+    // Browsers omit Origin on same-origin GETs; the test page shares the server's origin.
+    const out = await appConfig({ db: s.db, signingKey: s.signingKey }, { applicationId: new URL(req.url, origin).searchParams.get('app'), origin: req.headers.origin || origin, ip: 'x' });
+    return json(out.status, out.body);
+  }
   if (path === '/api/v1/validate') {
     const out = await validateLicense({ db: s.db, signingKey: s.signingKey }, { body: JSON.parse(raw), origin: req.headers.origin, ip: 'x' });
     return json(out.status, out.body);
