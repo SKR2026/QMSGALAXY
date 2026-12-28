@@ -14,6 +14,7 @@ export function fakeDb() {
     async get() { const d = col(name).get(id); return { id, exists: Boolean(d), data: () => (d ? copy(d) : undefined) }; },
     async set(v, o) { col(name).set(id, copy(o?.merge ? { ...col(name).get(id), ...v } : v)); },
     async update(v) { if (!col(name).has(id)) throw new Error(`missing ${name}/${id}`); col(name).set(id, { ...col(name).get(id), ...copy(v) }); },
+    async delete() { col(name).delete(id); },
     async create(v) { if (col(name).has(id)) throw Object.assign(new Error('exists'), { code: 6 }); col(name).set(id, copy(v)); },
   });
   const query = (name, filters = [], order = null, max = Infinity) => ({
@@ -36,6 +37,7 @@ export function fakeDb() {
           set: (r, v) => writes.push(() => r.set(v)),
           update: (r, v) => writes.push(() => r.update(v)),
           create: (r, v) => writes.push(() => r.create(v)),
+          delete: (r) => writes.push(() => r.delete()),
         });
         for (const w of writes) await w();
         return out;

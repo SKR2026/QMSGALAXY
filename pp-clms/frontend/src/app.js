@@ -257,6 +257,20 @@ async function appDetail(id) {
   parts.push(panel('All licenses', table(['License ID', 'Type', 'Start', 'Expiry', 'State'], detail.licenses.map((l) => [l.key, label(TYPES, l.type), l.startDate, l.expiryDate || 'never', l.revokedAt ? 'revoked' : l.supersededAt ? 'previous' : 'current']))));
   parts.push(panel('License history', table(['When', 'Action', 'By', 'Expiry', 'Note'], detail.history.map((x) => [when(x.at), x.action, x.by, x.after?.expiryDate || '—', x.note]))));
   if (isSuper()) parts.push(panel('Application settings', appForm(data.companies, app)));
+  if (isSuper()) {
+    const deletable = !current || Boolean(current.revokedAt) || app.state.status === 'expired';
+    parts.push(panel('Delete application',
+      h('p', {}, deletable
+        ? 'Removes this application, its licenses and its keys. License history and the audit log are kept. This cannot be undone.'
+        : 'Revoke the current license first. Then this application can be deleted.'),
+      h('button', {
+        class: 'danger', type: 'button', disabled: !deletable,
+        onclick: async () => {
+          if (!window.confirm(`Permanently delete ${app.name} (ID: ${app.id})? This cannot be undone.`)) return;
+          if (await run(() => api.call('deleteApplication', { applicationId: id }), 'Application deleted')) go('#/applications');
+        },
+      }, 'Delete application')));
+  }
   return parts;
 }
 

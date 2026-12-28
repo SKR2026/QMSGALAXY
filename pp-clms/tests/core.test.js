@@ -125,6 +125,20 @@ test('renew, extend, suspend, reactivate, revoke keep history', async () => {
   assert.ok(s.db.dump('audit_logs').length >= 7);
 });
 
+test('an application is deleted only without an active license, and history stays', async () => {
+  const s = await withApp();
+  const del = () => s.admin('deleteApplication', { applicationId: 'qms-galaxy' });
+  await assert.rejects(del(), /Revoke/);
+  await s.admin('licenseAction', { applicationId: 'qms-galaxy', op: 'suspend' });
+  await assert.rejects(del(), /Revoke/);
+  await s.admin('licenseAction', { applicationId: 'qms-galaxy', op: 'revoke' });
+  await del();
+  for (const col of ['applications', 'app_integrations', 'licenses']) assert.equal(s.db.dump(col).length, 0, col);
+  assert.ok(s.db.dump('license_history').length >= 3);
+  assert.ok(s.db.dump('audit_logs').some((a) => a.action === 'application.delete'));
+  assert.equal((await s.call()).status, 401);
+});
+
 test('roles only see and change what they should', async () => {
   const s = await withApp();
   const { id: other } = await s.admin('saveCompany', { name: 'Company B' });

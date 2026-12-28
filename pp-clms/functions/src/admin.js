@@ -180,6 +180,31 @@ define('updateApplication', SUPER, async (ctx, d) => {
   return { id: before.id };
 });
 
+// An application can be deleted only when nothing is licensed under it any more.
+// License history and the audit log are kept as the record of what happened.
+define('deleteApplication', SUPER, async (ctx, { applicationId }) => {
+  const app = await mustGet(ctx.db, 'applications', applicationId);
+  const byApp = async (col) => rows(await ctx.db.collection(col).where('applicationId', '==', app.id).get());
+  const [licenses, notices, settings] = await Promise.all([byApp('licenses'), byApp('notification_logs'), getSettings(ctx.db)]);
+  const company = await getDoc(ctx.db, 'companies', app.companyId);
+  const ref = ctx.db.collection('applications').doc(app.id);
+  await ctx.db.runTransaction(async (tx) => {
+    const fresh = (await tx.get(ref)).data();
+    if (!fresh) throw new AppError('not-found', 'Already deleted');
+    const license = fresh.currentLicenseId ? (await tx.get(ctx.db.collection('licenses').doc(fresh.currentLicenseId))).data() : null;
+    if (license && !license.revokedAt && evaluate({ license, application: fresh, company, settings, now: ctx.now }).status !== 'expired') {
+      throw new AppError('failed-precondition', 'Revoke the current license before deleting this application');
+    }
+    tx.delete(ref);
+    tx.delete(ctx.db.collection('app_integrations').doc(app.id));
+    licenses.forEach((l) => tx.delete(ctx.db.collection('licenses').doc(l.id)));
+    // Unsent reminders must not go out for an application that no longer exists.
+    notices.filter((n) => n.status !== 'sent').forEach((n) => tx.delete(ctx.db.collection('notification_logs').doc(n.id)));
+  });
+  await audit(ctx, 'application.delete', app.id, { name: app.name, companyId: app.companyId, licenses: licenses.map((l) => l.key) });
+  return { id: app.id };
+});
+
 define('setOrigins', SUPER, async (ctx, { applicationId, origins }) => {
   await mustGet(ctx.db, 'applications', applicationId);
   const list = String(origins || '').split(/[,\s]+/).filter(Boolean).map((o) => new URL(v.url(o, 'Origin')).origin).slice(0, 20);
