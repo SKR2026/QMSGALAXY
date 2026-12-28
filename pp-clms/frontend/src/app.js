@@ -105,7 +105,7 @@ async function companies(editId) {
   return [h('h2', {}, 'Companies'), isSuper() && panel(c.id ? `Edit ${c.name}` : 'New company', form),
     panel(null, table(['Company', 'Applications', 'License status', 'Active', ''], data.companies.map((x) => {
       const mine = data.applications.filter((a) => a.companyId === x.id);
-      return [x.name, String(mine.length), mine.map((a) => h('div', {}, appLink(a), ' ', pill(a.state))), x.active ? 'Yes' : 'No',
+      return [x.name, String(mine.length), mine.map((a) => h('div', { class: 'status-row' }, pill(a.state), appLink(a))), x.active ? 'Yes' : 'No',
         isSuper() && h('a', { href: `#/companies/${x.id}` }, 'Edit')];
     })))];
 }
