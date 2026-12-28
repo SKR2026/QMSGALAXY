@@ -1542,6 +1542,8 @@ function _pvLoginTab(t){
     <span class="lp-lbl">License:</span>
     <span id="licExpiryText">—</span>
   </div>
+  <!-- CLMS license status (replaces the old pill once CLMS answers) -->
+  <span id="clmsStatus" style="display:none;padding:4px 12px;border-radius:20px;font-size:11px;font-weight:700;white-space:nowrap"></span>
   <!-- 3. THEME PICKER -->
   <div class="theme-picker-wrap" id="themePickerWrap">
     <button class="theme-picker-btn" id="themePickerBtn" onclick="toggleThemePicker()" title="Change colour theme">🎨</button>
@@ -1636,7 +1638,7 @@ function _pvLoginTab(t){
 </nav>
 
 <!-- MAIN CONTENT -->
-<main class="content" id="mainContent" style="display:none"></main>
+<div class="content" id="mainContent" style="display:none"></div>
 
 <!-- LICENSE EXPIRED LOCK SCREEN -->
 <div id="licExpiredOverlay" style="display:none;position:fixed;inset:0;z-index:9999;background:var(--navy);flex-direction:column;align-items:center;justify-content:center;gap:20px;text-align:center;padding:40px">
@@ -1715,10 +1717,10 @@ function _pvLoginTab(t){
   m.httpEquiv = 'Content-Security-Policy';
   m.content = [
     "default-src 'self'",
-    "script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://www.gstatic.com https://unpkg.com https://cdn.jsdelivr.net",
+    "script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://www.gstatic.com https://unpkg.com https://cdn.jsdelivr.net https://skr-clms.web.app",
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src https://fonts.gstatic.com",
-    "connect-src https://*.firebaseio.com https://*.googleapis.com https://*.run.app https://*.cloudfunctions.net https://www.gstatic.com https://*.gstatic.com",
+    "connect-src https://*.firebaseio.com https://*.googleapis.com https://*.run.app https://*.cloudfunctions.net https://www.gstatic.com https://*.gstatic.com https://skr-clms.web.app",
     "img-src 'self' data: https:",
     "frame-ancestors 'none'",
   ].join('; ');
@@ -2266,6 +2268,19 @@ let db = _nullDb;
 try {
   firebase.initializeApp(firebaseConfig);
   db = firebase.firestore();
+  // CLMS: refuse saves while the license policy blocks them ('warning' blocks nothing).
+  [['DocumentReference',['set','update','delete']], ['CollectionReference',['add']], ['WriteBatch',['commit']]].forEach(([type, methods]) => {
+    const proto = firebase.firestore[type] && firebase.firestore[type].prototype;
+    if (!proto) return;
+    methods.forEach(name => {
+      const original = proto[name];
+      proto[name] = function (...args) {
+        if (!['restricted','read_only','full_lock'].includes(document.documentElement.dataset.clmsMode)) return original.apply(this, args);
+        setTimeout(() => toast('License not active', 'Your change was NOT saved', true), 300);
+        return Promise.reject(new Error('CLMS: license is not active, saving is disabled'));
+      };
+    });
+  });
 } catch(e) { console.warn('Firebase init failed — running in offline mode:', e); }
 const VISITS_COL  = 'visits';
 const MAIL_DOC    = db.collection('config').doc('mailLogs');
@@ -10255,6 +10270,83 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (status) status.textContent = 'Touch to authenticate';
   }
 });
+</script>
+<!-- ═══ CLMS (Centralized Licensing Management System) ═══ -->
+<style>
+  /* Once CLMS has answered, show its status instead of the old pill. */
+  html[data-clms-mode] #licExpiryPill { display: none !important; }
+  html[data-clms-mode="read_only"] :is(#tab-new,#tab-upload),
+  html[data-clms-mode="restricted"] :is(#tab-new,#tab-upload) { display: none !important; }
+</style>
+<script>
+(function () {
+  // Change these only if your CLMS address or Application ID differ.
+  const CLMS_URL = 'https://skr-clms.web.app';
+  const CLMS_APP_ID = 'plant-visit';
+  const CACHE = 'clms:config:' + CLMS_APP_ID;
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  function paint(text, bg, fg, tip) {
+    const el = document.getElementById('clmsStatus');
+    el.textContent = text;
+    el.title = tip;
+    el.style.background = bg;
+    el.style.color = fg;
+    el.style.display = 'inline-block';
+    el.onclick = null;
+  }
+  function problem(reason) {
+    const msg = 'CLMS is not connected.\n\nReason: ' + reason + '\nApplication ID: ' + CLMS_APP_ID
+      + '\nThis app\'s address (must be in Allowed origins): ' + location.origin;
+    console.warn('[CLMS] ' + msg);
+    paint('⚠ CLMS NOT CONNECTED', '#fef3c7', '#92400e', msg);
+    document.getElementById('clmsStatus').onclick = () => alert(msg);
+  }
+
+  document.addEventListener('clms:status', e => {
+    const d = e.detail, b = d.badge || {};
+    if (b.enabled === false) { document.getElementById('clmsStatus').style.display = 'none'; return; }
+    const color = b.color || '#6b7280';
+    const till = d.status === 'active' && d.expiryDate
+      ? 'till ' + new Date(d.expiryDate + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+      : b.shortText || b.text;
+    paint('LICENSE · ' + till, color, color === '#facc15' || color === '#f97316' ? '#111827' : '#fff', 'CLMS: ' + b.text);
+  });
+
+  // What the OLD license system says, so CLMS can compare the two ("Parallel" stage).
+  async function oldStatus() {
+    try {
+      for (let i = 0; i < 20; i++) {
+        if ((_licInfo && _licInfo.expiresAt) || (_LIC && _LIC.expiry)) return isLicenseExpired() ? 'expired' : 'active';
+        await sleep(150);
+      }
+    } catch (e) {}
+    return undefined;
+  }
+
+  async function start() {
+    let config = null;
+    try {
+      const res = await fetch(CLMS_URL + '/api/v1/config?app=' + encodeURIComponent(CLMS_APP_ID));
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      config = await res.json();
+      try { localStorage.setItem(CACHE, JSON.stringify(config)); } catch (e) {}
+    } catch (e) {
+      try { config = JSON.parse(localStorage.getItem(CACHE)); } catch (_) {}
+      if (!config) return problem('the settings request was refused or did not load (' + e.message + '). Check that the application is registered with this ID and that this address is allowed.');
+    }
+    // The app draws the status itself, so the SDK's own floating badge is turned off.
+    window.clms = CLMS.init(Object.assign({}, config, { apiBase: CLMS_URL + '/api', badge: { slot: '#clms-badge-off' }, legacyStatus: oldStatus }));
+    if (!(await window.clms.ready)) problem('the license check failed or its reply could not be verified.');
+  }
+
+  // Loaded without blocking: if CLMS is unreachable the app still works.
+  const tag = document.createElement('script');
+  tag.src = CLMS_URL + '/sdk/clms-sdk.js';
+  tag.onload = () => start().catch(e => problem(e.message));
+  tag.onerror = () => problem('the CLMS script could not be loaded.');
+  document.body.appendChild(tag);
+})();
 </script>
 </body>
 </html>
