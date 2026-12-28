@@ -1,6 +1,7 @@
 import { AppError, dueEvent, formatDate } from './domain.js';
 import { evaluateApp, getDoc, getSettings, rows } from './repo.js';
 import { sha256 } from './keys.js';
+import { renderEmail } from './email.js';
 
 export const MAX_ATTEMPTS = 5;
 const STALE_MS = 15 * 60000;
@@ -21,14 +22,22 @@ export function compose({ app, company, license, result, settings }) {
     : result.remainingDays < 0 ? `Expired ${-result.remainingDays} day(s) ago`
       : `${result.remainingDays} day(s)`;
   const clean = (s) => String(s || '').replace(/[\r\n]+/g, ' ');
+  const status = result.status.replace('_', ' ');
+  const expiry = license.expiryDate ? formatDate(license.expiryDate) : 'Perpetual';
   return {
+    // Kept small in the log; the HTML is built from it at send time.
+    card: {
+      color: result.color, headline: result.text, status, expiry, validity,
+      company: company.name, application: app.name, licenseId: license.key,
+      instructions: settings.renewalInstructions || '',
+    },
     subject: clean(`[CLMS] ${app.name} (${company.name}): ${result.text}`),
     text: [
       `Company Name: ${company.name}`,
       `Application Name: ${app.name}`,
       `License ID: ${license.key}`,
-      `Current License Status: ${result.status.replace('_', ' ')}`,
-      `License Expiry Date: ${license.expiryDate ? formatDate(license.expiryDate) : 'Perpetual'}`,
+      `Current License Status: ${status}`,
+      `License Expiry Date: ${expiry}`,
       `Remaining Validity: ${validity}`,
       '',
       'Renewal Instructions:',
@@ -49,7 +58,7 @@ export async function deliver(db, mailer, id, now = new Date()) {
   });
   if (!entry) return null;
   try {
-    await mailer.send({ to: entry.recipient, subject: entry.subject, text: entry.text });
+    await mailer.send({ to: entry.recipient, subject: entry.subject, text: entry.text, ...(entry.card && { html: renderEmail(entry.card) }) });
     await ref.update({ status: 'sent', sentAt: now.toISOString(), error: null });
     return 'sent';
   } catch (e) {
