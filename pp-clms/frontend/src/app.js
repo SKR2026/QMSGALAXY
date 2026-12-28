@@ -41,6 +41,16 @@ const submit = (fn) => async (e) => {
   buttons.forEach((b) => { b.disabled = false; });
 };
 
+// The sign-in page cannot read settings, so this browser keeps a copy of the logo.
+const LOGO_KEY = 'clms:brandLogo';
+function rememberLogo(logo) {
+  try { if (logo) localStorage.setItem(LOGO_KEY, logo); else localStorage.removeItem(LOGO_KEY); } catch { /* storage unavailable */ }
+}
+function savedLogo() {
+  try { return localStorage.getItem(LOGO_KEY) || ''; } catch { return ''; }
+}
+const brand = (logo) => (logo ? h('img', { class: 'brand-logo', src: logo, alt: 'Logo' }) : null);
+
 // ---- filters & dashboard ---------------------------------------------------
 const filters = { company: '', application: '', status: '', type: '', from: '', to: '' };
 function applyFilters(apps) {
@@ -311,9 +321,33 @@ async function users() {
 }
 async function settings() {
   const s = await api.call('getSettings');
+  let brandLogo = s.brandLogo || '';
+  const preview = h('img', { class: 'brand-preview', alt: 'Branding logo preview' });
+  const remove = h('button', { type: 'button', class: 'alt', onclick: () => { brandLogo = ''; fileInput.value = ''; show(); } }, 'Remove logo');
+  const show = () => {
+    if (brandLogo) preview.src = brandLogo; else preview.removeAttribute('src');
+    preview.hidden = remove.hidden = !brandLogo;
+  };
+  const fileInput = h('input', {
+    type: 'file', accept: 'image/png,image/jpeg,image/webp',
+    onchange: (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      if (file.size > 100_000) { e.target.value = ''; notice = { text: 'Logo must be under 100 KB', error: true }; showNotice(); return; }
+      const reader = new FileReader();
+      reader.onload = () => { brandLogo = reader.result; show(); };
+      reader.readAsDataURL(file);
+    },
+  });
+  show();
   return [h('h2', {}, 'Settings'), panel('Licensing and notifications', h('form', {
-    class: 'form', onsubmit: submit(async (v) => { if (await run(() => api.call('saveSettings', v), 'Settings saved')) render(); }),
-  }, field('Default timezone', 'timezone', s.timezone), field('"Expiring soon" from (days)', 'warningDays', s.warningDays, { type: 'number' }),
+    class: 'form',
+    onsubmit: submit(async (v) => {
+      if (await run(() => api.call('saveSettings', { ...v, brandLogo }), 'Settings saved')) { me.logo = brandLogo; rememberLogo(brandLogo); render(); }
+    }),
+  }, h('div', { class: 'wide' }, h('label', {}, 'Branding logo (PNG/JPEG/WebP, under 100 KB). Choose a file, then click Save settings.', fileInput),
+    h('div', { class: 'row' }, preview, remove)),
+  field('Default timezone', 'timezone', s.timezone), field('"Expiring soon" from (days)', 'warningDays', s.warningDays, { type: 'number' }),
   field('"Critical" from (days)', 'criticalDays', s.criticalDays, { type: 'number' }), field('Trial length (days)', 'trialDays', s.trialDays, { type: 'number' }),
   field('Remind before expiry (days)', 'reminderDays', s.reminderDays.join(', ')), field('Remind after expiry (days)', 'postExpiryDays', s.postExpiryDays.join(', ')),
   field('Renewal instructions', 'renewalInstructions', s.renewalInstructions, { wide: true, area: true }),
@@ -349,7 +383,7 @@ async function render() {
   }
   if (mine !== seq) return; // a newer navigation won
   root.replaceChildren(h('div', { class: 'layout' },
-    h('aside', {}, h('h1', {}, 'CLMS'), nav.map(([k, t]) => h('a', { href: `#/${k}`, class: k === name ? 'on' : null }, t)),
+    h('aside', {}, brand(me.logo), h('h1', {}, 'CLMS'), nav.map(([k, t]) => h('a', { href: `#/${k}`, class: k === name ? 'on' : null }, t)),
       h('small', {}, `${me.email} · ${me.role.replace('_', ' ')}`), h('a', { href: '#', onclick: (e) => { e.preventDefault(); api.signOut(); } }, 'Sign out')),
     h('main', {}, content.filter(Boolean))));
   showNotice();
@@ -362,7 +396,7 @@ function loginView(message) {
     onsubmit: submit(async (v) => {
       try { await api.signIn(v.email, v.password); } catch { status.textContent = 'Sign-in failed. Check your email and password.'; }
     }),
-  }, h('h2', {}, 'CLMS sign in'), field('Email', 'email', '', { type: 'email', required: true }), field('Password', 'password', '', { type: 'password', required: true }),
+  }, brand(savedLogo()), h('h2', {}, 'CLMS sign in'), field('Email', 'email', '', { type: 'email', required: true }), field('Password', 'password', '', { type: 'password', required: true }),
   h('button', {}, 'Sign in'),
   h('button', {
     type: 'button', class: 'alt',
@@ -382,7 +416,7 @@ createClient().then((client) => {
   api.onUser(async (user) => {
     me = null;
     if (!user) return loginView(denied);
-    try { me = await api.call('me'); denied = ''; await render(); } catch (e) { denied = e.message; await api.signOut(); }
+    try { me = await api.call('me'); denied = ''; rememberLogo(me.logo); await render(); } catch (e) { denied = e.message; await api.signOut(); }
   });
   window.addEventListener('hashchange', render);
 }).catch((e) => { root.textContent = `Could not start: ${e.message}`; });

@@ -183,3 +183,17 @@ test('one-line config is given only to allowed origins', async () => {
   assert.equal((await get('qms-galaxy', 'https://evil.example')).status, 403);
   assert.equal((await get('no-such-app', 'https://qms.example')).status, 403);
 });
+
+test('branding logo is saved, kept, removed and validated', async () => {
+  const { admin } = await setup();
+  const base = await admin('getSettings');
+  const send = (extra) => admin('saveSettings', { ...base, reminderDays: base.reminderDays.join(','), postExpiryDays: base.postExpiryDays.join(','), renewalInstructions: 'x', ...extra });
+  const logo = 'data:image/png;base64,iVBORw0KGgo=';
+  await send({ brandLogo: logo });
+  assert.equal((await admin('me')).logo, logo);
+  await send({ brandLogo: undefined });
+  assert.equal((await admin('me')).logo, logo);
+  await assert.rejects(send({ brandLogo: 'https://example.com/a.png' }));
+  await send({ brandLogo: '' });
+  assert.equal((await admin('me')).logo, '');
+});

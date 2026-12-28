@@ -39,7 +39,7 @@ async function visibleApps(ctx) {
 }
 
 // ---- reads -----------------------------------------------------------------
-define('me', ANY, async ({ user }) => ({ email: user.email, role: user.role, name: user.name || '' }));
+define('me', ANY, async ({ db, user }) => ({ email: user.email, role: user.role, name: user.name || '', logo: (await getSettings(db)).brandLogo || '' }));
 
 define('overview', ANY, async (ctx) => {
   const [apps, settings] = await Promise.all([visibleApps(ctx), getSettings(ctx.db)]);
@@ -358,8 +358,11 @@ define('saveSettings', SUPER, async (ctx, d) => {
     renewalInstructions: v.str(d.renewalInstructions, 'Renewal instructions', { max: 1000 }),
   };
   if (doc.criticalDays > doc.warningDays) throw new AppError('invalid-argument', 'Critical days cannot exceed warning days');
+  // A request without brandLogo keeps the saved logo; an empty string removes it.
+  doc.brandLogo = d.brandLogo === undefined ? (await getSettings(ctx.db)).brandLogo || '' : v.str(d.brandLogo, 'Branding logo', { required: false, max: 150000 });
+  if (doc.brandLogo && !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(doc.brandLogo)) throw new AppError('invalid-argument', 'Branding logo must be a PNG, JPEG or WebP image');
   await ctx.db.collection('system_settings').doc('global').set(doc);
-  await audit(ctx, 'settings.update', 'global', doc);
+  await audit(ctx, 'settings.update', 'global', { ...doc, brandLogo: doc.brandLogo ? '(image)' : '' });
   return doc;
 });
 
