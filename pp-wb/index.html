@@ -1582,6 +1582,7 @@ document.addEventListener('DOMContentLoaded',function(){ if(typeof checkBiometri
   </button>
   <span id="tb-title">SecureReport</span>
   <div id="tb-right">
+    <span id="clmsStatus" style="display:none;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap"></span>
     <span id="tb-rolebadge" style="display:none;font-family:var(--mono);font-size:10px;font-weight:700;letter-spacing:0.05em;text-transform:uppercase;color:#fff;background:rgba(255,255,255,0.2);border:1px solid rgba(255,255,255,0.4);border-radius:3px;padding:3px 9px;"></span>
     <span class="lic-badge" id="tb-licBadge" style="display:none;font-size:11px;padding:3px 8px;">
       <span id="tb-licText">License</span>
@@ -2291,7 +2292,7 @@ document.addEventListener('DOMContentLoaded',function(){ if(typeof checkBiometri
       <button class="nb" id="stab-logo" onclick="showSettingsTab('logo',this)">&#128444; Logo</button>
       <button class="nb" id="stab-appearance" onclick="showSettingsTab('appearance',this)">&#127775; Appearance</button>
       <button class="nb" id="stab-biometric" onclick="showSettingsTab('biometric',this)">&#128100; Biometric</button>
-      <button class="nb" id="stab-license" onclick="showSettingsTab('license',this)">&#128273; License</button>
+      <button class="nb" hidden style="display:none" id="stab-license" onclick="showSettingsTab('license',this)">&#128273; License</button>
     </div>
 
     <!-- ── SETTINGS: Plant ── -->
@@ -3223,6 +3224,7 @@ function subscribePendingNotifications() {
         if (_processingNotifs.has(docId)) continue; // already being handled
 
         const n = docSnap.data();
+        if (n.type !== 'new_report' && window.clmsBlocked && window.clmsBlocked()) continue;
         if (n._sent) continue; // already marked sent
 
         if ((n.attempts || 0) >= 3) {
@@ -4216,6 +4218,7 @@ async function doLogin() {
 }
 
 function initApp(r) {
+  if (r !== 'user' && window.startClms) window.startClms();
   try { reports = JSON.parse(localStorage.getItem('wb_reports')||'[]'); } catch(e) { reports = []; }
   document.getElementById('app').style.display = 'block';
   populateCategoryDropdowns();
@@ -4333,6 +4336,7 @@ function onRealtimeUpdate() {
 }
 
 function lockApp() {
+  if (window.__clmsStarted) { window.location.reload(); return; }
   if(_unsubscribe) { _unsubscribe(); _unsubscribe = null; }
   if(_notifUnsubscribe) { _notifUnsubscribe(); _notifUnsubscribe = null; }
   document.getElementById('app').style.display = 'none';
@@ -7505,21 +7509,6 @@ async function _licActivate() {
   }
 }
 
-// Check cached license on page load — silently re-validate for returning superadmins
-(function() {
-  try {
-    var cached = localStorage.getItem('_saLicKey');
-    if (cached) {
-      window.addEventListener('load', function() {
-        _licValidate(cached).then(function(r) {
-          if (!r.valid) localStorage.removeItem('_saLicKey');
-          else if (typeof updateLicenseExpiryBadge === 'function') updateLicenseExpiryBadge();
-        });
-      });
-    }
-  } catch(_) {}
-})();
-
 // ── Show Settings Tab ─────────────────────────────────────────────────────
 function showSettingsTab(name, btn) {
   ['plants','users','email','gmail','password','logo','appearance','biometric','license'].forEach(t => {
@@ -8157,6 +8146,7 @@ function hideLicLockScreen() {
 
 // Check license on non-SA login — show lock screen if expired
 async function checkLicenseForUser() {
+  return true; // licensing is now handled by CLMS
   if (role === 'superadmin') return true; // SA manages license, not blocked
   const cached = (() => { try { return localStorage.getItem('_saLicKey'); } catch(_){ return null; } })();
   if (!cached) { showLicLockScreen(null); return false; }
@@ -8639,6 +8629,104 @@ async function gmSend(kind) {
     gmMsg(r.sent === false ? r.message : kind === 'test' ? 'Test e-mail sent to ' + r.to.join(', ') : kind === 'alert' ? 'Sample alert sent to ' + r.to + ' recipient(s).' : 'Sent to ' + r.to + ' recipient(s): ' + r.open + ' open case(s), ' + r.overdue + ' overdue.', 'ok');
   } catch (e) { gmMsg(e.message, 'err'); }
 }
+</script>
+<!-- ═══ CLMS (Centralized Licensing Management System) ═══ -->
+<script>
+(function () {
+  // Change these only if your CLMS address or Application ID differ.
+  const CLMS_URL = 'https://skr-clms.web.app';
+  const CLMS_APP_ID = 'securereport';
+  const CACHE = 'clms:config:' + CLMS_APP_ID;
+  const BLOCKED_MSG = 'The license is not active. Changes cannot be saved.';
+
+  const blocked = () => ['read_only', 'restricted', 'full_lock'].includes(document.documentElement.dataset.clmsMode);
+  window.clmsBlocked = blocked;
+
+  // Refuse staff changes while the license is not active.
+  function guard(target, name, allowed) {
+    const original = target[name];
+    if (typeof original !== 'function') return;
+    target[name] = function () {
+      if (!blocked() || (allowed && allowed(this))) return original.apply(this, arguments);
+      alert(BLOCKED_MSG);
+      return Promise.reject(new Error(BLOCKED_MSG));
+    };
+  }
+  ['saveReport', 'deleteReportById', 'savePlantsWithSync', 'savePlantToFirestore', 'deletePlantFromFirestore',
+    'saveUsers', 'saveMailConfig', 'addCategory', 'saveCatEdit', 'deleteCategoryAdmin', 'bulkDeleteSelected',
+    'gmSend', 'gmSaveSettings', 'gmSavePassword', 'gmRemovePassword'].forEach(n => guard(window, n));
+  // The e-mail queue must stay writable, or a sent new-report alert would be sent again.
+  const doc = Object.getPrototypeOf(_db.collection('_').doc('_'));
+  ['set', 'update', 'delete'].forEach(n => guard(doc, n, ref => ref.path.startsWith('wb_pending_notifications/')));
+
+  // Controls that only view, and must keep working in Read-only.
+  const VIEW = '#lockBtn,#tb-lockBtn,#tb-hamburger,#sb-collapse-btn,.sb-btn,#hnav .nb,[id^="stab-"],#headerThemeBtn,.lang-btn,'
+    + '.notif-bell-btn,#fsev,#fst,#fcat,#fplant,.btn-print,.btn-dl,.mclose,[onclick^="openChartDrilldown"],'
+    + '[onclick^="openDetailOrReadonly"],[onclick^="close"]';
+  const allow = () => document.querySelectorAll(VIEW).forEach(el => {
+    if (!el.hasAttribute('data-clms-allow')) el.setAttribute('data-clms-allow', '');
+  });
+
+  const box = () => document.getElementById('clmsStatus');
+  function paint(text, bg, fg, tip) {
+    const el = box();
+    el.textContent = text;
+    el.title = tip;
+    el.style.background = bg;
+    el.style.color = fg;
+    el.style.display = 'inline-block';
+  }
+  function problem(reason) {
+    const msg = 'CLMS is not connected.\n\nReason: ' + reason + '\nApplication ID: ' + CLMS_APP_ID
+      + '\nThis app\'s address (must be in Allowed origins): ' + location.origin;
+    console.warn('[CLMS] ' + msg);
+    paint('⚠ CLMS NOT CONNECTED', '#fef3c7', '#92400e', msg);
+    box().style.cursor = 'pointer';
+    box().onclick = () => alert(msg);
+  }
+
+  document.addEventListener('clms:status', e => {
+    const d = e.detail, b = d.badge || {};
+    box().onclick = null;
+    box().style.cursor = '';
+    if (b.enabled === false) { box().style.display = 'none'; return; }
+    const color = b.color || '#6b7280';
+    const till = d.status === 'active' && d.expiryDate
+      ? 'till ' + new Date(d.expiryDate + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+      : b.shortText || b.text;
+    paint('LICENSE · ' + till, color, color === '#facc15' || color === '#f97316' ? '#111827' : '#fff', 'CLMS: ' + b.text);
+  });
+
+  async function start() {
+    let config = null;
+    try {
+      const res = await fetch(CLMS_URL + '/api/v1/config?app=' + encodeURIComponent(CLMS_APP_ID));
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      config = await res.json();
+      try { localStorage.setItem(CACHE, JSON.stringify(config)); } catch (e) {}
+    } catch (e) {
+      try { config = JSON.parse(localStorage.getItem(CACHE)); } catch (_) {}
+      if (!config) return problem('the settings request was refused or did not load (' + e.message + '). Check that the application is registered with this ID and that this address is allowed.');
+    }
+    // The app draws the status itself, so the SDK's own floating badge is turned off.
+    window.clms = CLMS.init(Object.assign({}, config, { apiBase: CLMS_URL + '/api', badge: { slot: '#clms-badge-off' } }));
+    if (!(await window.clms.ready)) problem('the license check failed or its reply could not be verified.');
+  }
+
+  // Called after staff sign-in. Anonymous reporters never load CLMS.
+  window.startClms = function () {
+    if (window.__clmsStarted) return;
+    window.__clmsStarted = true;
+    allow();
+    new MutationObserver(allow).observe(document.body, { childList: true, subtree: true });
+    // Loaded without blocking: if CLMS is unreachable the app still works.
+    const tag = document.createElement('script');
+    tag.src = CLMS_URL + '/sdk/clms-sdk.js';
+    tag.onload = () => start().catch(e => problem(e.message));
+    tag.onerror = () => problem('the CLMS script could not be loaded.');
+    document.body.appendChild(tag);
+  };
+})();
 </script>
 </body>
 </html>
