@@ -2555,8 +2555,7 @@ Dashboard</div>
 <div id="fb-live-dot"class="offline"title="Firebase connection status">
 <span class="dot"></span><span id="fb-live-label">Offline</span></div>
 
-<div id="license-expiry-badge"style="display:none">
-</div>
+<span id="clmsStatus" style="display:none"></span>
 
 <div id="plant-badge"style="display:none">
 </div>
@@ -9623,4 +9622,105 @@ if (function() {
   }];
   DB.incidents = e, saveDB()
 }
+</script>
+<!-- ═══ CLMS (Centralized Licensing Management System) ═══ -->
+<script>
+(function () {
+  // Change these only if your CLMS address or Application ID differ.
+  const CLMS_URL = 'https://skr-clms.web.app';
+  const CLMS_APP_ID = 'incidentpro';
+  const CACHE = 'clms:config:' + CLMS_APP_ID;
+  const BLOCKED_MSG = 'The license is not active. Changes cannot be saved and emails cannot be sent.';
+
+  const blocked = () => ['read_only', 'restricted', 'full_lock'].includes(document.documentElement.dataset.clmsMode);
+  let told = 0;
+  const tell = () => {
+    if (Date.now() - told > 5000) { told = Date.now(); setTimeout(() => alert(BLOCKED_MSG), 0); }
+    return new Error(BLOCKED_MSG);
+  };
+  const refused = () => Promise.reject(tell());
+
+  // Refuse emails and other sends while the license is not active. Sign-in and CLMS requests pass through.
+  const realFetch = window.fetch;
+  window.fetch = function (url, opts) {
+    const u = String(url && url.url || url);
+    const send = String(opts && opts.method).toUpperCase() === 'POST' && !u.startsWith(CLMS_URL)
+      && (u.includes('accounts:signUp') || !/googleapis\.com|google\.com\/recaptcha/.test(u));
+    return blocked() && send ? refused() : realFetch.apply(this, arguments);
+  };
+  function guard(target, name, result) {
+    const original = target[name];
+    target[name] = function () {
+      return blocked() ? (result || refused)() : original.apply(this, arguments);
+    };
+  }
+  const probe = firebase.initializeApp({ apiKey: 'x', projectId: 'x', appId: 'x', storageBucket: 'x' }, 'clms-probe');
+  const fs = probe.firestore();
+  const docProto = Object.getPrototypeOf(fs.collection('_').doc('_'));
+  ['set', 'update', 'delete'].forEach(n => guard(docProto, n));
+  guard(Object.getPrototypeOf(fs.collection('_')), 'add');
+  guard(Object.getPrototypeOf(fs.batch()), 'commit');
+  guard(Object.getPrototypeOf(probe.storage().ref('_')), 'put', () => { throw tell(); });
+  // Controls that only view, and must keep working in Read-only.
+  const VIEW = '#l-email,#l-pass,#l-topmgmt-pass,.login-btn,.ltab,.nav-item,.btn-logout,[id^="filter-"],[onclick*="navigate"],'
+    + '[onclick^="export"],[onchange^="export"],[oninput^="export"],[onclick^="close"],[onchange^="close"],[oninput^="close"],[onclick^="print"],[onchange^="print"],[oninput^="print"],[onclick^="copyQRLink"],[onchange^="copyQRLink"],[oninput^="copyQRLink"],[onclick^="doLogout"],[onchange^="doLogout"],[oninput^="doLogout"],[onclick^="doLoginUnified"],[onchange^="doLoginUnified"],[oninput^="doLoginUnified"],[onclick^="doBiometricLogin"],[onchange^="doBiometricLogin"],[oninput^="doBiometricLogin"],[onclick^="enterPublic"],[onchange^="enterPublic"],[oninput^="enterPublic"],[onclick^="enterTopManagement"],[onchange^="enterTopManagement"],[oninput^="enterTopManagement"],[onclick^="exitPublic"],[onchange^="exitPublic"],[oninput^="exitPublic"],[onclick^="switchLTab"],[onchange^="switchLTab"],[oninput^="switchLTab"],[onclick^="switchPubView"],[onchange^="switchPubView"],[oninput^="switchPubView"],[onclick^="render"],[onchange^="render"],[oninput^="render"],[onclick^="openIncident"],[onchange^="openIncident"],[oninput^="openIncident"],[onclick^="openPhotoReview"],[onchange^="openPhotoReview"],[oninput^="openPhotoReview"],[onclick^="toggleBell"],[onchange^="toggleBell"],[oninput^="toggleBell"],[onclick^="toggleMobileSidebar"],[onchange^="toggleMobileSidebar"],[oninput^="toggleMobileSidebar"],[onclick^="toggleUserMenu"],[onchange^="toggleUserMenu"],[oninput^="toggleUserMenu"],[onclick^="trackPublicIncident"],[onchange^="trackPublicIncident"],[oninput^="trackPublicIncident"]';
+  const allow = () => document.querySelectorAll(VIEW).forEach(el => {
+    if (!el.hasAttribute('data-clms-allow')) el.setAttribute('data-clms-allow', '');
+  });
+  allow();
+  new MutationObserver(allow).observe(document.body, { childList: true, subtree: true });
+
+  // License status in the top bar. The app redraws the bar often, so the state is kept here.
+  let state = null, detail = '';
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  window.clmsBadgeHTML = () => !state ? '<span id="clmsStatus" style="display:none"></span>'
+    : `<span id="clmsStatus" title="${esc(state.tip)}" onclick="clmsDetail()" style="padding:4px 10px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap;cursor:pointer;background:${esc(state.bg)};color:${esc(state.fg)}">${esc(state.text)}</span>`;
+  window.clmsDetail = () => { if (detail) alert(detail); };
+  function redraw() {
+    const el = document.getElementById('clmsStatus');
+    if (el) el.outerHTML = window.clmsBadgeHTML();
+  }
+  function problem(reason) {
+    detail = 'CLMS is not connected.\n\nReason: ' + reason + '\nApplication ID: ' + CLMS_APP_ID
+      + '\nThis app\'s address (must be in Allowed origins): ' + location.origin;
+    console.warn('[CLMS] ' + detail);
+    state = { text: '⚠ CLMS NOT CONNECTED', bg: '#fef3c7', fg: '#92400e', tip: detail };
+    redraw();
+  }
+
+  document.addEventListener('clms:status', e => {
+    const d = e.detail, b = d.badge || {};
+    detail = '';
+    if (b.enabled === false) { state = null; redraw(); return; }
+    const color = b.color || '#6b7280';
+    const till = d.status === 'active' && d.expiryDate
+      ? 'till ' + new Date(d.expiryDate + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+      : b.shortText || b.text;
+    state = { text: 'LICENSE · ' + till, bg: color, fg: color === '#facc15' || color === '#f97316' ? '#111827' : '#fff', tip: 'CLMS: ' + b.text };
+    redraw();
+  });
+
+  async function start() {
+    let config = null;
+    try {
+      const res = await fetch(CLMS_URL + '/api/v1/config?app=' + encodeURIComponent(CLMS_APP_ID));
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      config = await res.json();
+      try { localStorage.setItem(CACHE, JSON.stringify(config)); } catch (e) {}
+    } catch (e) {
+      try { config = JSON.parse(localStorage.getItem(CACHE)); } catch (_) {}
+      if (!config) return problem('the settings request was refused or did not load (' + e.message + '). Check that the application is registered with this ID and that this address is allowed.');
+    }
+    // The app draws the status itself, so the SDK's own floating badge is turned off.
+    window.clms = CLMS.init(Object.assign({}, config, { apiBase: CLMS_URL + '/api', badge: { slot: '#clms-badge-off' } }));
+    if (!(await window.clms.ready)) problem('the license check failed or its reply could not be verified.');
+  }
+
+  // Loaded without blocking: if CLMS is unreachable the app still works.
+  const tag = document.createElement('script');
+  tag.src = CLMS_URL + '/sdk/clms-sdk.js';
+  tag.onload = () => start().catch(e => problem(e.message));
+  tag.onerror = () => problem('the CLMS script could not be loaded.');
+  document.body.appendChild(tag);
+})();
 </script>
