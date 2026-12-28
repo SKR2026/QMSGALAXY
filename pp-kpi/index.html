@@ -1166,7 +1166,7 @@ body.sb-animating canvas{pointer-events:none}
   </div>
 </aside>
 
-<main class="main">
+<div class="main">
   <!-- Mobile sidebar backdrop -->
   <div class="sidebar-backdrop" id="sidebarBackdrop" onclick="closeSidebar()"></div>
 
@@ -1180,6 +1180,8 @@ body.sb-animating canvas{pointer-events:none}
       <div class="page-title" id="pageTitle">Dashboard</div>
     </div>
     <div style="display:flex;gap:8px;align-items:center">
+      <!-- CLMS license status -->
+      <span id="clmsStatus" style="display:none;padding:4px 12px;border-radius:20px;font-size:11px;font-weight:700;white-space:nowrap"></span>
       <!-- Desktop-only action buttons -->
       <div class="topbar-desktop-btns" style="display:flex;gap:8px;align-items:center">
         <button class="btn btn-sm" onclick="downloadTemplate()">
@@ -2634,7 +2636,7 @@ body.sb-animating canvas{pointer-events:none}
     </div>
 
   </div>
-</main>
+</div>
 
 <!-- ── Mobile Bottom Navigation Bar ── -->
 <nav class="mob-bottom-nav" id="mobBottomNav">
@@ -11972,23 +11974,43 @@ document.querySelectorAll('.modal-overlay').forEach(o=>o.addEventListener('click
 
 import { initializeApp, getApps }                 from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, signInWithEmailAndPassword,
-         createUserWithEmailAndPassword,
+         createUserWithEmailAndPassword as _createUserWithEmailAndPassword,
          updatePassword, reauthenticateWithCredential,
          EmailAuthProvider,
          signInAnonymously,
          signOut, onAuthStateChanged }              from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc,
-         addDoc, setDoc, getDoc, getDocs,
-         updateDoc, deleteDoc, query,
+         addDoc as _addDoc, setDoc as _setDoc, getDoc, getDocs,
+         updateDoc as _updateDoc, deleteDoc as _deleteDoc, query,
          where, orderBy, onSnapshot,
          serverTimestamp }                         from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
-import { getDatabase, ref, set, get,
-         onValue, push, update, remove }           from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+import { getDatabase, ref, set as _set, get,
+         onValue, push as _push, update as _update, remove as _remove }           from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
 import { getStorage, ref as storageRef,
-         uploadBytes, getDownloadURL,
-         deleteObject }                            from "https://www.gstatic.com/firebasejs/10.12.0/firebase-storage.js";
+         uploadBytes as _uploadBytes, getDownloadURL,
+         deleteObject as _deleteObject }                            from "https://www.gstatic.com/firebasejs/10.12.0/firebase-storage.js";
 
 // ── Firebase project config ──────────────────────────────────────
+// ── CLMS: refuse saves while the license policy blocks them ('warning' blocks nothing) ──
+function clmsGuard(write) {
+  return (...args) => {
+    if (!['restricted','read_only','full_lock'].includes(document.documentElement.dataset.clmsMode)) return write(...args);
+    setTimeout(() => window.showToast && window.showToast('🔒 License is not active — your change was NOT saved', 6000), 300);
+    return Promise.reject(new Error('CLMS: license is not active, saving is disabled'));
+  };
+}
+const createUserWithEmailAndPassword = clmsGuard(_createUserWithEmailAndPassword);
+const addDoc = clmsGuard(_addDoc);
+const setDoc = clmsGuard(_setDoc);
+const updateDoc = clmsGuard(_updateDoc);
+const deleteDoc = clmsGuard(_deleteDoc);
+const set = clmsGuard(_set);
+const push = clmsGuard(_push);
+const update = clmsGuard(_update);
+const remove = clmsGuard(_remove);
+const uploadBytes = clmsGuard(_uploadBytes);
+const deleteObject = clmsGuard(_deleteObject);
+
 const firebaseConfig = {
   apiKey:            "AIzaSyD1Ey-yqHEqLB0NFOAfPND0N0TmwA4a6pE",
   authDomain:        "skr-msa.firebaseapp.com",
@@ -12147,7 +12169,7 @@ export async function getUserProfile(uid) {
     const legacy = await getDoc(doc(db, LEGACY_USERS_COL, uid));
     const role   = legacy.exists() ? legacyKpiRoleOf(legacy.data()) : null;
     if (!role) return null;
-    await setDoc(ref, kpiDocFromLegacy(legacy.data(), role));
+    await _setDoc(ref, kpiDocFromLegacy(legacy.data(), role));
     snap = await getDoc(ref);
     if (!snap.exists()) return null;
   }
@@ -12180,7 +12202,7 @@ export async function migrateLegacyKpiUsers() {
       continue;
     }
     try {
-      await setDoc(doc(db, KPI_USERS_COL, d.id), kpiDocFromLegacy(data, role));
+      await _setDoc(doc(db, KPI_USERS_COL, d.id), kpiDocFromLegacy(data, role));
       report.copied++;
     } catch (e) {
       report.failed.push({ uid: d.id, email: data.email || '', error: e.code || e.message });
@@ -15118,5 +15140,69 @@ async function saveEditUser(){
 }
 </script>
 
+<!-- ═══ CLMS (Centralized Licensing Management System) ═══ -->
+<style>
+  html[data-clms-mode="read_only"] :is(#navEntry,#mobNavEntry,[onclick*="importExcelInput"]),
+  html[data-clms-mode="restricted"] :is(#navEntry,#mobNavEntry,[onclick*="importExcelInput"]) { display: none !important; }
+</style>
+<script>
+(function () {
+  // Change these only if your CLMS address or Application ID differ.
+  const CLMS_URL = 'https://skr-clms.web.app';
+  const CLMS_APP_ID = 'kpi-dashboard';
+  const CACHE = 'clms:config:' + CLMS_APP_ID;
+  const badge = () => document.getElementById('clmsStatus');
+
+  function paint(text, bg, fg, tip) {
+    const el = badge();
+    el.textContent = text;
+    el.title = tip;
+    el.style.background = bg;
+    el.style.color = fg;
+    el.style.display = 'inline-block';
+    el.onclick = null;
+  }
+  function problem(reason) {
+    const msg = 'CLMS is not connected.\n\nReason: ' + reason + '\nApplication ID: ' + CLMS_APP_ID
+      + '\nThis app\'s address (must be in Allowed origins): ' + location.origin;
+    console.warn('[CLMS] ' + msg);
+    paint('⚠ CLMS NOT CONNECTED', '#fef3c7', '#92400e', msg);
+    badge().onclick = () => alert(msg);
+  }
+
+  document.addEventListener('clms:status', e => {
+    const d = e.detail, b = d.badge || {};
+    if (b.enabled === false) { badge().style.display = 'none'; return; }
+    const color = b.color || '#6b7280';
+    const till = d.status === 'active' && d.expiryDate
+      ? 'till ' + new Date(d.expiryDate + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+      : b.shortText || b.text;
+    paint('LICENSE · ' + till, color, color === '#facc15' || color === '#f97316' ? '#111827' : '#fff', 'CLMS: ' + b.text);
+  });
+
+  async function start() {
+    let config = null;
+    try {
+      const res = await fetch(CLMS_URL + '/api/v1/config?app=' + encodeURIComponent(CLMS_APP_ID));
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      config = await res.json();
+      try { localStorage.setItem(CACHE, JSON.stringify(config)); } catch (e) {}
+    } catch (e) {
+      try { config = JSON.parse(localStorage.getItem(CACHE)); } catch (_) {}
+      if (!config) return problem('the settings request was refused or did not load (' + e.message + '). Check that the application is registered with this ID and that this address is allowed.');
+    }
+    // The app draws the status itself, so the SDK's own floating badge is turned off.
+    window.clms = CLMS.init(Object.assign({}, config, { apiBase: CLMS_URL + '/api', badge: { slot: '#clms-badge-off' } }));
+    if (!(await window.clms.ready)) problem('the license check failed or its reply could not be verified.');
+  }
+
+  // Loaded without blocking: if CLMS is unreachable the app still works.
+  const tag = document.createElement('script');
+  tag.src = CLMS_URL + '/sdk/clms-sdk.js';
+  tag.onload = () => start().catch(e => problem(e.message));
+  tag.onerror = () => problem('the CLMS script could not be loaded.');
+  document.body.appendChild(tag);
+})();
+</script>
 </body>
 </html>
