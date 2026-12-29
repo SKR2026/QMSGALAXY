@@ -4080,25 +4080,60 @@ function showCalDayDetail(dateKey, day){
    BULK UPLOAD
 ═══════════════════════════════════════════ */
 function downloadBulkTemplate(){
+  if(typeof XLSX==='undefined'){showToast('Excel library not loaded. Check your internet connection and reload.','warn');return;}
   // No user_id column — assignee matched by name OR email
   const headers=['meeting_no','meeting_date','meeting_title','plant_name','chairperson_name','location','action_item','assignee_name','assignee_email','due_date','priority','attendees'];
   const example=['MTG-001','2026-04-26','Monthly Review','Plant Name','Chairperson Name','Boardroom A','Action item description','Assignee Name','assignee@company.com','2026-05-10','high','cc@company.com'];
-  const csv=[headers.join(','), example.join(',')].join('\n');
-  const blob=new Blob([csv],{type:'text/csv'});
-  const a=document.createElement('a');
-  a.href=URL.createObjectURL(blob);
-  a.download='mom_bulk_upload_template.csv';
-  a.click();
-  URL.revokeObjectURL(a.href);
-  showToast('Template CSV downloaded — open in Excel to fill in your data.','ok');
+  const ws=XLSX.utils.aoa_to_sheet([headers,example]);
+  // Store the example dates as real Excel dates shown as yyyy-mm-dd
+  ['meeting_date','due_date'].forEach(h=>{
+    const col=headers.indexOf(h);
+    const [y,m,d]=example[col].split('-').map(Number);
+    const serial=(Date.UTC(y,m-1,d)-Date.UTC(1899,11,30))/86400000;
+    ws[XLSX.utils.encode_cell({r:1,c:col})]={t:'n',v:serial,z:'yyyy-mm-dd'};
+  });
+  ws['!cols']=headers.map((h,i)=>({wch:Math.max(h.length,example[i].length)+3}));
+  const wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,ws,'Action Items');
+  XLSX.writeFile(wb,'mom_bulk_upload_template.xlsx');
+  showToast('Excel template downloaded — fill in your data and upload it.','ok');
+}
+
+// Reads the first sheet of an Excel file into {headers, rows}; date cells become YYYY-MM-DD
+function parseBulkWorkbook(buffer){
+  const wb=XLSX.read(new Uint8Array(buffer),{type:'array'});
+  const date1904=!!(wb.Workbook&&wb.Workbook.WBProps&&wb.Workbook.WBProps.date1904);
+  const grid=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,defval:'',blankrows:false});
+  if(!grid.length) return {headers:[],rows:[]};
+  const headers=grid[0].map(h=>String(h).trim().toLowerCase());
+  const pad=n=>String(n).padStart(2,'0');
+  const rows=grid.slice(1)
+    .filter(cells=>cells.some(v=>String(v).trim()!==''))
+    .map(cells=>{
+      const row={};
+      headers.forEach((h,i)=>{
+        let v=cells[i]??'';
+        if((h==='meeting_date'||h==='due_date')&&typeof v==='number'){
+          const p=XLSX.SSF.parse_date_code(v,{date1904});
+          if(p) v=`${p.y}-${pad(p.m)}-${pad(p.d)}`;
+        }
+        row[h]=String(v).trim();
+      });
+      return row;
+    });
+  return {headers,rows};
 }
 
 function handleBulkFile(input){
   const file=input.files[0];
   if(!file){return;}
-  const allowed=['text/csv','application/vnd.ms-excel','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'];
-  if(!allowed.includes(file.type)&&!file.name.match(/\.(csv|xls|xlsx)$/i)){
-    showToast('Unsupported file type. Use .csv, .xls or .xlsx','warn');
+  if(!file.name.match(/\.(xlsx|xls)$/i)){
+    showToast('Unsupported file type. Please upload an Excel file (.xlsx or .xls)','warn');
+    input.value='';
+    document.getElementById('upzone-label').textContent='Drop file here or click to browse';
+    document.getElementById('btn-process').disabled=true;
+    document.getElementById('btn-process').classList.remove('bp');
+    document.getElementById('bulk-preview').innerHTML='';
     return;
   }
   document.getElementById('upzone-label').textContent=`📎 ${file.name} selected (${(file.size/1024).toFixed(1)} KB)`;
@@ -4109,24 +4144,15 @@ function handleBulkFile(input){
 
   // Show live preview
   const reader=new FileReader();
-  function showPreview(text){
-    const lines=text.trim().split('\n').filter(r=>r.trim());
-    if(lines.length<2){document.getElementById('bulk-preview').innerHTML='<p style="color:var(--er);font-size:12px;">File appears empty or header-only.</p>';return;}
-    const headers=lines[0].split(',').map(h=>h.trim().replace(/"/g,'').toLowerCase());
-    const rows=[];
-    for(let i=1;i<Math.min(lines.length,11);i++){
-      const cols=lines[i].match(/(\".*?\"|[^\",\n]+|(?<=,)(?=,)|(?<=,)$|^(?=,))/g)||[];
-      const clean=cols.map(c=>c.replace(/^\"|\"$/g,'').trim());
-      const row={};
-      headers.forEach((h,idx)=>row[h]=clean[idx]||'');
-      rows.push(row);
-    }
+  function showPreview({headers,rows:allRows}){
+    if(!allRows.length){document.getElementById('bulk-preview').innerHTML='<p style="color:var(--er);font-size:12px;">File appears empty or header-only.</p>';return;}
+    const rows=allRows.slice(0,10);
     const displayCols=['meeting_no','plant_name','action_item','assignee_name','assignee_email','due_date','priority'];
     const shownCols=displayCols.filter(c=>headers.includes(c));
     const previewEl=document.getElementById('bulk-preview');
     previewEl.innerHTML=`
       <div style="font-size:11px;font-weight:600;color:var(--t2);margin-bottom:6px;">
-        Preview — ${lines.length-1} row(s) detected ${lines.length>11?'(showing first 10)':''}
+        Preview — ${allRows.length} row(s) detected ${allRows.length>10?'(showing first 10)':''}
       </div>
       <div class="tw"><table>
         <thead><tr>${shownCols.map(c=>`<th>${c}</th>`).join('')}<th>Assignee Found</th></tr></thead>
@@ -4141,19 +4167,14 @@ function handleBulkFile(input){
         </tbody>
       </table></div>`;
   }
-  if(file.name.match(/\.xlsx$/i)){
-    reader.onload=function(e){
-      try{
-        const wb=XLSX.read(e.target.result,{type:'binary'});
-        const ws=wb.Sheets[wb.SheetNames[0]];
-        showPreview(XLSX.utils.sheet_to_csv(ws));
-      }catch(err){showPreview('');}
-    };
-    reader.readAsBinaryString(file);
-  } else {
-    reader.onload=e=>showPreview(e.target.result);
-    reader.readAsText(file);
-  }
+  reader.onload=function(e){
+    try{
+      showPreview(parseBulkWorkbook(e.target.result));
+    }catch(err){
+      document.getElementById('bulk-preview').innerHTML='<p style="color:var(--er);font-size:12px;">Could not read this Excel file.</p>';
+    }
+  };
+  reader.readAsArrayBuffer(file);
 }
 
 function processBulkUpload(){
@@ -4163,14 +4184,12 @@ function processBulkUpload(){
 
   const reader=new FileReader();
 
-  function handleCSVText(text){
-    const lines=text.trim().split('\n').filter(r=>r.trim());
-    if(lines.length<2){showToast('File is empty or has only a header row.','warn');return;}
+  function importRows(rows){
+    if(!rows.length){showToast('File is empty or has only a header row.','warn');return;}
 
-    const headers=lines[0].split(',').map(h=>h.trim().toLowerCase().replace(/"/g,''));
     let importedTasks=0, importedMeetings=0, errors=0;
 
-    // ── Step 1: collect all unique meeting_no values from the CSV
+    // ── Step 1: collect all unique meeting_no values from the file
     // and create MEETINGS entries for any that don't already exist
     const meetingNoToId={};
 
@@ -4179,11 +4198,8 @@ function processBulkUpload(){
     const _meetingNoToObj = {};
     MEETINGS.forEach(m=>{ meetingNoToId[m.no]=m.id; _meetingNoToObj[m.no]=m; });
 
-    for(let i=1;i<lines.length;i++){
-      const cols=lines[i].match(/(".*?"|[^",\n]+|(?<=,)(?=,)|(?<=,)$|^(?=,))/g)||[];
-      const cleanCols=cols.map(c=>c.replace(/^"|"$/g,'').trim());
-      const row={};
-      headers.forEach((h,idx)=>row[h]=cleanCols[idx]||'');
+    for(let i=0;i<rows.length;i++){
+      const row=rows[i];
 
       const mno=(row.meeting_no||'').trim();
       if(!mno) continue;
@@ -4204,7 +4220,7 @@ function processBulkUpload(){
         const newMeeting={
           id:newId,
           no:mno,
-          date:row.meeting_date||new Date().toISOString().slice(0,10),
+          date:row.meeting_date?toISODate(row.meeting_date):new Date().toISOString().slice(0,10),
           title:row.meeting_title||row['meeting title']||('Meeting '+mno),
           chairperson:(row.chairperson_name||'').trim()||'—',
           attendees:USERS.slice(0,1).map(u=>u.id),
@@ -4221,11 +4237,8 @@ function processBulkUpload(){
     }
 
     // ── Step 2: create tasks, now correctly linked to MOM-xxx ids
-    for(let i=1;i<lines.length;i++){
-      const cols=lines[i].match(/(".*?"|[^",\n]+|(?<=,)(?=,)|(?<=,)$|^(?=,))/g)||[];
-      const cleanCols=cols.map(c=>c.replace(/^"|"$/g,'').trim());
-      const row={};
-      headers.forEach((h,idx)=>row[h]=cleanCols[idx]||'');
+    for(let i=0;i<rows.length;i++){
+      const row=rows[i];
 
       if(!row.action_item||!row.due_date){errors++;continue;}
 
@@ -4242,7 +4255,7 @@ function processBulkUpload(){
       if(!assignee) errors++; // count as warning — task imported but unassigned
 
       const newTask={
-        id:'T'+(Date.now()+i),
+        id:'T'+(Date.now()+i+1),
         title:row.action_item,
         uid:assignee?assignee.id:null,
         due:toISODate(row.due_date),
@@ -4295,22 +4308,17 @@ function processBulkUpload(){
     if(pv) pv.innerHTML='';
   }
 
-  if(file.name.match(/\.xlsx$/i)){
-    reader.onload=function(e){
-      try{
-        const wb=XLSX.read(e.target.result,{type:'binary'});
-        const ws=wb.Sheets[wb.SheetNames[0]];
-        const csv=XLSX.utils.sheet_to_csv(ws);
-        handleCSVText(csv);
-      }catch(err){
-        showToast('Could not parse .xlsx — try saving as .csv and re-uploading.','warn');
-      }
-    };
-    reader.readAsBinaryString(file);
-  } else {
-    reader.onload=e=>handleCSVText(e.target.result);
-    reader.readAsText(file);
-  }
+  reader.onload=function(e){
+    let parsed;
+    try{
+      parsed=parseBulkWorkbook(e.target.result);
+    }catch(err){
+      showToast('Could not read this Excel file. Please save it as .xlsx and re-upload.','warn');
+      return;
+    }
+    importRows(parsed.rows);
+  };
+  reader.readAsArrayBuffer(file);
 }
 
 function renderBulkUpload(){
@@ -4324,8 +4332,8 @@ function renderBulkUpload(){
       <label for="bulk-file-input" style="cursor:pointer;">
         <div class="upzone" id="upzone-label">Drop file here or click to browse</div>
       </label>
-      <input type="file" id="bulk-file-input" accept=".csv,.xls,.xlsx" style="display:none;" onchange="handleBulkFile(this)">
-      <div style="font-size:11px;color:var(--t3);margin-top:6px;">Supports .xlsx, .csv, .xls — Max 10 MB</div>
+      <input type="file" id="bulk-file-input" accept=".xlsx,.xls" style="display:none;" onchange="handleBulkFile(this)">
+      <div style="font-size:11px;color:var(--t3);margin-top:6px;">Supports .xlsx, .xls — Max 10 MB</div>
       <div style="margin-top:16px;">
         <div class="divl">Required columns</div>
         <table style="font-size:12px;">
@@ -4338,7 +4346,7 @@ function renderBulkUpload(){
       </div>
       <div id="bulk-preview" style="margin-top:14px;"></div>
       <div style="display:flex;gap:9px;margin-top:14px;">
-        <button class="btn" onclick="downloadBulkTemplate()">⬇ Download Template (.csv)</button>
+        <button class="btn" onclick="downloadBulkTemplate()">⬇ Download Template (.xlsx)</button>
         <button class="btn" id="btn-process" onclick="processBulkUpload()">Process Upload</button>
       </div>
     </div>
@@ -4347,7 +4355,7 @@ function renderBulkUpload(){
       <table><thead><tr><th>Filename</th><th>Uploaded</th><th>Records</th><th>Status</th></tr></thead>
       <tbody id="upload-history">
         <tr><td style="font-family:var(--mo);font-size:11px;">tasks_jan_2024.xlsx</td><td>2024-01-20</td><td>18</td><td><span class="bdg b-ok">Imported</span></td></tr>
-        <tr><td style="font-family:var(--mo);font-size:11px;">mom_q4_2023.csv</td><td>2023-12-15</td><td>34</td><td><span class="bdg b-ok">Imported</span></td></tr>
+        <tr><td style="font-family:var(--mo);font-size:11px;">mom_q4_2023.xlsx</td><td>2023-12-15</td><td>34</td><td><span class="bdg b-ok">Imported</span></td></tr>
         <tr><td style="font-family:var(--mo);font-size:11px;">bulk_tasks_nov.xlsx</td><td>2023-11-08</td><td>12</td><td><span class="bdg b-wn">Partial (2 errors)</span></td></tr>
       </tbody></table>
     </div>
