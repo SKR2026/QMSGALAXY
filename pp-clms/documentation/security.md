@@ -9,3 +9,4 @@
 - Email retries: up to 5 attempts with back-off. If a function dies after the mail server accepts a message but before it is recorded, one duplicate is possible.
 - Reports load the latest 2,000 history/email rows and the audit page 500. Add paging as data grows.
 - `npm audit` (25 Dec 2026): functions clean. The panel has 3 findings from ExcelJS's own dependencies (`unzipper`, `uuid`), used for Excel export only. Recheck before release.
+- An app password saved under Settings → Email sender is stored in `mail_settings/sender`. Browsers cannot read it, but anyone with access to the Firebase project can. Use a dedicated mailbox.

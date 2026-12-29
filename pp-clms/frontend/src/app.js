@@ -340,8 +340,37 @@ async function users() {
   return [h('h2', {}, 'Users'), panel('Add or update (matched by email)', form),
     panel(null, table(['Email', 'Name', 'Role', 'Scope', 'Active'], list.map((u) => [u.email, u.name, u.role, u.role === 'company_admin' ? data.companies.find((c) => c.id === u.companyId)?.name : (u.appIds || []).join(', '), u.active === false ? 'No' : 'Yes'])))];
 }
+function mailPanel(m) {
+  const fallback = m.defaultName ? `${m.defaultName} <${m.defaultAddress}>` : m.defaultAddress;
+  const form = h('form', {
+    class: 'form', autocomplete: 'off',
+    onsubmit: submit(async (v) => { if (await run(() => api.call('saveMailSettings', v), 'Email sender saved')) render(); }),
+  },
+  h('p', { class: 'wide' }, `Default sender: ${fallback || 'not configured'}. To change only the name, fill in Sender name and leave Sender email blank.`),
+  field('Sender name (e.g. QMS Galaxy)', 'fromName', m.fromName),
+  field('Sender email (blank = default)', 'user', m.user, { type: 'email' }),
+  field(m.hasPassword ? 'App password (blank = keep saved)' : 'App password', 'password', '', { type: 'password' }),
+  field('SMTP server', 'host', m.host || 'smtp.gmail.com'),
+  field('Port', 'port', String(m.port), { options: [['465', '465 (SSL)'], ['587', '587 (STARTTLS)']] }),
+  h('div', { class: 'wide row' }, h('button', {}, 'Save email sender'),
+    h('button', {
+      type: 'button', class: 'alt',
+      onclick: async (e) => {
+        const button = e.target;
+        button.disabled = true;
+        const r = await run(() => api.call('testMail', values(form)));
+        button.disabled = false;
+        if (r) { notice = { text: `Test email sent to ${r.to}. Check the inbox and Spam. Then click Save email sender.` }; showNotice(); }
+      },
+    }, 'Send test email')));
+  // Stop the browser filling your own CLMS sign-in into these boxes.
+  form.elements.user.setAttribute('autocomplete', 'off');
+  form.elements.password.setAttribute('autocomplete', 'new-password');
+  return panel('Email sender', form);
+}
+
 async function settings() {
-  const s = await api.call('getSettings');
+  const [s, mail] = await Promise.all([api.call('getSettings'), api.call('getMailSettings')]);
   let brandLogo = s.brandLogo || '';
   const preview = h('img', { class: 'brand-preview', alt: 'Branding logo preview' });
   const remove = h('button', { type: 'button', class: 'alt', onclick: () => { brandLogo = ''; fileInput.value = ''; show(); } }, 'Remove logo');
@@ -361,7 +390,7 @@ async function settings() {
     },
   });
   show();
-  return [h('h2', {}, 'Settings'), panel('Licensing and notifications', h('form', {
+  return [h('h2', {}, 'Settings'), mailPanel(mail), panel('Licensing and notifications', h('form', {
     class: 'form',
     onsubmit: submit(async (v) => {
       if (await run(() => api.call('saveSettings', { ...v, brandLogo }), 'Settings saved')) { me.logo = brandLogo; rememberLogo(brandLogo); render(); }

@@ -8,7 +8,7 @@ import { defineInt, defineSecret, defineString } from 'firebase-functions/params
 import { runAction } from './src/admin.js';
 import { appConfig, publicBrand, rateLimiter, validateLicense } from './src/api.js';
 import { AppError } from './src/domain.js';
-import { createMailer } from './src/mailer.js';
+import { createMailer, savedMailer } from './src/mailer.js';
 import { retryFailed, runDailyCheck } from './src/notifications.js';
 
 initializeApp();
@@ -21,10 +21,12 @@ const SMTP_PORT = defineInt('SMTP_PORT', { default: 465 });
 const SMTP_USER = defineString('SMTP_USER', { default: '' });
 const SMTP_FROM = defineString('SMTP_FROM', { default: '' });
 
-const mailer = () => createMailer({
+// Used until the Super Admin saves a different sender in Settings.
+const mailDefaults = () => ({
   host: SMTP_HOST.value(), port: SMTP_PORT.value(), user: SMTP_USER.value(),
   pass: SMTP_PASSWORD.value(), from: SMTP_FROM.value(),
 });
+const mailer = () => savedMailer(getFirestore(), mailDefaults());
 const identity = {
   async ensureUser(email) {
     try { return (await getAuth().getUserByEmail(email)).uid; } catch (e) {
@@ -41,7 +43,7 @@ const identity = {
 export const adminApi = onCall({ secrets: [SMTP_PASSWORD] }, async (req) => {
   try {
     return await runAction(
-      { db: getFirestore(), uid: req.auth?.uid, identity, mailer: mailer() },
+      { db: getFirestore(), uid: req.auth?.uid, identity, mailer: mailer(), mailDefaults: mailDefaults(), createMailer },
       req.data?.action, req.data?.data,
     );
   } catch (e) {

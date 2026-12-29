@@ -80,7 +80,7 @@ try:
         page.wait_for_selector("text=Total Companies")
         page.screenshot(path="/tmp/dashboard.png")
         check(page.evaluate("!window.pwned"), "application names are not executed as HTML")
-        for route, text in [("companies", "New company"), ("apps", "Register a new application"), ("reports", "Company-wise"), ("users", "Add or update"), ("settings", "Licensing and notifications"), ("audit", "Latest 500")]:
+        for route, text in [("companies", "New company"), ("apps", "Register a new application"), ("reports", "Company-wise"), ("users", "Add or update"), ("settings", "Email sender"), ("audit", "Latest 500")]:
             page.goto(f"{BASE}/#/{route}")
             page.wait_for_selector(f"h3:has-text('{text}')")
             check(True, f"panel: {route} renders")

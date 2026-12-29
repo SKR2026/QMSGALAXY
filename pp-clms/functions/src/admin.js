@@ -6,6 +6,7 @@ import * as v from './validate.js';
 import { randomKey, sha256 } from './keys.js';
 import { getDoc, getSettings, mustGet, rows } from './repo.js';
 import { manualReminder } from './notifications.js';
+import { mailRecord, parseFrom, readMail, resolveMail } from './mailConfig.js';
 
 export const ROLES = ['super_admin', 'company_admin', 'app_admin'];
 const actions = {};
@@ -389,6 +390,44 @@ define('saveSettings', SUPER, async (ctx, d) => {
   await ctx.db.collection('system_settings').doc('global').set(doc);
   await audit(ctx, 'settings.update', 'global', { ...doc, brandLogo: doc.brandLogo ? '(image)' : '' });
   return doc;
+});
+
+// ---- email sender ------------------------------------------------------------
+define('getMailSettings', SUPER, async (ctx) => {
+  const saved = await readMail(ctx.db);
+  const base = parseFrom(ctx.mailDefaults?.from, ctx.mailDefaults?.user);
+  return {
+    fromName: saved.fromName || '', user: saved.user || '', host: saved.host || '', port: saved.port || 465,
+    hasPassword: Boolean(saved.pass), defaultName: base.name, defaultAddress: base.address,
+  };
+});
+
+define('saveMailSettings', SUPER, async (ctx, d) => {
+  const current = await readMail(ctx.db);
+  const record = mailRecord(d, current);
+  await ctx.db.collection('mail_settings').doc('sender').set({ ...record, updatedAt: stamp(ctx), updatedBy: ctx.uid });
+  // The password itself is never logged.
+  await audit(ctx, 'settings.email', 'sender', {
+    fromName: record.fromName, user: record.user, host: record.host, port: record.port, passwordChanged: record.pass !== (current.pass || ''),
+  });
+  return { saved: true };
+});
+
+// Tries the values on screen, before they are saved. Goes only to the signed-in Super Admin.
+define('testMail', SUPER, async (ctx, d) => {
+  const record = mailRecord(d, await readMail(ctx.db));
+  const config = resolveMail(record, ctx.mailDefaults);
+  try {
+    await ctx.createMailer(config).send({
+      to: ctx.user.email, subject: '[CLMS] Test email',
+      text: 'This is a test email from CLMS. If you received it, the sender settings work.',
+    });
+  } catch (e) {
+    await audit(ctx, 'notification.test', 'sender', { from: config.from.address, ok: false });
+    throw new AppError('failed-precondition', `Test email failed: ${String(e.message).slice(0, 200)}`);
+  }
+  await audit(ctx, 'notification.test', 'sender', { from: config.from.address, ok: true });
+  return { to: ctx.user.email };
 });
 
 define('sendReminder', SUPER, async (ctx, { applicationId }) => {
