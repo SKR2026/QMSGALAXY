@@ -4084,8 +4084,8 @@ function showCalDayDetail(dateKey, day){
 function downloadBulkTemplate(){
   if(typeof XLSX==='undefined'){showToast('Excel library not loaded. Check your internet connection and reload.','warn');return;}
   // No user_id column — assignee matched by name OR email
-  const headers=['meeting_no','meeting_date','meeting_title','plant_name','chairperson_name','location','action_item','assignee_name','assignee_email','due_date','priority','attendees'];
-  const example=['MTG-001','2026-04-26','Monthly Review','Plant Name','Chairperson Name','Boardroom A','Action item description','Assignee Name','assignee@company.com','2026-05-10','high','cc@company.com'];
+  const headers=['meeting_no','meeting_date','meeting_title','plant_name','chairperson_name','location','action_item','assignee_name','assignee_email','due_date','priority','internal_attendees','external_attendees'];
+  const example=['MTG-001','2026-04-26','Monthly Review','Plant Name','Chairperson Name','Boardroom A','Action item description','Assignee Name','assignee@company.com','2026-05-10','high','Rajesh Kumar; r.sharma@corp.com','John Lee | ABC Ltd | john@abc.com; Priya Nair | TUV | priya@tuv.com'];
   const ws=XLSX.utils.aoa_to_sheet([headers,example]);
   // Store the example dates as real Excel dates shown as yyyy-mm-dd
   ['meeting_date','due_date'].forEach(h=>{
@@ -4126,6 +4126,38 @@ function parseBulkWorkbook(buffer){
   return {headers,rows};
 }
 
+// "Name or email; Name or email" → matched user ids, plus entries that match no user
+function parseInternalAttendees(cell){
+  const ids=[], unknown=[];
+  String(cell||'').split(/[;\n]/).map(x=>x.trim()).filter(Boolean).forEach(x=>{
+    const k=x.toLowerCase();
+    const u=USERS.find(u=>u.name.trim().toLowerCase()===k||(u.email&&u.email.trim().toLowerCase()===k));
+    if(u) ids.push(u.id); else unknown.push(x);
+  });
+  return {ids,unknown};
+}
+// "Name | Organisation | email; ..." → [{name,org,email}] (organisation and email are optional)
+function parseExternalAttendees(cell){
+  return String(cell||'').split(/[;\n]/).map(entry=>{
+    const parts=entry.split('|').map(x=>x.trim());
+    const email=parts.find(x=>x.includes('@'))||'';
+    const [name,org]=parts.filter(x=>x!==email);
+    return {name:name||email,org:org||'',email};
+  }).filter(a=>a.name);
+}
+// Adds a row's attendees to its meeting, skipping anyone already on it
+function addRowAttendees(meeting,row){
+  meeting.attendees=meeting.attendees||[];
+  meeting.externalAttendees=meeting.externalAttendees||[];
+  parseInternalAttendees(row.internal_attendees).ids.forEach(id=>{
+    if(!meeting.attendees.some(a=>String(a)===String(id))) meeting.attendees.push(id);
+  });
+  const key=a=>(a.email||(a.name+'|'+(a.org||''))).toLowerCase();
+  parseExternalAttendees(row.external_attendees).forEach(a=>{
+    if(!meeting.externalAttendees.some(b=>key(b)===key(a))) meeting.externalAttendees.push(a);
+  });
+}
+
 function handleBulkFile(input){
   const file=input.files[0];
   if(!file){return;}
@@ -4149,10 +4181,13 @@ function handleBulkFile(input){
   function showPreview({headers,rows:allRows}){
     if(!allRows.length){document.getElementById('bulk-preview').innerHTML='<p style="color:var(--er);font-size:12px;">File appears empty or header-only.</p>';return;}
     const rows=allRows.slice(0,10);
-    const displayCols=['meeting_no','plant_name','action_item','assignee_name','assignee_email','due_date','priority'];
+    const displayCols=['meeting_no','plant_name','action_item','assignee_name','assignee_email','due_date','priority','internal_attendees','external_attendees'];
     const shownCols=displayCols.filter(c=>headers.includes(c));
     const previewEl=document.getElementById('bulk-preview');
-    previewEl.innerHTML=`
+    const unknown=[...new Set(allRows.flatMap(r=>parseInternalAttendees(r.internal_attendees).unknown))];
+    const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+    const warn=unknown.length?`<div style="color:var(--er);font-size:12px;margin-bottom:6px;">Internal attendees not found among registered users (they will be left out): <b>${unknown.map(esc).join('; ')}</b></div>`:'';
+    previewEl.innerHTML=warn+`
       <div style="font-size:11px;font-weight:600;color:var(--t2);margin-bottom:6px;">
         Preview — ${allRows.length} row(s) detected ${allRows.length>10?'(showing first 10)':''}
       </div>
@@ -4225,7 +4260,7 @@ function processBulkUpload(){
           date:row.meeting_date?toISODate(row.meeting_date):new Date().toISOString().slice(0,10),
           title:row.meeting_title||row['meeting title']||('Meeting '+mno),
           chairperson:(row.chairperson_name||'').trim()||'—',
-          attendees:USERS.slice(0,1).map(u=>u.id),
+          attendees:[],
           externalAttendees:[],
           status:'active',
           venue:row.location||'TBD',
@@ -4237,6 +4272,16 @@ function processBulkUpload(){
         AUDIT_LOG.unshift({time:new Date().toISOString().slice(0,16).replace('T',' '),user:'Super Admin',action:`Bulk created meeting ${mno} from import`,entity:newId,type:'create'});
       }
     }
+
+    // ── Attendees: collected from every row of each meeting ──
+    const unknownAtt=new Set();
+    rows.forEach(row=>{
+      const id=meetingNoToId[(row.meeting_no||'').trim()];
+      const meeting=id&&MEETINGS.find(m=>m.id===id);
+      if(!meeting) return;
+      addRowAttendees(meeting,row);
+      parseInternalAttendees(row.internal_attendees).unknown.forEach(n=>unknownAtt.add(n));
+    });
 
     // ── Step 2: create tasks, now correctly linked to MOM-xxx ids
     for(let i=0;i<rows.length;i++){
@@ -4302,6 +4347,8 @@ function processBulkUpload(){
       showToast(`✅ ${importedTasks} task(s) imported${mtgNote}${errNote}. Check Meetings & Tasks to verify.`,errors>0?'warn':'ok');
     }
 
+    if(unknownAtt.size) showToast(`Internal attendee(s) not found, left out: ${[...unknownAtt].join('; ').replace(/[<>&]/g,'')}`,'warn');
+
     input.value='';
     document.getElementById('upzone-label').textContent='Drop file here or click to browse';
     document.getElementById('btn-process').disabled=true;
@@ -4341,7 +4388,7 @@ function renderBulkUpload(){
         <table style="font-size:12px;">
           <thead><tr><th>Column</th><th>Type</th><th>Required</th><th>Example</th></tr></thead>
           <tbody>
-            ${[['meeting_no','Text','Yes','MTG-2024-01'],['meeting_date','YYYY-MM-DD','Yes','2024-01-15'],['meeting_title','Text','No','Q1 Planning Review'],['plant_name','Plant name','No','Panipat Unit 1'],['chairperson_name','Full name','No','Vikram Patel'],['location','Venue/Platform','No','Boardroom A'],['action_item','Text','Yes','Prepare Q1 report'],['assignee_name','Full name (no ID needed)','Optional*','Rajesh Kumar'],['assignee_email','Email','Optional*','r.kumar@corp.com'],['due_date','YYYY-MM-DD','Yes','2024-02-15'],['priority','high/medium/low','No','high'],['attendees','Comma-separated emails','No','a@b.com, c@d.com']].map(([c,t,r,e])=>`<tr><td style="font-family:var(--mo);font-size:10px;color:var(--ac);">${c}</td><td>${t}</td><td><span class="bdg ${r==='Yes'?'b-er':r.startsWith('Optional')?'b-wn':'b-df'}">${r}</span></td><td style="color:var(--t3);">${e}</td></tr>`).join('')}
+            ${[['meeting_no','Text','Yes','MTG-2024-01'],['meeting_date','YYYY-MM-DD','Yes','2024-01-15'],['meeting_title','Text','No','Q1 Planning Review'],['plant_name','Plant name','No','Panipat Unit 1'],['chairperson_name','Full name','No','Vikram Patel'],['location','Venue/Platform','No','Boardroom A'],['action_item','Text','Yes','Prepare Q1 report'],['assignee_name','Full name (no ID needed)','Optional*','Rajesh Kumar'],['assignee_email','Email','Optional*','r.kumar@corp.com'],['due_date','YYYY-MM-DD','Yes','2024-02-15'],['priority','high/medium/low','No','high'],['internal_attendees','Names or emails, separated by ;','No','Rajesh Kumar; r.sharma@corp.com'],['external_attendees','Name | Organisation | Email, separated by ;','No','John Lee | ABC Ltd | john@abc.com']].map(([c,t,r,e])=>`<tr><td style="font-family:var(--mo);font-size:10px;color:var(--ac);">${c}</td><td>${t}</td><td><span class="bdg ${r==='Yes'?'b-er':r.startsWith('Optional')?'b-wn':'b-df'}">${r}</span></td><td style="color:var(--t3);">${e}</td></tr>`).join('')}
             <tr><td colspan="4" style="font-size:10px;color:var(--t3);padding-top:4px;">* Provide assignee_name OR assignee_email (or both). No user_id required.</td></tr>
           </tbody>
         </table>
