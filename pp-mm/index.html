@@ -4084,8 +4084,8 @@ function showCalDayDetail(dateKey, day){
 function downloadBulkTemplate(){
   if(typeof XLSX==='undefined'){showToast('Excel library not loaded. Check your internet connection and reload.','warn');return;}
   // No user_id column — assignee matched by name OR email
-  const headers=['meeting_no','meeting_date','meeting_title','plant_name','chairperson_name','location','action_item','assignee_name','assignee_email','due_date','priority','internal_attendees','external_attendees'];
-  const example=['MTG-001','2026-04-26','Monthly Review','Plant Name','Chairperson Name','Boardroom A','Action item description','Assignee Name','assignee@company.com','2026-05-10','high','Rajesh Kumar; r.sharma@corp.com','John Lee | ABC Ltd | john@abc.com; Priya Nair | TUV | priya@tuv.com'];
+  const headers=['meeting_no','meeting_date','meeting_title','plant_name','chairperson_name','location','action_item','assignee_name','assignee_email','due_date','priority'];
+  const example=['MTG-001','2026-04-26','Monthly Review','Plant Name','Chairperson Name','Boardroom A','Action item description','Assignee Name','assignee@company.com','2026-05-10','high'];
   const ws=XLSX.utils.aoa_to_sheet([headers,example]);
   // Store the example dates as real Excel dates shown as yyyy-mm-dd
   ['meeting_date','due_date'].forEach(h=>{
@@ -4097,6 +4097,10 @@ function downloadBulkTemplate(){
   ws['!cols']=headers.map((h,i)=>({wch:Math.max(h.length,example[i].length)+3}));
   const wb=XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb,ws,'Action Items');
+  const wa=XLSX.utils.aoa_to_sheet([['meeting_no','internal_attendees','external_attendees'],
+    ['MTG-001','Rajesh Kumar; r.sharma@corp.com','John Lee | ABC Ltd | john@abc.com; Priya Nair | TUV | priya@tuv.com']]);
+  wa['!cols']=[{wch:14},{wch:50},{wch:80}];
+  XLSX.utils.book_append_sheet(wb,wa,'Attendees');
   XLSX.writeFile(wb,'mom_bulk_upload_template.xlsx');
   showToast('Excel template downloaded — fill in your data and upload it.','ok');
 }
@@ -4106,7 +4110,11 @@ function parseBulkWorkbook(buffer){
   const wb=XLSX.read(new Uint8Array(buffer),{type:'array'});
   const date1904=!!(wb.Workbook&&wb.Workbook.WBProps&&wb.Workbook.WBProps.date1904);
   const grid=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,defval:'',blankrows:false});
-  if(!grid.length) return {headers:[],rows:[]};
+  const attName=wb.SheetNames.find(n=>n.trim().toLowerCase()==='attendees');
+  const attendeeRows=(attName?XLSX.utils.sheet_to_json(wb.Sheets[attName],{defval:'',raw:false}):[])
+    .map(r=>Object.fromEntries(Object.entries(r).map(([k,v])=>[k.trim().toLowerCase(),String(v).trim()])))
+    .filter(r=>r.internal_attendees||r.external_attendees);
+  if(!grid.length) return {headers:[],rows:[],attendeeRows};
   const headers=grid[0].map(h=>String(h).trim().toLowerCase());
   const pad=n=>String(n).padStart(2,'0');
   const rows=grid.slice(1)
@@ -4123,7 +4131,7 @@ function parseBulkWorkbook(buffer){
       });
       return row;
     });
-  return {headers,rows};
+  return {headers,rows,attendeeRows};
 }
 
 // "Name or email; Name or email" → matched user ids, plus entries that match no user
@@ -4178,16 +4186,20 @@ function handleBulkFile(input){
 
   // Show live preview
   const reader=new FileReader();
-  function showPreview({headers,rows:allRows}){
+  function showPreview({headers,rows:allRows,attendeeRows=[]}){
     if(!allRows.length){document.getElementById('bulk-preview').innerHTML='<p style="color:var(--er);font-size:12px;">File appears empty or header-only.</p>';return;}
     const rows=allRows.slice(0,10);
-    const displayCols=['meeting_no','plant_name','action_item','assignee_name','assignee_email','due_date','priority','internal_attendees','external_attendees'];
+    const displayCols=['meeting_no','plant_name','action_item','assignee_name','assignee_email','due_date','priority'];
     const shownCols=displayCols.filter(c=>headers.includes(c));
     const previewEl=document.getElementById('bulk-preview');
-    const unknown=[...new Set(allRows.flatMap(r=>parseInternalAttendees(r.internal_attendees).unknown))];
+    const unknown=[...new Set([...attendeeRows,...allRows].flatMap(r=>parseInternalAttendees(r.internal_attendees).unknown))];
     const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
     const warn=unknown.length?`<div style="color:var(--er);font-size:12px;margin-bottom:6px;">Internal attendees not found among registered users (they will be left out): <b>${unknown.map(esc).join('; ')}</b></div>`:'';
-    previewEl.innerHTML=warn+`
+    const known=new Set([...allRows.map(r=>(r.meeting_no||'').trim()),...MEETINGS.map(m=>m.no)]);
+    const orphan=attendeeRows.map(r=>r.meeting_no||'(blank)').filter(n=>!known.has(n));
+    const attInfo=`<div style="font-size:12px;margin-bottom:6px;">Attendees sheet: ${attendeeRows.length} meeting row(s).</div>`
+      +(orphan.length?`<div style="color:var(--er);font-size:12px;margin-bottom:6px;">Attendees skipped, no such meeting_no in the action items: <b>${orphan.map(esc).join(', ')}</b></div>`:'');
+    previewEl.innerHTML=warn+attInfo+`
       <div style="font-size:11px;font-weight:600;color:var(--t2);margin-bottom:6px;">
         Preview — ${allRows.length} row(s) detected ${allRows.length>10?'(showing first 10)':''}
       </div>
@@ -4221,7 +4233,7 @@ function processBulkUpload(){
 
   const reader=new FileReader();
 
-  function importRows(rows){
+  function importRows(rows,attendeeRows=[]){
     if(!rows.length){showToast('File is empty or has only a header row.','warn');return;}
 
     let importedTasks=0, importedMeetings=0, errors=0;
@@ -4275,7 +4287,7 @@ function processBulkUpload(){
 
     // ── Attendees: collected from every row of each meeting ──
     const unknownAtt=new Set();
-    rows.forEach(row=>{
+    [...attendeeRows,...rows].forEach(row=>{
       const id=meetingNoToId[(row.meeting_no||'').trim()];
       const meeting=id&&MEETINGS.find(m=>m.id===id);
       if(!meeting) return;
@@ -4365,7 +4377,7 @@ function processBulkUpload(){
       showToast('Could not read this Excel file. Please save it as .xlsx and re-upload.','warn');
       return;
     }
-    importRows(parsed.rows);
+    importRows(parsed.rows,parsed.attendeeRows);
   };
   reader.readAsArrayBuffer(file);
 }
@@ -4388,11 +4400,12 @@ function renderBulkUpload(){
         <table style="font-size:12px;">
           <thead><tr><th>Column</th><th>Type</th><th>Required</th><th>Example</th></tr></thead>
           <tbody>
-            ${[['meeting_no','Text','Yes','MTG-2024-01'],['meeting_date','YYYY-MM-DD','Yes','2024-01-15'],['meeting_title','Text','No','Q1 Planning Review'],['plant_name','Plant name','No','Panipat Unit 1'],['chairperson_name','Full name','No','Vikram Patel'],['location','Venue/Platform','No','Boardroom A'],['action_item','Text','Yes','Prepare Q1 report'],['assignee_name','Full name (no ID needed)','Optional*','Rajesh Kumar'],['assignee_email','Email','Optional*','r.kumar@corp.com'],['due_date','YYYY-MM-DD','Yes','2024-02-15'],['priority','high/medium/low','No','high'],['internal_attendees','Names or emails, separated by ;','No','Rajesh Kumar; r.sharma@corp.com'],['external_attendees','Name | Organisation | Email, separated by ;','No','John Lee | ABC Ltd | john@abc.com']].map(([c,t,r,e])=>`<tr><td style="font-family:var(--mo);font-size:10px;color:var(--ac);">${c}</td><td>${t}</td><td><span class="bdg ${r==='Yes'?'b-er':r.startsWith('Optional')?'b-wn':'b-df'}">${r}</span></td><td style="color:var(--t3);">${e}</td></tr>`).join('')}
+            ${[['meeting_no','Text','Yes','MTG-2024-01'],['meeting_date','YYYY-MM-DD','Yes','2024-01-15'],['meeting_title','Text','No','Q1 Planning Review'],['plant_name','Plant name','No','Panipat Unit 1'],['chairperson_name','Full name','No','Vikram Patel'],['location','Venue/Platform','No','Boardroom A'],['action_item','Text','Yes','Prepare Q1 report'],['assignee_name','Full name (no ID needed)','Optional*','Rajesh Kumar'],['assignee_email','Email','Optional*','r.kumar@corp.com'],['due_date','YYYY-MM-DD','Yes','2024-02-15'],['priority','high/medium/low','No','high']].map(([c,t,r,e])=>`<tr><td style="font-family:var(--mo);font-size:10px;color:var(--ac);">${c}</td><td>${t}</td><td><span class="bdg ${r==='Yes'?'b-er':r.startsWith('Optional')?'b-wn':'b-df'}">${r}</span></td><td style="color:var(--t3);">${e}</td></tr>`).join('')}
             <tr><td colspan="4" style="font-size:10px;color:var(--t3);padding-top:4px;">* Provide assignee_name OR assignee_email (or both). No user_id required.</td></tr>
           </tbody>
         </table>
       </div>
+      <div style="font-size:12px;margin-top:10px;"><b>Attendees sheet</b> (second sheet of the template): one row per meeting with <code>meeting_no</code>, <code>internal_attendees</code> (names or emails separated by ;) and <code>external_attendees</code> (Name | Organisation | Email, separated by ;).</div>
       <div id="bulk-preview" style="margin-top:14px;"></div>
       <div style="display:flex;gap:9px;margin-top:14px;">
         <button class="btn" onclick="downloadBulkTemplate()">⬇ Download Template (.xlsx)</button>
