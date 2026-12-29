@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addMonths, computeExpiry, dueEvent, effectivePolicy, evaluate, todayIn } from '../functions/src/domain.js';
-import { appConfig, rateLimiter, validateLicense } from '../functions/src/api.js';
+import { appConfig, publicBrand, rateLimiter, validateLicense } from '../functions/src/api.js';
 import { runDailyCheck, retryFailed } from '../functions/src/notifications.js';
 import { verifyToken } from '../sdk/src/verify.js';
 import { findSpot } from '../shared-components/badge.js';
@@ -210,4 +210,12 @@ test('branding logo is saved, kept, removed and validated', async () => {
   await assert.rejects(send({ brandLogo: 'https://example.com/a.png' }));
   await send({ brandLogo: '' });
   assert.equal((await admin('me')).logo, '');
+});
+
+test('public branding endpoint returns only the logo', async () => {
+  const { db, admin } = await setup();
+  const base = await admin('getSettings');
+  const logo = 'data:image/png;base64,iVBORw0KGgo=';
+  await admin('saveSettings', { ...base, reminderDays: base.reminderDays.join(','), postExpiryDays: base.postExpiryDays.join(','), renewalInstructions: 'x', brandLogo: logo });
+  assert.deepEqual(await publicBrand({ db }, { ip: 'x' }), { status: 200, body: { brandLogo: logo } });
 });

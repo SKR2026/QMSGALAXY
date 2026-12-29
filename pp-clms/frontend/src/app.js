@@ -1,6 +1,7 @@
 import { createClient } from './backend-client.js';
 import { bars, check, field, h, panel, pill, table, values } from './ui.js';
 import * as exporter from './export.js';
+import { poweredBy } from '../../shared-components/brand.js';
 
 const root = document.getElementById('root');
 let api;
@@ -49,7 +50,13 @@ function rememberLogo(logo) {
 function savedLogo() {
   try { return localStorage.getItem(LOGO_KEY) || ''; } catch { return ''; }
 }
-const brand = (logo) => (logo ? h('img', { class: 'brand-logo', src: logo, alt: 'Logo' }) : null);
+// A signed-out browser has no saved copy yet, so ask the server for the logo.
+async function publicLogo() {
+  try {
+    const res = await fetch(`${api.serviceUrl}/api/v1/brand`);
+    return res.ok ? (await res.json()).brandLogo : null;
+  } catch { return null; }
+}
 
 // ---- filters & dashboard ---------------------------------------------------
 const filters = { company: '', application: '', status: '', type: '', from: '', to: '' };
@@ -254,9 +261,9 @@ async function appDetail(id) {
       },
     }, 'Send reminder now')));
   }
+  if (isSuper()) parts.push(panel('Application settings', appForm(data.companies, app)));
   parts.push(panel('All licenses', table(['License ID', 'Type', 'Start', 'Expiry', 'State'], detail.licenses.map((l) => [l.key, label(TYPES, l.type), l.startDate, l.expiryDate || 'never', l.revokedAt ? 'revoked' : l.supersededAt ? 'previous' : 'current']))));
   parts.push(panel('License history', table(['When', 'Action', 'By', 'Expiry', 'Note'], detail.history.map((x) => [when(x.at), x.action, x.by, x.after?.expiryDate || '—', x.note]))));
-  if (isSuper()) parts.push(panel('Application settings', appForm(data.companies, app)));
   if (isSuper()) {
     const deletable = !current || Boolean(current.revokedAt) || app.state.status === 'expired';
     parts.push(panel('Delete application',
@@ -359,7 +366,7 @@ async function settings() {
     onsubmit: submit(async (v) => {
       if (await run(() => api.call('saveSettings', { ...v, brandLogo }), 'Settings saved')) { me.logo = brandLogo; rememberLogo(brandLogo); render(); }
     }),
-  }, h('div', { class: 'wide' }, h('label', {}, 'Branding logo (PNG/JPEG/WebP, under 100 KB). Choose a file, then click Save settings.', fileInput),
+  }, h('div', { class: 'wide' }, h('label', {}, 'QMS Galaxy branding logo (PNG/JPEG/WebP, under 100 KB). Shown with "Powered by" on login windows, sidebars and the lock screen. Choose a file, then click Save settings.', fileInput),
     h('div', { class: 'row' }, preview, remove)),
   field('Default timezone', 'timezone', s.timezone), field('"Expiring soon" from (days)', 'warningDays', s.warningDays, { type: 'number' }),
   field('"Critical" from (days)', 'criticalDays', s.criticalDays, { type: 'number' }), field('Trial length (days)', 'trialDays', s.trialDays, { type: 'number' }),
@@ -397,8 +404,8 @@ async function render() {
   }
   if (mine !== seq) return; // a newer navigation won
   root.replaceChildren(h('div', { class: 'layout' },
-    h('aside', {}, brand(me.logo), h('h1', {}, 'CLMS'), nav.map(([k, t]) => h('a', { href: `#/${k}`, class: k === name ? 'on' : null }, t)),
-      h('small', {}, `${me.email} · ${me.role.replace('_', ' ')}`), h('a', { href: '#', onclick: (e) => { e.preventDefault(); api.signOut(); } }, 'Sign out')),
+    h('aside', {}, h('h1', {}, 'CLMS'), nav.map(([k, t]) => h('a', { href: `#/${k}`, class: k === name ? 'on' : null }, t)),
+      h('small', {}, `${me.email} · ${me.role.replace('_', ' ')}`), h('a', { href: '#', onclick: (e) => { e.preventDefault(); api.signOut(); } }, 'Sign out'), poweredBy(me.logo)),
     h('main', {}, content.filter(Boolean))));
   showNotice();
 }
@@ -410,7 +417,7 @@ function loginView(message) {
     onsubmit: submit(async (v) => {
       try { await api.signIn(v.email, v.password); } catch { status.textContent = 'Sign-in failed. Check your email and password.'; }
     }),
-  }, brand(savedLogo()), h('h2', {}, 'CLMS sign in'), field('Email', 'email', '', { type: 'email', required: true }), field('Password', 'password', '', { type: 'password', required: true }),
+  }, h('h2', {}, 'CLMS sign in'), field('Email', 'email', '', { type: 'email', required: true }), field('Password', 'password', '', { type: 'password', required: true }),
   h('button', {}, 'Sign in'),
   h('button', {
     type: 'button', class: 'alt',
@@ -420,8 +427,13 @@ function loginView(message) {
       try { await api.resetPassword(email); } catch { /* do not reveal whether the account exists */ }
       status.textContent = 'If that account exists, a password link has been sent.';
     },
-  }, 'Forgot password'), status);
+  }, 'Forgot password'), status, poweredBy(savedLogo()));
   root.replaceChildren(form);
+  publicLogo().then((logo) => {
+    if (typeof logo !== 'string' || !form.isConnected) return;
+    rememberLogo(logo);
+    form.querySelector('[data-clms-powered]').replaceWith(poweredBy(logo));
+  });
 }
 
 createClient().then((client) => {

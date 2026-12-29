@@ -30,6 +30,14 @@ If the app has a Content-Security-Policy, allow the CLMS origin in `script-src` 
 
 Automatic placement cannot measure everything (for example text drawn on a canvas, or closed web components). Check each app's header at desktop, tablet and mobile widths, and use a slot if in doubt.
 
+## Branding ("Powered by")
+Upload the QMS Galaxy logo once in CLMS **Settings**. The same script then adds "Powered by" and the logo to each app's **login window**, **sidebar** and **lock screen**. No logo uploaded = the name "QMS Galaxy" as text.
+- Login window: found when exactly one password box is visible.
+- Sidebar: a tall left column matching `aside`, `.sidebar`, `#sidebar` or `[data-clms-sidebar]`.
+- If an app is built differently, set `data-login` / `data-sidebar` (CSS selectors) on the script tag, or place `<div data-clms-brand-slot></div>` exactly where you want it (when any slot is on screen, only slots are used).
+- `data-branding="off"` turns it off for that app. With manual setup use `branding: { login, sidebar }` or `branding: false`.
+- An app with a Content-Security-Policy needs `img-src data:` to show the logo image; otherwise the name is shown as text.
+
 ## 3. Behaviour
 - Validates on load, hourly, and when the browser comes back online.
 - Responses are signed and valid 24 h. During an outage the cached one is used for a further 72 h, then the badge hides. An outage never creates a new lock.

@@ -1,4 +1,5 @@
 import { createBadge } from '../../shared-components/badge.js';
+import { createBranding, validLogo } from '../../shared-components/brand.js';
 import { createEnforcer } from './enforce.js';
 import { verifyToken } from './verify.js';
 
@@ -8,7 +9,19 @@ export function init(config) {
 
   const cacheKey = `clms:${applicationId}`;
   const badge = createBadge(config.badge);
-  const enforcer = createEnforcer();
+  // The logo is public artwork, not a licence value, so it travels outside the signed token.
+  const logoKey = 'clms:brandLogo';
+  let logo = '';
+  try { logo = validLogo(localStorage.getItem(logoKey)); } catch { /* storage blocked */ }
+  const enforcer = createEnforcer(() => logo);
+  const branding = createBranding(config.branding === false ? { enabled: false } : config.branding);
+  branding.update(logo);
+  function setLogo(next) {
+    if (typeof next !== 'string') return; // an older server: keep what we have
+    logo = validLogo(next);
+    try { if (logo) localStorage.setItem(logoKey, logo); else localStorage.removeItem(logoKey); } catch { /* storage blocked */ }
+    branding.update(logo);
+  }
   let state = null;
   let stopped = false;
 
@@ -57,11 +70,11 @@ export function init(config) {
         signal: abort.signal,
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const { token } = await res.json();
+      const { token, brandLogo } = await res.json();
       const p = await verifyToken(token, verifyKey);
       if (!mine(p) || p.nonce !== nonce) throw new Error('Response failed verification');
       try { localStorage.setItem(cacheKey, token); } catch { /* storage blocked */ }
-      if (!stopped) show(p, 'server');
+      if (!stopped) { setLogo(brandLogo); show(p, 'server'); }
     } catch (e) {
       console.warn('[CLMS] validation unavailable:', e.message);
       if (!stopped) await offline();
@@ -86,6 +99,7 @@ export function init(config) {
       clearInterval(timer);
       window.removeEventListener('online', online);
       badge.destroy();
+      branding.destroy();
       enforcer.apply('warning', '', '');
     },
   };
@@ -107,8 +121,9 @@ async function autoStart(script) {
     try { config = JSON.parse(localStorage.getItem(key)); } catch { /* none */ }
     if (!config) return console.warn(`[CLMS] not started (${e.message}). Check the Application ID and Allowed origins.`);
   }
-  const { slot, header, align } = script.dataset;
-  return init({ ...config, apiBase, badge: { slot, header, align } });
+  const { slot, header, align, login, sidebar } = script.dataset;
+  const branding = script.dataset.branding === 'off' ? false : { login, sidebar };
+  return init({ ...config, apiBase, badge: { slot, header, align }, branding });
 }
 
 const tag = typeof document !== 'undefined' ? document.currentScript : null;

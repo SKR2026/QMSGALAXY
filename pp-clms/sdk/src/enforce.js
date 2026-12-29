@@ -1,7 +1,7 @@
 // Browser-side expiry behaviour. Convenience only: real enforcement belongs on the app's server.
-const MESSAGES = { expired: 'This application\'s license has expired.', suspended: 'This application\'s license is suspended.', revoked: 'This application\'s license has been revoked.' };
+import { lockScreen } from './lock.js';
 
-export function createEnforcer() {
+export function createEnforcer(logo = () => '') {
   let undo = [];
   let observer = null;
   let current = 'warning';
@@ -23,11 +23,7 @@ export function createEnforcer() {
     };
     if (policy === 'full_lock') {
       if (!document.getElementById('clms-lock')) {
-        const lock = document.createElement('div');
-        lock.id = 'clms-lock';
-        lock.setAttribute('role', 'alertdialog');
-        lock.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#0b1220;color:#fff;display:flex;align-items:center;justify-content:center;text-align:center;padding:24px;font:600 18px/1.6 system-ui,sans-serif';
-        lock.textContent = `${MESSAGES[status] || 'License unavailable.'} Please contact your administrator.`;
+        const lock = lockScreen(status, logo());
         document.body.appendChild(lock);
         undo.push(() => lock.remove());
       }

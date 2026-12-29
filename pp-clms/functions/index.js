@@ -6,7 +6,7 @@ import { HttpsError, onCall, onRequest } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { defineInt, defineSecret, defineString } from 'firebase-functions/params';
 import { runAction } from './src/admin.js';
-import { appConfig, rateLimiter, validateLicense } from './src/api.js';
+import { appConfig, publicBrand, rateLimiter, validateLicense } from './src/api.js';
 import { AppError } from './src/domain.js';
 import { createMailer } from './src/mailer.js';
 import { retryFailed, runDailyCheck } from './src/notifications.js';
@@ -62,6 +62,16 @@ export const licenseApi = onRequest({ secrets: [SIGNING_KEY], invoker: 'public' 
     return res.status(204).send('');
   }
   const ip = req.get('fastly-client-ip') || req.ip;
+  if (req.method === 'GET' && /\/v1\/brand\/?$/.test(req.path)) {
+    try {
+      const out = await publicBrand({ db: getFirestore(), limit }, { ip });
+      res.set('Access-Control-Allow-Origin', '*');
+      return res.status(out.status).json(out.body);
+    } catch (e) {
+      console.error(e);
+      return res.status(500).json({ error: 'internal' });
+    }
+  }
   if (req.method === 'GET' && /\/v1\/config\/?$/.test(req.path)) {
     try {
       const out = await appConfig({ db: getFirestore(), signingKey: SIGNING_KEY.value(), limit }, { applicationId: req.query.app, origin, ip });

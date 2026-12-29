@@ -20,5 +20,5 @@ export async function evaluateApp(db, application, { settings, now } = {}) {
     getDoc(db, 'companies', application.companyId),
   ]);
   const cfg = settings || (await getSettings(db));
-  return { license, company, result: evaluate({ license, application, company, settings: cfg, now }) };
+  return { license, company, settings: cfg, result: evaluate({ license, application, company, settings: cfg, now }) };
 }

@@ -2,7 +2,7 @@
 import { createPublicKey } from 'node:crypto';
 import { effectivePolicy } from './domain.js';
 import { safeEqual, sha256, signToken } from './keys.js';
-import { evaluateApp, getDoc } from './repo.js';
+import { evaluateApp, getDoc, getSettings } from './repo.js';
 
 export const TOKEN_HOURS = 24;
 
@@ -37,6 +37,12 @@ export async function appConfig({ db, signingKey, limit, now = new Date() }, { a
   return { status: 200, body: { applicationId, companyId: app.companyId, publicKey: integration.publicKey, verifyKey } };
 }
 
+// The branding logo, for sign-in screens shown before anyone is logged in. Public by design.
+export async function publicBrand({ db, limit, now = new Date() }, { ip }) {
+  if (limit && !limit(`ip:${ip}`, now.getTime())) return { status: 429, body: { error: 'rate_limited' } };
+  return { status: 200, body: { brandLogo: (await getSettings(db)).brandLogo || '' } };
+}
+
 export async function validateLicense(deps, { body, origin, secret, ip }) {
   const { db, signingKey, limit, now = new Date() } = deps;
   const fail = (status, error) => ({ status, body: { error } });
@@ -58,7 +64,7 @@ export async function validateLicense(deps, { body, origin, secret, ip }) {
     mode = 'browser';
   }
 
-  const { license, result } = await evaluateApp(db, app, { now });
+  const { license, result, settings } = await evaluateApp(db, app, { now });
   const iat = Math.floor(now.getTime() / 1000);
   const payload = {
     applicationId, companyId,
@@ -89,5 +95,5 @@ export async function validateLicense(deps, { body, origin, secret, ip }) {
       ...(legacy ? { legacyStatus: legacy, legacyMatches: (legacy === 'expired') === ['expired', 'revoked', 'suspended'].includes(result.status) } : {}),
     });
   }
-  return { status: 200, body: { ...payload, licenseKey: mode === 'server' ? license?.key ?? null : undefined, token: signToken(payload, signingKey) } };
+  return { status: 200, body: { ...payload, licenseKey: mode === 'server' ? license?.key ?? null : undefined, brandLogo: mode === 'browser' ? settings.brandLogo || '' : undefined, token: signToken(payload, signingKey) } };
 }

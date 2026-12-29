@@ -127,6 +127,24 @@ try:
             return page.locator("#clms-lock").count()
         check(status_after("parallel") == 0, "full lock is NOT applied during parallel validation")
         check(status_after("live") == 1, "full lock is applied once the app is live")
+        check(page.locator("#clms-lock svg").count() == 1 and page.locator("#clms-lock [data-clms-powered]").count() == 1, "lock screen has the lock icon and branding")
+
+        # branding on a connected app's login window and sidebar
+        def branded(html):
+            page.goto(BASE + "/blank")
+            page.set_content(html)
+            page.add_script_tag(url=BASE + "/sdk/clms-sdk.js")
+            page.evaluate("c => CLMS.init({ apiBase: '/api', applicationId: 'kpi-portal', ...c }).ready", other)
+            page.wait_for_timeout(200)
+        page.goto(BASE + "/blank")
+        other = dict(cfg, **page.evaluate("fetch('/__test/admin', {method:'POST', body: JSON.stringify({action:'rotateKey', data:{applicationId:'kpi-portal', kind:'public'}})}).then(r => r.json()).then(r => ({publicKey: r.result.value}))"))
+        branded("<form><input type=email><input type=password><button>Sign in</button></form>")
+        check(page.locator("form > [data-clms-powered]").count() == 1, "branding appears in a login window")
+        page.evaluate("document.body.innerHTML = \"<aside style='width:200px;height:100vh'>Menu</aside><main>x</main>\"")
+        page.wait_for_timeout(200)
+        check(page.locator("aside > [data-clms-powered]").count() == 1, "branding follows the app to its sidebar")
+        branded("<form><input type=password><input type=password></form><aside style='width:200px;height:80px'>note</aside>")
+        check(page.locator("[data-clms-powered]").count() == 0, "no branding on change-password forms or small info boxes")
         browser.close()
 finally:
     server.kill()
