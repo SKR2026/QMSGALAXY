@@ -55,70 +55,6 @@
   // may still be accessible if rules allow unauthenticated reads,
   // and we surface proper errors otherwise.
 
-  // ── ROBUST DATE PARSER ────────────────────────────────
-  function parseFirestoreDate(val) {
-    if (!val) return null;
-    if (typeof val.toDate === 'function') return val.toDate();
-    if (typeof val === 'object' && typeof val.seconds === 'number') return new Date(val.seconds * 1000);
-    if (typeof val === 'string') {
-      const dmyMatch = val.match(/^(\d{1,2})[\/\.](\d{1,2})[\/\.](\d{2,4})$/);
-      if (dmyMatch) {
-        let dd = dmyMatch[1], mm = dmyMatch[2], yyyy = dmyMatch[3];
-        if (yyyy.length === 2) yyyy = '20' + yyyy;
-        const d = new Date(Number(yyyy), Number(mm) - 1, Number(dd));
-        if (!isNaN(d.getTime())) return d;
-      }
-      const d = new Date(val);
-      return isNaN(d.getTime()) ? null : d;
-    }
-    if (typeof val === 'number') return new Date(val);
-    return null;
-  }
-
-  // ── LICENSE VALIDATION ────────────────────────────────
-  async function validateLicense(key) {
-    if (!key || key.trim() === '') return { valid: false, reason: 'NO_KEY' };
-    const cleanKey = key.trim().toUpperCase();
-    try {
-      const ref  = doc(db, 'licenses', cleanKey);
-      const snap = await getDoc(ref);
-      if (!snap.exists()) return { valid: false, reason: 'INVALID_KEY' };
-
-      const data = snap.data();
-      if (data._deleted) return { valid: false, reason: 'INVALID_KEY' };
-      if (data.product && data.product !== 'MSA') return { valid: false, reason: 'WRONG_PRODUCT', message: 'This license key is not valid for MSA Suite.' };
-      if (!data.isActive) return { valid: false, reason: 'REVOKED', data };
-
-      const now    = new Date();
-      const expiry = parseFirestoreDate(data.expiryDate);
-      const expired = expiry ? (now > expiry) : false;
-
-      // Update last validated timestamp — non-critical, ignore errors
-      try {
-        await _updateDoc(ref, {
-          lastValidated:   serverTimestamp(),
-          activationCount: (data.activationCount || 0) + 1
-        });
-      } catch(e) { /* non-critical */ }
-
-      return {
-        valid:    true,
-        readOnly: expired,
-        reason:   expired ? 'EXPIRED' : 'OK',
-        data:     { ...data, expiryDate: expiry || data.expiryDate }
-      };
-    } catch(e) {
-      console.error('validateLicense error:', e.code, e.message);
-      if (e.code === 'unavailable' || e.message?.includes('offline')) {
-        return { valid: false, reason: 'OFFLINE' };
-      }
-      if (e.code === 'permission-denied') {
-        return { valid: false, reason: 'PERMISSION', message: 'Firestore permission denied. Check Firebase Auth is enabled.' };
-      }
-      return { valid: false, reason: 'ERROR', message: e.message };
-    }
-  }
-
   // ── ADMIN FUNCTIONS ───────────────────────────────────
   window.__msaListUsers = async function() {
     try {
@@ -149,30 +85,6 @@
     } catch(e) { return { success: false, error: e.message }; }
   };
 
-  window.__msaListLicenses = async function() {
-    try {
-      const snap = await getDocs(collection(db, 'licenses'));
-      return snap.docs.map(d => ({ id: d.id, ...d.data() }));
-    } catch(e) { return []; }
-  };
-
-  window.__msaCreateLicense = async function(licData) {
-    try {
-      const key = licData.key || ('MSA-' + Array.from({length:3},()=>Math.random().toString(36).substr(2,4).toUpperCase()).join('-'));
-      await setDoc(doc(db, 'licenses', key), {
-        ...licData, key, isActive: true, activationCount: 0, createdAt: serverTimestamp()
-      });
-      return { success: true, key };
-    } catch(e) { return { success: false, error: e.message }; }
-  };
-
-  window.__msaUpdateLicense = async function(id, data) {
-    try {
-      await updateDoc(doc(db, 'licenses', id), { ...data, updatedAt: serverTimestamp() });
-      return { success: true };
-    } catch(e) { return { success: false, error: e.message }; }
-  };
-
   // ── LOG: Record a user session ────────────────────────
   window.__msaLogSession = async function(sessionData) {
     try {
@@ -193,11 +105,7 @@
     } catch(e) { return []; }
   };
 
-  // ── Expose validate and mark ready ────────────────────
-  // Set validate FIRST, then set ready flag, then dispatch event.
-  // This order guarantees activateLicense() can call __msaValidate
-  // the moment it sees __msaFirebaseReady === true.
-  window.__msaValidate = validateLicense;
+  // ── Mark ready ────────────────────
   window.__msaAuthOk   = authOk;
   window.__msaFirebaseReady = true;
   document.dispatchEvent(new CustomEvent('firebase-ready', { detail: { authOk } }));
@@ -222,7 +130,7 @@
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 body{font-family:'Outfit',sans-serif;background:var(--bg);color:var(--text);min-height:100vh;font-size:13px;line-height:1.5;overflow:hidden}
 
-/* ── LICENSE GATE ── */
+/* ── SIGN-IN SCREEN ── */
 #license-gate {
   position:fixed;inset:0;z-index:9999;
   background:radial-gradient(ellipse at 30% 20%, #1a2a4a 0%, #0a0e18 60%);
@@ -301,27 +209,16 @@ body{font-family:'Outfit',sans-serif;background:var(--bg);color:var(--text);min-
 .gate-format-hint code{background:rgba(79,156,249,.1);color:#4f9cf9;padding:2px 7px;border-radius:4px;font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:1px}
 
 /* ── READ-ONLY BANNER ── */
-#readonly-banner {
-  position:fixed;top:0;left:0;right:0;z-index:500;
-  background:linear-gradient(90deg,#92400e,#b45309);
-  color:#fef3c7;padding:8px 20px;font-size:12px;font-weight:600;
-  align-items:center;justify-content:space-between;
-  display:none;
-}
-#readonly-banner.visible{display:flex}
-.ro-actions{display:flex;gap:10px;align-items:center}
-.ro-btn{padding:4px 14px;border-radius:5px;border:1px solid rgba(254,243,199,.3);background:rgba(254,243,199,.1);color:#fef3c7;font-size:11px;cursor:pointer;font-family:'Outfit',sans-serif;transition:all .15s}
-.ro-btn:hover{background:rgba(254,243,199,.2)}
 
-/* ── LICENSE INFO CHIP ── */
-#license-chip {
+/* ── SIGNED-IN USER CHIP ── */
+#user-chip {
   display:none;align-items:center;gap:6px;
   background:rgba(52,211,153,.1);border:1px solid rgba(52,211,153,.25);
   border-radius:20px;padding:4px 12px;font-size:11px;color:#34d399;
   cursor:default;
 }
-#license-chip.visible{display:flex}
-#license-chip .chip-dot{width:6px;height:6px;border-radius:50%;background:#34d399;animation:pulse 2s infinite}
+#user-chip.visible{display:flex}
+#user-chip .chip-dot{width:6px;height:6px;border-radius:50%;background:#34d399;animation:pulse 2s infinite}
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
 
 /* ── TOPBAR ── */
@@ -510,13 +407,8 @@ canvas{max-width:100%}
 .badge-active{background:rgba(52,211,153,.15);color:var(--green);border:1px solid rgba(52,211,153,.3)}
 .badge-inactive{background:rgba(239,68,68,.12);color:var(--red);border:1px solid rgba(239,68,68,.25)}
 .badge-admin{background:rgba(167,139,250,.15);color:var(--a5);border:1px solid rgba(167,139,250,.3)}
-.lic-card{background:var(--surf2);border:1px solid var(--border);border-radius:8px;padding:10px 14px;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;gap:10px}
-.lic-key{font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--a1);font-weight:600}
-.lic-meta{font-size:10px;color:var(--text3);margin-top:2px}
 .admin-divider{font-size:10px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:var(--text3);margin:18px 0 12px;display:flex;align-items:center;gap:8px}
 .admin-divider::after{content:'';flex:1;height:1px;background:var(--border)}
-.gen-key-row{display:flex;gap:8px;align-items:center;margin-bottom:12px}
-.gen-key-out{flex:1;font-family:'JetBrains Mono',monospace;font-size:14px;font-weight:700;color:var(--a1);background:var(--surf3);border:1px solid var(--border);border-radius:6px;padding:8px 12px;letter-spacing:2px}
 
 /* ── SAVE STUDY MODAL ── */
 .save-overlay{position:fixed;inset:0;z-index:900;background:rgba(0,0,0,0.7);display:none;align-items:center;justify-content:center}
@@ -539,7 +431,7 @@ canvas{max-width:100%}
 
 @media print {
   /* ── Hide all UI chrome ── */
-  #license-gate,#readonly-banner,.topbar,.sidebar,.module-tabs,.sub-tabs,.btn,.upload-zone,
+  #license-gate,.topbar,.sidebar,.module-tabs,.sub-tabs,.btn,.upload-zone,
   .admin-overlay,.save-overlay,.notif,#admin-fab,
   #grr-data,#bias-data,#stability-data,#attribute-data { display:none!important }
 
@@ -694,7 +586,7 @@ canvas{max-width:100%}
 </head>
 <body>
 
-<!-- ═══════════════════ LICENSE GATE ═══════════════════ -->
+<!-- ═══════════════════ SIGN-IN SCREEN ═══════════════════ -->
 <div id="license-gate">
   <div class="gate-card">
     <div class="gate-logo">
@@ -705,16 +597,13 @@ canvas{max-width:100%}
       </div>
     </div>
     <div class="gate-title">Sign In to Continue</div>
-    <div class="gate-sub">Enter your name and email. Your license is managed by your administrator — no key required.</div>
+    <div class="gate-sub">Enter your name and email. </div>
 
     <!-- Firebase connection status pill -->
     <div id="fb-status" style="display:flex;align-items:center;gap:7px;padding:7px 12px;border-radius:8px;background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.25);margin-bottom:14px;font-size:11px;color:#f59e0b">
       <div style="width:8px;height:8px;border-radius:50%;background:#f59e0b;animation:pulse 1.2s infinite"></div>
-      <span id="fb-status-text">Connecting to license server…</span>
+      <span id="fb-status-text">Connecting to server…</span>
     </div>
-
-    <!-- License expiry display (shown after lookup) -->
-    <div id="gate-license-status" style="display:none;margin-bottom:14px;padding:10px 14px;border-radius:8px;font-size:12px;line-height:1.8"></div>
 
     <div class="gate-input-wrap" style="margin-bottom:12px">
       <input class="gate-input" id="gate-name-input" type="text"
@@ -725,30 +614,20 @@ canvas{max-width:100%}
     <div class="gate-input-wrap">
       <input class="gate-input" id="gate-email-input" type="email"
         placeholder="your.email@company.com" style="letter-spacing:normal;text-transform:none;font-size:14px"
-        onkeydown="if(event.key==='Enter')activateLicense()">
+        onkeydown="if(event.key==='Enter')appSignIn()">
       <span class="gate-input-icon">📧</span>
     </div>
     <div class="gate-error" id="gate-error">
       <span>⚠</span><span id="gate-error-msg">Access denied.</span>
     </div>
-    <button class="gate-btn" id="activate-btn" onclick="activateLicense()" style="margin-top:16px">
+    <button class="gate-btn" id="activate-btn" onclick="appSignIn()" style="margin-top:16px">
       <div class="gate-spinner"></div>
       <span class="btn-label">🔓 Sign In</span>
     </button>
     <div class="gate-footer">
-      <strong>License is managed by your administrator.</strong><br>
       Contact your Super Admin if you cannot sign in.<br>
       An active internet connection is required.
     </div>
-  </div>
-</div>
-
-<!-- ═══════════════════ READ-ONLY BANNER ═══════════════════ -->
-<div id="readonly-banner">
-  <span>⚠ READ-ONLY MODE — Your license expired on <strong id="ro-expiry-date">—</strong>. Analysis is disabled. Contact your administrator to renew.</span>
-  <div class="ro-actions">
-    <button class="ro-btn" onclick="showLicenseInfo()">License Info</button>
-    <button class="ro-btn" onclick="openLogoutModal()">🔓 Logout</button>
   </div>
 </div>
 
@@ -763,11 +642,9 @@ canvas{max-width:100%}
   </div>
   <div style="display:flex;align-items:center;gap:8px;flex:1;justify-content:center">
     <span id="clmsStatus" style="display:none;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap"></span>
-    <div id="license-chip">
+    <div id="user-chip">
       <span class="chip-dot"></span>
-      <span id="chip-company">Licensed</span>
-      <span style="color:var(--text3);font-size:10px">·</span>
-      <span id="chip-expiry" style="font-size:10px;color:var(--text3)"></span>
+      <span id="chip-user"></span>
     </div>
   </div>
   <div class="top-actions">
@@ -797,7 +674,7 @@ canvas{max-width:100%}
     <button class="btn btn-sm" onclick="openSaveModal()" title="Save Study as JSON">💾 Save</button>
     <button class="btn btn-sm btn-accent" onclick="openPrintDialog()">⎙ Print</button>
     <button class="btn btn-sm" id="btn-admin" onclick="openAdminPanel()" title="Admin Panel" style="display:none;background:linear-gradient(135deg,var(--a5),var(--a4));color:#fff;border-color:var(--a5)">🛡 Admin</button>
-    <button class="btn btn-sm btn-logout" onclick="openLogoutModal()" title="Logout / Change License Key">🔓 Logout</button>
+    <button class="btn btn-sm btn-logout" onclick="openLogoutModal()" title="Logout">🔓 Logout</button>
   </div>
 </header>
 
@@ -812,7 +689,7 @@ canvas{max-width:100%}
       </div>
     </div>
     <div style="padding:20px 24px">
-      <div id="logout-license-info" style="background:var(--surf2);border:1px solid var(--border);border-radius:8px;padding:12px 14px;margin-bottom:18px;font-size:11px;line-height:1.9;color:var(--text2)"></div>
+      <div id="logout-user-info" style="background:var(--surf2);border:1px solid var(--border);border-radius:8px;padding:12px 14px;margin-bottom:18px;font-size:11px;line-height:1.9;color:var(--text2)"></div>
       <div style="font-size:12px;color:var(--text2);margin-bottom:20px">Are you sure you want to sign out? Your unsaved analysis data will remain in the browser until you clear it.</div>
       <div style="display:flex;gap:10px">
         <button onclick="confirmLogout()" style="flex:1;padding:11px;border:none;border-radius:8px;background:linear-gradient(135deg,var(--red),#c53030);color:#fff;font-family:'Outfit',sans-serif;font-size:13px;font-weight:700;cursor:pointer;transition:all .15s" onmouseover="this.style.opacity='.85'" onmouseout="this.style.opacity='1'">🔓 Yes, Logout</button>
@@ -1275,12 +1152,8 @@ canvas{max-width:100%}
       <h2>🛡 Super Admin Panel <span style="font-size:11px;font-weight:400;color:var(--text3);margin-left:4px">— User Management</span></h2>
       <button class="btn btn-sm btn-red" onclick="closeAdminPanel()">✕ Close</button>
     </div>
-    <div style="background:rgba(139,92,246,.08);border:1px solid rgba(139,92,246,.2);border-radius:8px;padding:9px 14px;margin:0 20px 0;font-size:11px;color:var(--a5);line-height:1.6">
-      🔒 <strong>License management</strong> is controlled exclusively by the Developer Panel. Users are assigned a license key here — the license gate, expiry, and activation are handled automatically.
-    </div>
     <div class="admin-tabs">
       <button class="admin-tab active" onclick="switchAdminTab('users',this)">👥 Users</button>
-      <button class="admin-tab" onclick="switchAdminTab('licenses',this)">📋 View Licenses</button>
       <button class="admin-tab" onclick="switchAdminTab('usagelog',this);loadMsaSessionLogs()">📊 Usage Log</button>
     </div>
     <div class="admin-body">
@@ -1313,10 +1186,6 @@ canvas{max-width:100%}
             <span class="admin-label">Phone</span>
             <input class="admin-input" id="nu-phone" placeholder="+91 98765 43210">
           </div>
-          <div class="admin-fg">
-            <span class="admin-label">Assign License Key</span>
-            <input class="admin-input" id="nu-lickey" placeholder="MSA-XXXX-XXXX-XXXX">
-          </div>
         </div>
         <div class="admin-fg" style="margin-bottom:14px">
           <span class="admin-label">Notes</span>
@@ -1331,23 +1200,6 @@ canvas{max-width:100%}
         </div>
         <div id="users-list">
           <div style="text-align:center;color:var(--text3);padding:30px;font-size:12px">Click Refresh to load users from database.</div>
-        </div>
-      </div>
-
-      <!-- LICENSES TAB (read-only — management is in Developer Panel) -->
-      <div id="admin-licenses" class="admin-section">
-        <div style="background:rgba(245,158,11,.08);border:1px solid rgba(245,158,11,.2);border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:11px;color:var(--yellow);line-height:1.7">
-          ⚠ License creation, modification, and revocation is restricted to the <strong>Developer Panel</strong>. This view is read-only. To create or modify a license, use the Developer Panel.
-        </div>
-        <!-- Current session license expiry card -->
-        <div id="admin-current-lic-card" style="background:var(--surf2);border:1px solid var(--border);border-radius:10px;padding:14px 18px;margin-bottom:16px"></div>
-        <div class="admin-divider">All Licenses (View Only)</div>
-        <div style="display:flex;gap:8px;margin-bottom:12px">
-          <input class="admin-input" id="lic-search" placeholder="🔍  Search by key or company..." oninput="filterLicenses()" style="flex:1">
-          <button class="btn btn-sm" onclick="loadLicensesAdmin()">↻ Refresh</button>
-        </div>
-        <div id="licenses-list">
-          <div style="text-align:center;color:var(--text3);padding:30px;font-size:12px">Click Refresh to load license information.</div>
         </div>
       </div>
 
@@ -1369,17 +1221,6 @@ canvas{max-width:100%}
   </div>
 </div>
 
-<!-- ═══════════════════ LICENSE INFO MODAL ═══════════════════ -->
-<div id="license-modal" style="display:none;position:fixed;inset:0;z-index:800;background:rgba(0,0,0,0.6);align-items:center;justify-content:center">
-  <div style="background:var(--surf);border:1px solid var(--border2);border-radius:16px;padding:32px;width:400px;max-width:95vw;box-shadow:0 24px 60px rgba(0,0,0,0.5)">
-    <div style="font-size:16px;font-weight:700;margin-bottom:20px;display:flex;align-items:center;gap:8px">
-      🔑 License Information
-    </div>
-    <div id="license-modal-body" style="font-size:12px;line-height:2;color:var(--text2)"></div>
-    <button class="btn btn-green" style="margin-top:20px;width:100%" onclick="document.getElementById('license-modal').style.display='none'">Close</button>
-  </div>
-</div>
-
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <script>
 'use strict';
@@ -1396,30 +1237,18 @@ function getD3(n){return D3[n]||0;}
 function getA2(n){return A2[n]||(n<=2?1.880:0.308);}
 function getd2(n){return d2[n]||(n<=2?1.128:3.532);}
 let charts={}, grrData=null, biasData=null, stabData=null, attrData=null;
-let isReadOnly=false, currentLicense=null;
+let currentUser=null;
 const CV=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-const SESSION_KEY='msa_license_session';
+const SESSION_KEY='msa_license_session';   // name kept so people stay signed in
 
 // ═══════════════════════════════════════════════════════
-//  LICENSE GATE — User-based login (no key entry needed)
-//  License is set by Super Admin only.
+//  SIGN-IN  (licensing is handled by CLMS)
 // ═══════════════════════════════════════════════════════
-
-// Legacy: kept for any internal calls (not shown to user)
-function formatKeyInput(el){
-  let v=el.value.replace(/[^A-Za-z0-9]/g,'').toUpperCase();
-  let out='';
-  for(let i=0;i<Math.min(v.length,16);i++){
-    if(i===3||i===7||i===11) out+='-';
-    out+=v[i];
-  }
-  el.value=out;
-}
 
 // Derive a stable user ID from email (mirrors __msaCreateUser)
 function emailToId(email){ return email.toLowerCase().trim().replace(/[^a-z0-9]/g,'_'); }
 
-async function activateLicense(){
+async function appSignIn(){
   const name   = (document.getElementById('gate-name-input').value||'').trim();
   const email  = (document.getElementById('gate-email-input').value||'').trim();
   const btn    = document.getElementById('activate-btn');
@@ -1463,77 +1292,19 @@ async function activateLicense(){
       return;
     }
 
-    // 2. Find the license key:
-    //    a) from user record's licenseKey field (if admin assigned one specifically)
-    //    b) from any active MSA license in the database (shared license model)
-    let licenseKey = (user && user.licenseKey) || null;
-
-    if(!licenseKey){
-      const licenses = await window.__msaListLicenses();
-      // Pick the first active MSA license (or any active license if product not tagged)
-      const active = licenses.filter(l => l.isActive && !l._deleted && (l.product === 'MSA' || !l.product));
-      if(active.length > 0) licenseKey = active[0].id || active[0].key;
+    // 2. Sign in and log the session
+    const userRole = user ? user.role : 'user';
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ userName: name, userEmail: email, userRole, ts: Date.now() }));
+    if (window.__msaLogSession) {
+      window.__msaLogSession({
+        userName:  name,
+        userEmail: email.toLowerCase().trim(),
+        role:      userRole,
+        userAgent: navigator.userAgent,
+        app:       'MSA'
+      });
     }
-
-    // Also accept any active license if MSA-specific ones not found
-    if(!licenseKey){
-      const licenses = await window.__msaListLicenses();
-      const anyActive = licenses.filter(l => l.isActive && !l._deleted);
-      if(anyActive.length > 0) licenseKey = anyActive[0].id || anyActive[0].key;
-    }
-
-    if(!licenseKey){
-      showGateError('No active license found. Contact your Super Admin to set up a license.');
-      btn.classList.remove('loading'); btn.disabled = false;
-      return;
-    }
-
-    // 3. Validate the license key
-    const result = await window.__msaValidate(licenseKey);
-    if(result.valid){
-      const expDate = result.data.expiryDate instanceof Date
-        ? result.data.expiryDate
-        : (result.data.expiryDate?.seconds ? new Date(result.data.expiryDate.seconds*1000) : new Date(result.data.expiryDate));
-
-      const userRole = user ? user.role : 'user';
-      currentLicense = { key: licenseKey, ...result.data, userName: name, userEmail: email, userRole };
-      localStorage.setItem(SESSION_KEY, JSON.stringify({
-        key:          licenseKey,
-        userName:     name,
-        userEmail:    email,
-        userRole,
-        company:      result.data.company,
-        customerName: result.data.customerName,
-        expiryDate:   expDate instanceof Date && !isNaN(expDate) ? expDate.toISOString() : null,
-        readOnly:     result.readOnly,
-        ts:           Date.now()
-      }));
-      // ── Log this sign-in session ──
-      if (window.__msaLogSession) {
-        window.__msaLogSession({
-          userName:   name,
-          userEmail:  email.toLowerCase().trim(),
-          role:       userRole,
-          licenseKey: licenseKey,
-          company:    result.data.company || result.data.customerName || '—',
-          readOnly:   result.readOnly || false,
-          userAgent:  navigator.userAgent,
-          app:        'MSA'
-        });
-      }
-      unlockApp(result.readOnly, { ...result.data, userName: name, userEmail: email, userRole });
-    } else {
-      const msgs = {
-        INVALID_KEY:   'The license assigned to your account is invalid. Contact your Super Admin.',
-        WRONG_PRODUCT: 'License is not valid for MSA Suite. Contact your Super Admin.',
-        REVOKED:       'Your organization\'s license has been revoked. Contact your Super Admin.',
-        OFFLINE:       'Cannot connect to the license server. Check your internet connection.',
-        PERMISSION:    'Server permission error — please contact support.',
-        NO_KEY:        'No license key found for your account.',
-        ERROR:         'License verification error. Please try again.'
-      };
-      showGateError((msgs[result.reason] || 'License validation failed.') + (result.message ? ' (' + result.message + ')' : ''));
-    }
+    unlockApp({ userName: name, userEmail: email, userRole });
   } catch(e){
     showGateError('Connection error: ' + (e.message || 'Unknown error') + '. Please check your internet and try again.');
   } finally{
@@ -1546,78 +1317,27 @@ function showGateError(msg){
   document.getElementById('gate-error').classList.add('show');
 }
 
-function unlockApp(readOnly,data){
+function unlockApp(user){
+  currentUser=user;
   document.getElementById('license-gate').style.display='none';
-  isReadOnly=readOnly;
-  const exp=parseDate(data.expiryDate);
-  const daysLeft=exp?Math.ceil((exp-new Date())/(1000*60*60*24)):null;
-  if(readOnly){
-    applyReadOnlyMode(data);
-  } else {
-    document.getElementById('license-chip').classList.add('visible');
-    // Show user name + expiry date prominently
-    const company = data.company||data.customerName||'Licensed';
-    const userName = data.userName||'';
-    document.getElementById('chip-company').textContent = userName ? `${userName} · ${company}` : company;
-    // Expiry display with colour coding
-    let expiryText='—', expiryColor='var(--text3)';
-    if(exp){
-      if(daysLeft<=30){ expiryColor='var(--red)'; expiryText=`⚠ Expires ${exp.toLocaleDateString('en-IN')} (${daysLeft}d)`; }
-      else if(daysLeft<=90){ expiryColor='var(--yellow)'; expiryText=`Expires ${exp.toLocaleDateString('en-IN')} (${daysLeft}d)`; }
-      else { expiryText=`Valid until ${exp.toLocaleDateString('en-IN')} (${daysLeft}d left)`; }
-    }
-    const chipExpiry = document.getElementById('chip-expiry');
-    chipExpiry.textContent = expiryText;
-    chipExpiry.style.color = expiryColor;
-    // Show admin button if superadmin role
-    if(data.userRole==='admin' || data.userRole==='super_admin'
-      || data.role==='admin' || data.role==='super_admin'
-      || data.isAdmin===true || data.examRole==='admin' || data.examRole==='super_admin'
-      || data.kpiRole==='super_admin'){
-      document.getElementById('btn-admin').style.display='inline-flex';
-    }
+  document.getElementById('chip-user').textContent=user.userName||user.userEmail||'';
+  document.getElementById('user-chip').classList.add('visible');
+  // Show admin button for admin roles
+  if(user.userRole==='admin' || user.userRole==='super_admin'){
+    document.getElementById('btn-admin').style.display='inline-flex';
   }
 }
 
-function parseDate(val){
-  if(!val) return null;
-  if(val instanceof Date) return isNaN(val.getTime())?null:val;
-  if(typeof val.toDate === 'function') { const d=val.toDate(); return isNaN(d.getTime())?null:d; }
-  if(typeof val === 'object' && typeof val.seconds === 'number') return new Date(val.seconds * 1000);
-  if(typeof val === 'number') return new Date(val);
-  const d = new Date(val);
-  return isNaN(d.getTime()) ? null : d;
-}
-
-function applyReadOnlyMode(data){
-  isReadOnly=true;
-  const banner=document.getElementById('readonly-banner');
-  banner.classList.add('visible');
-  const exp=parseDate(data.expiryDate);
-  document.getElementById('ro-expiry-date').textContent=exp?exp.toLocaleDateString('en-IN'):'Unknown';
-  // Disable specific action buttons only (not admin/save/export buttons)
-  ['btn-analyse','btn-demo','btn-run-grr','btn-run-bias','btn-run-stab','btn-run-attr'].forEach(id=>{
-    const el=document.getElementById(id);if(el){el.disabled=true;el.title='License expired — read-only mode';}
-  });
-}
-
-function logoutLicense(){
+function appSignOut(){
   localStorage.removeItem(SESSION_KEY);
   location.reload();
 }
 
 function openLogoutModal(){
-  // Populate user + license info in the modal
-  const info = document.getElementById('logout-license-info');
-  if(currentLicense){
-    const exp = parseDate(currentLicense.expiryDate);
-    const daysLeft = exp ? Math.ceil((exp-new Date())/(1000*60*60*24)) : null;
-    const expiryStr = exp ? exp.toLocaleDateString('en-IN') + (daysLeft!==null ? ` (${daysLeft>0?daysLeft+'d left':'expired'})` : '') : '—';
-    info.innerHTML =
-      `<div><strong style="color:var(--a1)">Signed In As:</strong> ${currentLicense.userName||'—'} &lt;${currentLicense.userEmail||'—'}&gt;</div>` +
-      `<div><strong style="color:var(--a1)">Organisation:</strong> ${currentLicense.company||currentLicense.customerName||'—'}</div>` +
-      `<div><strong style="color:var(--a1)">License Expires:</strong> <span style="color:${daysLeft!==null&&daysLeft<=30?'var(--red)':daysLeft!==null&&daysLeft<=90?'var(--yellow)':'var(--green)'}">${expiryStr}</span></div>` +
-      `<div><strong style="color:var(--a1)">Status:</strong> <span class="${isReadOnly?'td-bad':'td-ok'}">${isReadOnly?'⚠ Expired — Read-Only':'✓ Active'}</span></div>`;
+  // Show who is signed in
+  const info = document.getElementById('logout-user-info');
+  if(currentUser){
+    info.innerHTML = `<div><strong style="color:var(--a1)">Signed In As:</strong> ${currentUser.userName||'—'} &lt;${currentUser.userEmail||'—'}&gt;</div>`;
   } else {
     info.innerHTML = '<div style="color:var(--text3)">No session information available.</div>';
   }
@@ -1630,31 +1350,7 @@ function closeLogoutModal(){
 
 function confirmLogout(){
   closeLogoutModal();
-  logoutLicense();
-}
-
-function showLicenseInfo(){
-  if(!currentLicense){return;}
-  const exp=parseDate(currentLicense.expiryDate);
-  const iss=parseDate(currentLicense.issuedDate);
-  const daysLeft=exp?Math.ceil((exp-new Date())/(1000*60*60*24)):null;
-  const expiryColor = daysLeft!==null ? (daysLeft<=0?'var(--red)':daysLeft<=30?'var(--red)':daysLeft<=90?'var(--yellow)':'var(--green)') : 'var(--text2)';
-  const expiryLabel = exp ? exp.toLocaleDateString('en-IN') + (daysLeft!==null?` (${daysLeft>0?daysLeft+' days remaining':'EXPIRED'})`:'') : '—';
-  document.getElementById('license-modal-body').innerHTML=`
-    <div style="background:var(--surf2);border-radius:10px;padding:14px;margin-bottom:14px;text-align:center">
-      <div style="font-size:11px;color:var(--text3);text-transform:uppercase;letter-spacing:1px;margin-bottom:6px">License Expiry</div>
-      <div style="font-size:22px;font-weight:800;color:${expiryColor};font-family:'JetBrains Mono',monospace">${exp?exp.toLocaleDateString('en-IN'):'—'}</div>
-      <div style="font-size:11px;margin-top:4px;color:${expiryColor}">${daysLeft!==null?(daysLeft>0?daysLeft+' days remaining':'LICENSE EXPIRED'):'—'}</div>
-    </div>
-    <div><strong style="color:var(--a1)">Signed In As:</strong> ${currentLicense.userName||'—'}</div>
-    <div><strong style="color:var(--a1)">Email:</strong> ${currentLicense.userEmail||currentLicense.email||'—'}</div>
-    <div><strong style="color:var(--a1)">Organisation:</strong> ${currentLicense.company||currentLicense.customerName||'—'}</div>
-    <div><strong style="color:var(--a1)">Issued:</strong> ${iss?iss.toLocaleDateString('en-IN'):'—'}</div>
-    <div><strong style="color:var(--a1)">Features:</strong> ${(currentLicense.features||[]).join(', ')||'All'}</div>
-    <div><strong style="color:var(--a1)">Status:</strong> <span class="${isReadOnly?'td-bad':'td-ok'}">${isReadOnly?'⚠ EXPIRED — Read-Only':'✓ Active'}</span></div>
-    ${currentLicense.notes?`<div><strong style="color:var(--a1)">Notes:</strong> ${currentLicense.notes}</div>`:''}
-  `;
-  document.getElementById('license-modal').style.display='flex';
+  appSignOut();
 }
 
 // Check session on load
@@ -1673,7 +1369,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       pill.style.borderColor = 'rgba(52,211,153,0.3)';
       pill.style.color = '#34d399';
       if (dot) { dot.style.background='#34d399'; dot.style.animation='none'; }
-      if (txt) txt.textContent = msg || 'Server connected — ready to activate';
+      if (txt) txt.textContent = msg || 'Server connected — ready to sign in';
     } else {
       pill.style.background = 'rgba(239,68,68,0.1)';
       pill.style.borderColor = 'rgba(239,68,68,0.3)';
@@ -1686,14 +1382,14 @@ document.addEventListener('DOMContentLoaded',()=>{
   // Listen for firebase-ready event
   document.addEventListener('firebase-ready', function(e) {
     var authOk = e.detail && e.detail.authOk;
-    setFbStatus(true, authOk ? 'Server connected — ready to activate' : 'Server connected (limited auth)');
+    setFbStatus(true, authOk ? 'Server connected — ready to sign in' : 'Server connected (limited auth)');
 
     // Try to restore session
     const sess = localStorage.getItem(SESSION_KEY);
     if (sess) {
       try {
         const s = JSON.parse(sess);
-        revalidateSession(s.key, s);
+        restoreSession(s);
       } catch(err) { localStorage.removeItem(SESSION_KEY); }
     }
   }, { once: true });
@@ -1705,7 +1401,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     if (sess) {
       try {
         const s = JSON.parse(sess);
-        revalidateSession(s.key, s);
+        restoreSession(s);
       } catch(err) { localStorage.removeItem(SESSION_KEY); }
     }
   }
@@ -1718,18 +1414,13 @@ document.addEventListener('DOMContentLoaded',()=>{
   }, 15000);
 });
 
-async function revalidateSession(key, savedSession){
-  try{
-    const result=await window.__msaValidate(key);
-    if(result.valid){
-      const extras = savedSession ? { userName: savedSession.userName, userEmail: savedSession.userEmail, userRole: savedSession.userRole } : {};
-      currentLicense={key,...result.data,...extras};
-      unlockApp(result.readOnly,{...result.data,...extras});
-    } else {
-      localStorage.removeItem(SESSION_KEY);
-      // Gate remains visible
-    }
-  } catch(e){ /* gate remains */ }
+async function restoreSession(saved){
+  if(!saved || !saved.userEmail){ localStorage.removeItem(SESSION_KEY); return; }
+  // Deactivated users and role changes take effect on the next load
+  const users = await window.__msaListUsers();
+  const user = users.find(u => emailToId(u.email||'') === emailToId(saved.userEmail));
+  if(user && user.isActive === false){ localStorage.removeItem(SESSION_KEY); return; }
+  unlockApp({ userName: saved.userName, userEmail: saved.userEmail, userRole: user ? user.role : saved.userRole });
 }
 
 // ═══════════════════════════════════════════════════════
@@ -1889,7 +1580,6 @@ document.getElementById('f-tol').addEventListener('input',autoFillSpec);
 // ═══════════════════════════════════════════════════════
 function guardAction(){
   if(['read_only','restricted','full_lock'].includes(document.documentElement.dataset.clmsMode)){ notify('⚠ The CLMS license is not active. Analysis is disabled.','err'); return false; }
-  if(isReadOnly){notify('⚠ Read-only mode — license expired. Contact administrator.','err');return false;}
   return true;
 }
 
@@ -3041,44 +2731,12 @@ window.onafterprint = function() {
 // ═══════════════════════════════════════════════════════
 //  ADMIN PANEL
 // ═══════════════════════════════════════════════════════
-let allUsersCache = [], allLicensesCache = [];
+let allUsersCache = [];
 
 function openAdminPanel(){
   document.getElementById('admin-overlay').classList.add('open');
-  // Populate current license expiry card
-  const card = document.getElementById('admin-current-lic-card');
-  if(card && currentLicense){
-    const exp = parseDate(currentLicense.expiryDate);
-    const daysLeft = exp ? Math.ceil((exp-new Date())/(1000*60*60*24)) : null;
-    const color = daysLeft!==null ? (daysLeft<=0?'var(--red)':daysLeft<=30?'var(--red)':daysLeft<=90?'var(--yellow)':'var(--green)') : 'var(--text2)';
-    card.innerHTML = `
-      <div style="font-size:11px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:1px;margin-bottom:10px">📅 Current Session License</div>
-      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px">
-        <div style="text-align:center;background:var(--surf3);border-radius:8px;padding:10px">
-          <div style="font-size:10px;color:var(--text3);margin-bottom:4px">EXPIRY DATE</div>
-          <div style="font-size:16px;font-weight:800;color:${color}">${exp?exp.toLocaleDateString('en-IN'):'—'}</div>
-        </div>
-        <div style="text-align:center;background:var(--surf3);border-radius:8px;padding:10px">
-          <div style="font-size:10px;color:var(--text3);margin-bottom:4px">DAYS REMAINING</div>
-          <div style="font-size:16px;font-weight:800;color:${color}">${daysLeft!==null?(daysLeft>0?daysLeft:'EXPIRED'):'—'}</div>
-        </div>
-        <div style="text-align:center;background:var(--surf3);border-radius:8px;padding:10px">
-          <div style="font-size:10px;color:var(--text3);margin-bottom:4px">STATUS</div>
-          <div style="font-size:14px;font-weight:800;color:${isReadOnly?'var(--red)':'var(--green)'}">${isReadOnly?'⚠ Expired':'✓ Active'}</div>
-        </div>
-      </div>
-      <div style="margin-top:10px;font-size:11px;color:var(--text2)">
-        👤 ${currentLicense.userName||'—'} · 🏢 ${currentLicense.company||currentLicense.customerName||'—'}
-      </div>`;
-  }
 }
 
-async function loadLicensesAdmin(){
-  if(!window.__msaListLicenses){ notify('Firebase not ready.','err'); return; }
-  document.getElementById('licenses-list').innerHTML='<div style="text-align:center;color:var(--text3);padding:20px;font-size:12px">Loading...</div>';
-  allLicensesCache = await window.__msaListLicenses();
-  renderLicenses(allLicensesCache);
-}
 function closeAdminPanel(){ document.getElementById('admin-overlay').classList.remove('open'); }
 
 function switchAdminTab(tab, btn){
@@ -3098,7 +2756,6 @@ async function createUser(){
     role: document.getElementById('nu-role').value,
     department: document.getElementById('nu-dept').value.trim(),
     phone: document.getElementById('nu-phone').value.trim(),
-    licenseKey: document.getElementById('nu-lickey').value.trim(),
     notes: document.getElementById('nu-notes').value.trim(),
   };
   notify('Creating user...','info');
@@ -3106,7 +2763,7 @@ async function createUser(){
   const res = await window.__msaCreateUser(userData);
   if(res.success){
     notify('User created: ' + name, 'ok');
-    ['nu-name','nu-email','nu-dept','nu-phone','nu-lickey','nu-notes'].forEach(id=>{ document.getElementById(id).value=''; });
+    ['nu-name','nu-email','nu-dept','nu-phone','nu-notes'].forEach(id=>{ document.getElementById(id).value=''; });
     document.getElementById('nu-role').value='user';
     loadUsers();
   } else {
@@ -3135,7 +2792,6 @@ function renderUsers(users){
           <span class="user-badge ${u.isActive!==false?'badge-active':'badge-inactive'}" style="margin-left:4px">${u.isActive!==false?'Active':'Inactive'}</span>
         </div>
         <div class="user-card-meta">📧 ${u.email||'—'} · 🏢 ${u.department||'—'} · 📱 ${u.phone||'—'}</div>
-        ${u.licenseKey?`<div class="user-card-meta" style="color:var(--a1)">🔑 ${u.licenseKey}</div>`:''}
       </div>
       <div class="user-card-actions">
         <button class="btn btn-xs" onclick="toggleUserStatus('${u.id}',${u.isActive!==false})">${u.isActive!==false?'Deactivate':'Activate'}</button>
@@ -3162,84 +2818,6 @@ async function deleteUser(id, name){
   else notify('Error: ' + res.error, 'err');
 }
 
-// ── LICENSE MANAGEMENT ──
-async function createLicense(){
-  const company = document.getElementById('nl-company').value.trim();
-  if(!company){ notify('Company name is required.','err'); return; }
-  const expiry = document.getElementById('nl-expiry').value;
-  if(!expiry){ notify('Expiry date is required.','err'); return; }
-  const customKey = document.getElementById('nl-customkey').value.trim().toUpperCase().replace(/[^A-Z0-9\-]/g,'');
-  const licData = {
-    company,
-    customerName: document.getElementById('nl-customer').value.trim(),
-    email: document.getElementById('nl-email').value.trim(),
-    expiryDate: new Date(expiry).toISOString(),
-    maxUsers: parseInt(document.getElementById('nl-maxusers').value)||5,
-    notes: document.getElementById('nl-notes').value.trim(),
-    ...(customKey ? {key: customKey} : {})
-  };
-  notify('Generating license...','info');
-  const res = await window.__msaCreateLicense(licData);
-  if(res.success){
-    notify('License created: ' + res.key, 'ok');
-    document.getElementById('gen-key-result').textContent = res.key;
-    document.getElementById('gen-key-result').style.display = 'block';
-    document.getElementById('copy-key-btn').style.display = 'inline-flex';
-    loadLicenses();
-  } else {
-    notify('Error: ' + res.error, 'err');
-  }
-}
-
-function copyGenKey(){
-  const key = document.getElementById('gen-key-result').textContent;
-  navigator.clipboard.writeText(key).then(()=>notify('Key copied to clipboard!','ok'));
-}
-
-async function loadLicenses(){
-  if(!window.__msaListLicenses){ notify('Firebase not ready.','err'); return; }
-  document.getElementById('licenses-list').innerHTML='<div style="text-align:center;color:var(--text3);padding:20px;font-size:12px">Loading...</div>';
-  allLicensesCache = await window.__msaListLicenses();
-  renderLicenses(allLicensesCache);
-}
-
-function renderLicenses(lics){
-  const el = document.getElementById('licenses-list');
-  if(!lics.length){
-    el.innerHTML='<div style="text-align:center;color:var(--text3);padding:20px;font-size:12px">No licenses found.</div>';
-    return;
-  }
-  el.innerHTML = lics.map(l => {
-    const exp = l.expiryDate ? new Date(l.expiryDate.seconds?l.expiryDate.seconds*1000:l.expiryDate) : null;
-    const expired = exp && exp < new Date();
-    const daysLeft = exp ? Math.ceil((exp-new Date())/(1000*60*60*24)) : null;
-    return `<div class="lic-card">
-      <div style="flex:1;min-width:0">
-        <div class="lic-key">${l.id||l.key||'—'}
-          <span class="user-badge ${l.isActive&&!expired?'badge-active':'badge-inactive'}" style="margin-left:8px">${!l.isActive?'Revoked':expired?'Expired':'Active'}</span>
-        </div>
-        <div class="lic-meta">🏢 ${l.company||'—'} · 👤 ${l.customerName||'—'} · 📧 ${l.email||'—'}</div>
-        <div class="lic-meta">📅 Expires: ${exp?exp.toLocaleDateString('en-IN'):'—'} ${daysLeft!=null?`(${daysLeft>0?daysLeft+'d left':'expired'})`:''}  · 👥 Max: ${l.maxUsers||'—'} · Activations: ${l.activationCount||0}</div>
-        ${l.notes?`<div class="lic-meta" style="color:var(--text2)">📝 ${l.notes}</div>`:''}
-      </div>
-      <div class="user-card-actions">
-        <span style="font-size:10px;color:var(--text3);font-style:italic">Read-only</span>
-      </div>
-    </div>`;
-  }).join('');
-}
-
-function filterLicenses(){
-  const q = document.getElementById('lic-search').value.toLowerCase();
-  renderLicenses(allLicensesCache.filter(l => (l.id||'').toLowerCase().includes(q)||(l.company||'').toLowerCase().includes(q)));
-}
-
-async function toggleLicenseStatus(id, current){
-  if(!window.__msaUpdateLicense){ notify('Firebase not ready.','err'); return; }
-  const res = await window.__msaUpdateLicense(id, { isActive: !current });
-  if(res.success){ notify('License status updated.','ok'); loadLicenses(); }
-  else notify('Error: ' + res.error, 'err');
-}
 
 function runCurrentAnalysis(){
   if(!guardAction())return;
@@ -3743,18 +3321,13 @@ function renderMsaSessionLogs(logs) {
     const roleBadge = isAdmin
       ? `<span class="user-badge badge-admin">${l.role||'admin'}</span>`
       : `<span class="user-badge badge-active">${l.role||'user'}</span>`;
-    const roBadge = l.readOnly
-      ? `<span class="user-badge badge-inactive">read-only</span>`
-      : '';
-    const licShort = (l.licenseKey||'—').substring(0, 16);
     return `
       <div style="background:var(--surf2);border:1px solid var(--border);border-radius:8px;padding:9px 14px;margin-bottom:6px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
         <div style="font-size:11px;color:var(--text3);font-family:'JetBrains Mono',monospace;min-width:88px;flex-shrink:0;line-height:1.6">${dateStr}<br>${timeStr}</div>
         <div style="flex:1;min-width:160px;">
-          <div style="font-size:13px;font-weight:600;color:var(--text)">${l.userName||'—'} ${roleBadge} ${roBadge}</div>
+          <div style="font-size:13px;font-weight:600;color:var(--text)">${l.userName||'—'} ${roleBadge}</div>
           <div style="font-size:11px;color:var(--text3);margin-top:2px;">📧 ${l.userEmail||'—'} · 🏢 ${l.company||'—'}</div>
         </div>
-        <div style="font-size:10px;color:var(--text3);font-family:'JetBrains Mono',monospace;text-align:right;flex-shrink:0;">${licShort}</div>
       </div>`;
   }).join('');
 
@@ -3774,15 +3347,14 @@ function filterMsaSessionLogs() {
 
 function exportMsaSessionLogsCSV() {
   if (!_allMsaSessionLogs.length) { notify('No logs to export.', 'err'); return; }
-  const header = ['Date', 'Time', 'Name', 'Email', 'Role', 'Company', 'License Key', 'Read-Only', 'App'];
+  const header = ['Date', 'Time', 'Name', 'Email', 'Role', 'Company', 'App'];
   const rows = _allMsaSessionLogs.map(l => {
     const ts = l.loggedAt?.seconds ? new Date(l.loggedAt.seconds * 1000) : null;
     return [
       ts ? ts.toLocaleDateString('en-IN') : '',
       ts ? ts.toLocaleTimeString('en-IN') : '',
       l.userName||'', l.userEmail||'', l.role||'user',
-      l.company||'', l.licenseKey||'',
-      l.readOnly ? 'Yes' : 'No',
+      l.company||'',
       l.app||'MSA'
     ].map(v => `"${String(v).replace(/"/g,'""')}"`).join(',');
   });
@@ -3805,9 +3377,9 @@ function exportMsaSessionLogsCSV() {
   const CACHE = 'clms:config:' + CLMS_APP_ID;
 
   // Controls that only view or sign in, and must keep working in Read-only.
-  const VIEW = '#gate-name-input,#gate-email-input,#activate-btn,.module-tab,.sub-tab,.theme-btn,.swatch,.ro-btn,.admin-tab,#user-search,#lic-search,#msa-log-search,'
+  const VIEW = '#gate-name-input,#gate-email-input,#activate-btn,.module-tab,.sub-tab,.theme-btn,.swatch,.admin-tab,#user-search,#msa-log-search,'
     + ['openLogoutModal','confirmLogout','closeLogoutModal','openPrintDialog','openSaveModal','selectSaveOpt','executeSave','closeSaveModal','openAdminPanel',
-       'closeAdminPanel','loadUsers','loadLicensesAdmin','loadMsaSessionLogs','exportMsaSessionLogsCSV','document.getElementById(\'license-modal']
+       'closeAdminPanel','loadUsers','loadMsaSessionLogs','exportMsaSessionLogsCSV']
       .map(f => '[onclick^="' + f.replace(/'/g, "\\'") + '"]').join(',');
   const allow = () => document.querySelectorAll(VIEW).forEach(el => {
     if (!el.hasAttribute('data-clms-allow')) el.setAttribute('data-clms-allow', '');
