@@ -8,11 +8,19 @@
 ═══════════════════════════════════════════════════════ -->
 <script type="module">
   import { initializeApp }       from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-  import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs, serverTimestamp }
+  import { getFirestore, doc, getDoc, setDoc as _setDoc, updateDoc as _updateDoc, deleteDoc as _deleteDoc, collection, getDocs, serverTimestamp }
                                   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
   import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 
   // ▼▼▼ PASTE YOUR FIREBASE CONFIG HERE ▼▼▼
+  // ── CLMS: refuse changes while the license is not active ──
+  const clmsGuard = fn => async (...args) => {
+    if (['read_only','restricted','full_lock'].includes(document.documentElement.dataset.clmsMode))
+      throw new Error('The license is not active. Changes cannot be saved.');
+    return fn(...args);
+  };
+  const setDoc = clmsGuard(_setDoc), updateDoc = clmsGuard(_updateDoc), deleteDoc = clmsGuard(_deleteDoc);
+
   const firebaseConfig = {
     apiKey:            "AIzaSyD1Ey-yqHEqLB0NFOAfPND0N0TmwA4a6pE",
     authDomain:        "skr-msa.firebaseapp.com",
@@ -44,7 +52,7 @@
       const expiry = data.expiryDate?.toDate ? data.expiryDate.toDate() : new Date(data.expiryDate);
       const expired = now > expiry;
       try {
-        await updateDoc(ref, { lastValidated:serverTimestamp(), activationCount:(data.activationCount||0)+1 });
+        await _updateDoc(ref, { lastValidated:serverTimestamp(), activationCount:(data.activationCount||0)+1 });
       } catch(e) { /* non-critical */ }
       return { valid:true, readOnly:expired, reason:expired?'EXPIRED':'OK', data:{...data, expiryDate:expiry} };
     } catch(e) {
@@ -127,7 +135,7 @@
   window.__spcLogSession = async function(sessionData) {
     try {
       const logId = Date.now() + '_' + Math.random().toString(36).substr(2, 6);
-      await setDoc(doc(db, 'session_logs', logId), {
+      await _setDoc(doc(db, 'session_logs', logId), {
         ...sessionData,
         loggedAt: serverTimestamp()
       });
@@ -1113,7 +1121,8 @@ body.has-ro-banner .app-layout { height:calc(100vh - var(--header-h) - 36px); }
   </div>
   <div class="topbar-actions">
     <div class="theme-switcher">
-      <button class="theme-toggle-btn" onclick="toggleThemePanel()" id="theme-toggle-btn">
+      <span id="clmsStatus" style="display:none;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap"></span>
+    <button class="theme-toggle-btn" onclick="toggleThemePanel()" id="theme-toggle-btn">
         <span id="theme-current-dots" style="display:flex;gap:3px;">
           <span style="width:8px;height:8px;border-radius:50%;background:#e8520a;display:inline-block;"></span>
           <span style="width:8px;height:8px;border-radius:50%;background:#2d9e4f;display:inline-block;"></span>
@@ -2251,6 +2260,7 @@ function applyReadOnly(data) {
 }
 
 function guardAction() {
+  if(['read_only','restricted','full_lock'].includes(document.documentElement.dataset.clmsMode)){ notify('⚠ The CLMS license is not active. Analysis is disabled.','err'); return false; }
   if (_isRO) {
     notify('⚠ Read-only mode — license expired. Contact administrator to renew.', 'error');
     return false;
@@ -2834,5 +2844,77 @@ async function toggleLicenseActive(id, current) {
   </div>
 </div>
 
+<!-- ═══ CLMS (Centralized Licensing Management System) ═══ -->
+<script>
+(function () {
+  // Change these only if your CLMS address or Application ID differ.
+  const CLMS_URL = 'https://skr-clms.web.app';
+  const CLMS_APP_ID = 'spc';
+  const CACHE = 'clms:config:' + CLMS_APP_ID;
+
+  // Controls that only view or sign in, and must keep working in Read-only.
+  const VIEW = '#gate-name-input,#gate-email-input,#gate-btn,.tab-btn,.theme-toggle-btn,.swatch-btn,.ro-btn,.admin-tab-btn,#user-search,#lic-search,#log-search,#copy-key-btn,'
+    + ['licLogout','openLicModal','window.print','openAdminPanel','closeAdmin','loadUsers','loadLicenses','loadSessionLogs','exportSessionLogsCSV',
+       'document.getElementById','navigator.clipboard'].map(f => '[onclick^="' + f + '"]').join(',');
+  const allow = () => document.querySelectorAll(VIEW).forEach(el => {
+    if (!el.hasAttribute('data-clms-allow')) el.setAttribute('data-clms-allow', '');
+  });
+  allow();
+  new MutationObserver(allow).observe(document.body, { childList: true, subtree: true });
+
+  const box = () => document.getElementById('clmsStatus');
+  function paint(text, bg, fg, tip) {
+    const el = box();
+    el.textContent = text;
+    el.title = tip;
+    el.style.background = bg;
+    el.style.color = fg;
+    el.style.display = 'inline-block';
+  }
+  function problem(reason) {
+    const msg = 'CLMS is not connected.\n\nReason: ' + reason + '\nApplication ID: ' + CLMS_APP_ID
+      + '\nThis app\'s address (must be in Allowed origins): ' + location.origin;
+    console.warn('[CLMS] ' + msg);
+    paint('⚠ CLMS NOT CONNECTED', '#fef3c7', '#92400e', msg);
+    box().style.cursor = 'pointer';
+    box().onclick = () => alert(msg);
+  }
+
+  document.addEventListener('clms:status', e => {
+    const d = e.detail, b = d.badge || {};
+    box().onclick = null;
+    box().style.cursor = '';
+    if (b.enabled === false) { box().style.display = 'none'; return; }
+    const color = b.color || '#6b7280';
+    const till = d.status === 'active' && d.expiryDate
+      ? 'till ' + new Date(d.expiryDate + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+      : b.shortText || b.text;
+    paint('LICENSE · ' + till, color, color === '#facc15' || color === '#f97316' ? '#111827' : '#fff', 'CLMS: ' + b.text);
+  });
+
+  async function start() {
+    let config = null;
+    try {
+      const res = await fetch(CLMS_URL + '/api/v1/config?app=' + encodeURIComponent(CLMS_APP_ID));
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      config = await res.json();
+      try { localStorage.setItem(CACHE, JSON.stringify(config)); } catch (e) {}
+    } catch (e) {
+      try { config = JSON.parse(localStorage.getItem(CACHE)); } catch (_) {}
+      if (!config) return problem('the settings request was refused or did not load (' + e.message + '). Check that the application is registered with this ID and that this address is allowed.');
+    }
+    // The app draws the status itself, so the SDK's own floating badge is turned off.
+    window.clms = CLMS.init(Object.assign({}, config, { apiBase: CLMS_URL + '/api', badge: { slot: '#clms-badge-off' } }));
+    if (!(await window.clms.ready)) problem('the license check failed or its reply could not be verified.');
+  }
+
+  // Loaded without blocking: if CLMS is unreachable the app still works.
+  const tag = document.createElement('script');
+  tag.src = CLMS_URL + '/sdk/clms-sdk.js';
+  tag.onload = () => start().catch(e => problem(e.message));
+  tag.onerror = () => problem('the CLMS script could not be loaded.');
+  document.body.appendChild(tag);
+})();
+</script>
 </body>
 </html>
