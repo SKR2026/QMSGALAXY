@@ -25,6 +25,45 @@ const NAV = [
 const allowed = () => NAV.filter(([, , roles]) => !roles || has(...roles));
 const app = $('#app');
 
+// Sidebar icons (24x24 line drawings).
+const ICONS = {
+  dashboard: 'M3 3h8v10H3zM13 3h8v6h-8zM13 11h8v10h-8zM3 15h8v6H3z',
+  assignments: 'M9 4h6v3H9zM9 5H5v16h14V5h-4M8 12h8M8 16h5',
+  entry: 'M4 20l4-1L19 8l-3-3L5 16zM14 7l3 3',
+  submissions: 'M21 3L10 14M21 3l-7 18-4-7-7-4z',
+  checking: 'M9 11l3 3 8-8M20 12v8H4V4h11',
+  final: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM8.5 12l2.5 2.5 4.5-4.5',
+  all: 'M8 6h13M8 12h13M8 18h13M3 6h1M3 12h1M3 18h1',
+  kpis: 'M12 3a9 9 0 100 18 9 9 0 000-18zM12 8a4 4 0 100 8 4 4 0 000-8zM12 11.5v1',
+  users: 'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21c0-4 3-6 7-6s7 2 7 6M16 4a4 4 0 010 7M18 15c2.5.7 4 2.800 4 6',
+  plants: 'M3 21V10l6 4v-4l6 4V5h6v16zM7 17h2M13 17h2',
+  assign: 'M10 13a5 5 0 007 0l3-3a5 5 0 00-7-7l-1 1M14 11a5 5 0 00-7 0l-3 3a5 5 0 007 7l1-1',
+  bulk: 'M12 16V4M7 9l5-5 5 5M4 16v4h16v-4',
+  reports: 'M4 20V10M10 20V4M16 20v-7M21 20H3',
+  audit: 'M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l4 2',
+  settings: 'M4 6h10M18 6h2M4 12h2M10 12h10M4 18h8M16 18h4M16 4v4M8 10v4M14 16v4',
+};
+const icon = (d) => html`<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+const THEMES = { blue: '#0b2545', green: '#14532d' };
+
+// Look-and-feel choices are remembered in this browser only.
+const pref = {
+  get: (k) => { try { return localStorage.getItem(`esg.${k}`) || ''; } catch { return ''; } },
+  set: (k, v) => { try { localStorage.setItem(`esg.${k}`, v); } catch { /* storage blocked: lasts until reload */ } },
+};
+const look = { mini: pref.get('mini') === '1', theme: pref.get('theme') };
+
+function applyLook() {
+  const side = THEMES[look.theme];
+  if (side) document.documentElement.style.setProperty('--side', side);
+  $('.shell').classList.toggle('mini', look.mini);
+  $('aside').classList.toggle('mini', look.mini);
+  const toggle = $('#collapse');
+  toggle.title = look.mini ? 'Expand sidebar' : 'Collapse sidebar';
+  toggle.setAttribute('aria-expanded', String(!look.mini));
+  document.querySelectorAll('[data-theme]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.theme === (look.theme || 'blue'))));
+}
+
 function loginView() {
   app.innerHTML = String(html`<div class="login"><form>
     <h1>ESG Management System</h1><div class="note">Environment · Social · Governance</div>
@@ -69,15 +108,22 @@ async function render(refresh) {
 
 function shell() {
   app.innerHTML = String(html`<div class="shell"><aside>
-      <div class="co">${state.company.logo ? html`<img src="${state.company.logo}" alt="Company logo">` : ''}${state.company.name}</div>
-      ${allowed().map(([k, label]) => html`<a href="./" data-view="${k}">${label}</a>`)}
-      <div class="who">${state.user.name}<br><button class="link" id="logout">Logout</button></div></aside>
+      <div class="co">${state.company.logo ? html`<img src="${state.company.logo}" alt="Company logo">` : ''}<span class="label">${state.company.name}</span>
+        <button type="button" id="collapse" aria-label="Collapse or expand sidebar">${icon('M4 6h16M4 12h16M4 18h16')}</button></div>
+      ${allowed().map(([k, label]) => html`<a href="./" data-view="${k}" title="${label}">${icon(ICONS[k])}<span class="label">${label}</span></a>`)}
+      <div class="who"><div class="themes"><span class="label">Sidebar colour</span>
+        ${Object.entries(THEMES).map(([name, colour]) => html`<button type="button" data-theme="${name}" style="background:${colour}" title="${name === 'blue' ? 'Blue' : 'Green'} sidebar" aria-label="${name} sidebar"></button>`)}</div>
+        <span class="label">${state.user.name}</span></div></aside>
     <main><div class="top"><div><button class="btn alt sm menu" aria-label="Menu">☰ Menu</button> <h1 id="title"></h1></div>
       <span id="clmsStatus" class="pill" style="display:none;margin-left:auto"></span>
-      ${state.demoExists && !state.user.isDemo ? html`<label class="note">Data <select id="dataset" style="width:auto"><option value="">Live</option><option value="1" ${state.demo ? 'selected' : ''}>Demo</option></select></label>` : ''}</div>
+      <div class="tools">${state.demoExists && !state.user.isDemo ? html`<label class="note">Data <select id="dataset" style="width:auto"><option value="">Live</option><option value="1" ${state.demo ? 'selected' : ''}>Demo</option></select></label>` : ''}
+        <button type="button" id="logout" title="Sign out" aria-label="Sign out">${icon('M12 3v9M7 6.5a8 8 0 1010 0')}</button></div></div>
       ${state.demo ? html`<div class="demo-banner">DEMO DATA — for demonstration only. Not real company figures.</div>` : ''}
       <div id="view"></div></main></div>`);
   $('#logout').onclick = () => backend.signOut();
+  $('#collapse').onclick = () => { look.mini = !look.mini; pref.set('mini', look.mini ? '1' : ''); applyLook(); };
+  document.querySelectorAll('[data-theme]').forEach((b) => { b.onclick = () => { look.theme = b.dataset.theme; pref.set('theme', look.theme); applyLook(); }; });
+  applyLook();
   $('.menu').onclick = () => $('aside').classList.toggle('open');
   const set = $('#dataset');
   if (set) set.onchange = () => { state.demo = !!set.value; state.filters = {}; shell(); render(); };

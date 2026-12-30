@@ -108,29 +108,49 @@ const TABS = [['', 'Overview'], ['E', 'Environment'], ['S', 'Social'], ['G', 'Go
 const tabBar = (current) => html`<div class="tabs" role="tablist">${TABS.map(([k, label]) => html`<button type="button" role="tab" aria-selected="${k === current}" class="${k === current ? 'on' : ''}" data-tab="${k}">${label}</button>`)}</div>`;
 const bindTabs = (el, reload) => el.querySelectorAll('[data-tab]').forEach((b) => { b.onclick = () => { state.filters.dashboardTab = b.dataset.tab; reload(); }; });
 
+// One-tap Plant / Year / Month filters.
+function pillBar(f) {
+  const row = (label, key, list) => html`<div class="pillrow" role="group" aria-label="${label}"><span>${label}</span>${list.map(([v, text]) => {
+    const on = String(v) === String(f[key] ?? '');
+    return html`<button type="button" data-f="${key}" data-v="${v}" aria-pressed="${on}" class="${on ? 'on' : ''}">${text}</button>`;
+  })}</div>`;
+  return html`<div class="pillbar">
+    ${row('Plant', 'plantId', [['', 'All plants'], ...liveOrDemo(state.plants).map((p) => [p.id, p.name])])}
+    ${row('Year', 'year', yearOptions().slice(1, 5))}
+    ${row('Month', 'month', [['', 'All'], ...monthOptions()])}</div>`;
+}
+const bindPills = (el, f, reload) => el.querySelectorAll('[data-f]').forEach((b) => {
+  b.onclick = () => {
+    const next = { ...f, [b.dataset.f]: b.dataset.v };
+    if (b.dataset.f === 'month' && b.dataset.v) next.quarter = '';
+    state.filters.dashboard = next;
+    reload();
+  };
+});
+
 export async function dashboardView(el, reload) {
   if (!has('superadmin', 'management', 'plantadmin')) return workDashboard(el, reload);
   const f = (state.filters.dashboard ||= { year: fiscalYear() });
   const tab = state.filters.dashboardTab || '';
   if (tab) {
-    const rows = await api('rows.list', { demo: state.demo, year: f.year, plantId: f.plantId });
-    el.innerHTML = String(html`${tabBar(tab)}
-      <form class="filters">
-        ${select('plantId', 'Plant', liveOrDemo(state.plants).map((p) => [p.id, p.name]), f.plantId, 'All plants')}
-        ${select('year', 'Reporting year', yearOptions(), f.year)}
-      </form>${categoryTab(rows, tab)}`);
+    let rows = await api('rows.list', { demo: state.demo, year: f.year, plantId: f.plantId });
+    if (f.month) {
+      // A chosen month means "position as of that month", so earlier months stay for the trend.
+      const m = Number(f.month);
+      const upTo = `${m >= state.company.fiscalYearStart ? Number(f.year) : Number(f.year) + 1}-${String(m).padStart(2, '0')}`;
+      rows = rows.filter((r) => r.periodEnd <= upTo);
+    }
+    el.innerHTML = String(html`${tabBar(tab)}${pillBar(f)}${f.month ? html`<p class="note">Position up to the selected month.</p>` : ''}${categoryTab(rows, tab)}`);
     bindTabs(el, reload);
-    $('form', el).onchange = (e) => { state.filters.dashboard = { ...f, ...formData(e.currentTarget) }; reload(); };
+    bindPills(el, f, reload);
     return;
   }
   const d = await api('dashboard', { ...f, demo: state.demo });
   const n = d.counts;
   el.innerHTML = String(html`${tabBar('')}
+    ${pillBar(f)}
     <form class="filters">
-      ${select('plantId', 'Plant', liveOrDemo(state.plants).map((p) => [p.id, p.name]), f.plantId, 'All plants')}
-      ${select('year', 'Reporting year', yearOptions(), f.year)}
       ${select('quarter', 'Quarter', [1, 2, 3, 4].map((q) => [q, `Q${q}`]), f.quarter, 'All')}
-      ${select('month', 'Month', monthOptions(), f.month, 'All')}
       ${select('category', 'ESG category', Object.entries(CAT), f.category, 'All')}
       ${select('kpiId', 'KPI', liveOrDemo(state.kpis).map((k) => [k.id, `${k.code} ${k.name}`]), f.kpiId, 'All KPIs')}
       ${select('status', 'Approval status', [...Object.entries(state.statusLabels), ['OVERDUE', 'Overdue']], f.status, 'All')}
@@ -156,8 +176,9 @@ export async function dashboardView(el, reload) {
       d.kpis.map((k) => [html`<b>${k.code}</b> ${k.name}`, CAT[k.category], show(k.actual), show(k.target), k.unit,
         k.achievement === null || !k.count ? '—' : html`<div class="bar"><i class="${k.category}" style="width:${k.achievement}%"></i></div>${k.achievement}%`, `${k.count} of ${k.total}`]))}</div>`);
   bindTabs(el, reload);
+  bindPills(el, f, reload);
   $('form', el).onchange = (e) => {
-    const next = formData(e.currentTarget);
+    const next = { ...f, ...formData(e.currentTarget) };
     if (e.target.name === 'month' && next.month) next.quarter = '';
     if (e.target.name === 'quarter' && next.quarter) next.month = '';
     state.filters.dashboard = next;
