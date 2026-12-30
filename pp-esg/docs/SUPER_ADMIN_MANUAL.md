@@ -24,7 +24,7 @@ To correct an approved record: open it from **All Submissions** → *Reopen for 
 **Settings → Email notification log**: sent, failed (retried daily, except password links) and suppressed mail.
 
 ## Demo data
-Settings → *Generate demo data* (choose a demo login password). View it with the **Data: Demo** switch.
+Settings → *Add demo data*. The demo login password is created for you and shown once. The view switches to **Data: Demo**.
 Demo and live data never mix and demo users get no email. Prefer the separate demo project for training.
 
 ## Start Fresh

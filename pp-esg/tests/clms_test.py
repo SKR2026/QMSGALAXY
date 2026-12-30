@@ -14,7 +14,7 @@ with sync_playwright() as p:
         page.goto(BASE); page.evaluate(f"localStorage.setItem('mode','{mode}')"); page.reload()
         page.fill("[name=email]", "admin@preview.test"); page.fill("[name=password]", "local-preview-only"); page.click("text=Sign in")
         page.wait_for_selector("#clmsStatus:has-text('LICENSE')")
-        page.goto(BASE + "#/plants"); page.click("#view [data-edit='']")
+        page.click("aside a[data-view=plants]"); page.click("#view [data-edit='']")
         page.fill("#drawer [name=name]", f"Plant {mode}"); page.fill("#drawer [name=code]", mode); page.fill("#drawer [name=location]", "Pune")
         page.click("#drawer >> text=Save")
         expect = "Saved." if mode == "active" else "license is not active"
