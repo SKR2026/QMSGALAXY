@@ -10945,6 +10945,7 @@ async function _approveGroupRequest(adminEmail, groupId, userEmail) {
     const remaining = (userSnap.data().pendingGroupInvites||[]).filter(i => !(i.groupId===groupId && i.groupOwner===adminEmail));
     await _db.collection('appUsers').doc(userEmail).set({ groupMemberships: firebase.firestore.FieldValue.arrayUnion(adminEmail+'::'+groupId), pendingGroupInvites: remaining }, { merge: true });
     toast('✅ ' + userEmail + ' added to group!', 'var(--green)');
+    await _refreshMembersAfterChange(adminEmail);
     showGroupManagementPanel();
   } catch(e) { toast('Error: ' + e.message, 'var(--red)'); }
 }
@@ -10967,8 +10968,16 @@ async function _removeFromGroup(adminEmail, groupId, userEmail) {
     if (grp) { grp.members = (grp.members||[]).filter(m => m.email !== userEmail); await _saveMyGroups(adminEmail, groups); }
     await _db.collection('appUsers').doc(userEmail).set({ groupMemberships: firebase.firestore.FieldValue.arrayRemove(adminEmail+'::'+groupId) }, { merge: true });
     toast('Member removed.', 'var(--amber)');
+    await _refreshMembersAfterChange(adminEmail);
     showGroupManagementPanel();
   } catch(e) { toast('Error: ' + e.message, 'var(--red)'); }
+}
+
+// Reload the member chips (and the views built from them) after membership changes
+async function _refreshMembersAfterChange(adminEmail) {
+  await _loadGroupMemberEmails(adminEmail);
+  if (_mvEmail && !_myGroupMemberEmails.includes(_mvEmail.toLowerCase())) closeMemberViewer();
+  refreshOverdueBadge();
 }
 
 // ── Admin / Super Admin: delete an entire group and clean up memberships ─────
@@ -10999,6 +11008,7 @@ async function _deleteGroup(adminEmail, groupId, groupName) {
     await _saveMyGroups(adminEmail, updatedGroups);
 
     toast('🗑 Group "' + groupName + '" deleted.', 'var(--red)');
+    await _refreshMembersAfterChange(adminEmail);
     showGroupManagementPanel();
   } catch(e) { toast('Error deleting group: ' + e.message, 'var(--red)'); }
 }
@@ -11194,21 +11204,12 @@ async function renderUserManagementSection() {
     // we do a second fallback query to also include those legacy users so
     // no one disappears from the list after the update.
     const thisApp = _fbConfig.projectId;
-    const [snapTagged, snapLegacy] = await Promise.all([
-      _db.collection('appUsers').where('app', '==', thisApp).orderBy('email').limit(250).get(),
-      _db.collection('appUsers').where('app', '==', firebase.firestore.FieldValue.delete()).orderBy('email').limit(250).get().catch(() => null)
-    ]);
-    // Primary: users explicitly tagged for this app
-    const taggedDocs = snapTagged.docs.map(d => ({ id: d.id, ...d.data() }));
-    // Fallback: users with no 'app' field at all (legacy / pre-filter users)
-    // We use a client-side check since Firestore can't query for missing fields via SDK easily
-    const legacySnap = await _db.collection('appUsers').orderBy('email').limit(500).get();
-    const legacyDocs = legacySnap.docs
+    // One query, filtered here: keep users of this app plus legacy users with no
+    // 'app' tag. (Firestore rejects FieldValue.delete() inside where().)
+    const snap = await _db.collection('appUsers').orderBy('email').limit(500).get();
+    const merged = snap.docs
       .map(d => ({ id: d.id, ...d.data() }))
-      .filter(u => !u.app); // no app tag = created before this fix; belongs to this app
-    // Merge, deduplicating by id
-    const seen = new Set(taggedDocs.map(u => u.id));
-    const merged = [...taggedDocs, ...legacyDocs.filter(u => !seen.has(u.id))];
+      .filter(u => !u.app || u.app === thisApp);
     merged.sort((a, b) => (a.email || '').localeCompare(b.email || ''));
     _allAppUsers = merged;
 
@@ -11243,7 +11244,12 @@ async function renderUserManagementSection() {
     if (!_allAppUsers.length) return '<div style="color:var(--text3);font-size:13px">No accounts yet. Send a registration link to create users.</div>';
     _renderUserPage();
     return ''; // _renderUserPage populates the container directly
-  } catch(e) { return '<div style="color:var(--red)">Error: ' + e.message + '</div>'; }
+  } catch(e) {
+    // The caller ignores the return value, so show the error here
+    const el = document.getElementById('user-mgmt-list');
+    if (el) el.innerHTML = '<div style="color:var(--red)">Error loading users: ' + esc(e.message) + '</div>';
+    return '';
+  }
 }
 
 function _getFilteredUsers() {
@@ -11266,6 +11272,8 @@ function _filterUserList() {
 function _renderUserPage() {
   const filtered = _getFilteredUsers();
   const total    = filtered.length;
+  // Step back a page if a delete emptied the last one
+  _userPage = Math.max(0, Math.min(_userPage, Math.ceil(total / _USER_PAGE_SIZE) - 1));
   const start    = _userPage * _USER_PAGE_SIZE;
   const pageUsers = filtered.slice(start, start + _USER_PAGE_SIZE);
   const totalPages = Math.ceil(total / _USER_PAGE_SIZE);
