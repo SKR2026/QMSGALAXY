@@ -1,6 +1,6 @@
 // Lists of submissions and the record panel used by Maker, Checker and Super Admin.
 import { api } from '../backend.js';
-import { html, state, $, has, show, run, table, statusPill, openDrawer, closeDrawer, download, readBase64, formData, toast, select, yearOptions, fiscalYear } from '../ui.js';
+import { html, state, $, has, show, run, table, statusPill, openDrawer, closeDrawer, download, readBase64, formData, toast, bindBulkDelete, select, yearOptions, fiscalYear } from '../ui.js';
 
 const EDITABLE = ['NOT_STARTED', 'DRAFT', 'RETURNED_BY_CHECKER', 'RETURNED_BY_ADMIN'];
 
@@ -18,16 +18,19 @@ export async function recordsView(el, key, reload) {
   const f = (state.filters[key] ||= { year: ['all', 'assignments', 'submissions'].includes(key) ? fiscalYear() : '' });
   const rows = (await api('rows.list', { demo: state.demo, year: f.year || undefined, plantId: f.plantId })).filter(view.filter)
     .filter((r) => !f.status || (f.status === 'OVERDUE' ? r.overdue : r.status === f.status));
+  const canDelete = key === 'all' && has('superadmin') && rows.length > 0;
   el.innerHTML = String(html`
     <form class="filters">
       ${select('year', 'Reporting year', yearOptions(), f.year, 'All years')}
       ${select('plantId', 'Plant', state.plants.filter((p) => !!p.isDemo === state.demo).map((p) => [p.id, p.name]), f.plantId, 'All plants')}
       ${select('status', 'Status', [...Object.entries(state.statusLabels), ['OVERDUE', 'Overdue']], f.status, 'All statuses')}
     </form>
-    <div class="card">${table(['Plant', 'KPI', 'Period', 'Due', 'Value', 'Target', 'Status', ''],
-    rows.map((r) => [r.plantName, html`<b>${r.kpiCode}</b> ${r.kpiName}`, r.periodLabel, r.dueDate, `${show(r.value)}${r.value === null ? '' : ` ${r.unit}`}`, show(r.target), statusPill(r),
+    <div class="card">${canDelete ? html`<div class="actions" style="margin:0 0 10px"><label class="checks"><span><input type="checkbox" id="pickAll">Select all ${rows.length}</span></label>
+      <button type="button" class="btn danger sm" id="deleteSelected" disabled>Delete selected</button></div>` : ''}${table([...(canDelete ? [''] : []), 'Plant', 'KPI', 'Period', 'Due', 'Value', 'Target', 'Status', ''],
+    rows.map((r) => [...(canDelete ? [html`<input type="checkbox" data-pick="${r.id}" aria-label="Select ${r.kpiCode} ${r.periodLabel}">`] : []), r.plantName, html`<b>${r.kpiCode}</b> ${r.kpiName}`, r.periodLabel, r.dueDate, `${show(r.value)}${r.value === null ? '' : ` ${r.unit}`}`, show(r.target), statusPill(r),
       html`<button class="btn alt sm" data-open="${r.id}">${view.action || 'View'}</button>`]))}</div>`);
   $('form', el).onchange = (e) => { Object.assign(f, formData(e.currentTarget)); reload(); };
+  if (canDelete) bindBulkDelete(el, 'entries.delete', 'entry(ies) with their history and documents', reload);
   el.querySelectorAll('[data-open]').forEach((b) => { b.onclick = () => openRecord(b.dataset.open, reload); });
 }
 

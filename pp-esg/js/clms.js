@@ -13,7 +13,7 @@ export function assertLicensed(action) {
 }
 
 // Controls that only view, and must keep working in Read-only.
-const VIEW = '.filters select,#reportForm select,[data-format],[data-open],[data-get],#tpl,#dataset,.menu,#logout,[data-tab],[data-f]';
+const VIEW = '.filters select,#reportForm select,[data-format],[data-open],[data-get],#tpl,#dataset,.menu,#logout,[data-tab],[data-f],[data-user]';
 let status = null;
 
 function paint() {

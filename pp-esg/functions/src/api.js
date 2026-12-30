@@ -10,6 +10,7 @@ const q = require('./services/queries');
 const imp = require('./services/imports');
 const rep = require('./services/reports');
 const adm = require('./services/admin');
+const del = require('./services/deletions');
 
 const { SUPER, MAKER, CHECKER, MGMT, PLANT } = ROLES;
 const ANY = [SUPER, MAKER, CHECKER, MGMT, PLANT];
@@ -35,6 +36,7 @@ const ROUTES = {
   'session.start': [ANY, sessionStart], bootstrap: [ANY, bootstrap],
   'plants.save': [[SUPER], m.savePlant],
   'users.list': [[SUPER, PLANT], m.listUsers], 'users.save': [[SUPER, PLANT], m.saveUser], 'users.reset': [[SUPER, PLANT], m.adminPasswordReset],
+  'users.delete': [[SUPER], del.deleteUsers], 'entries.delete': [[SUPER], del.deleteEntries],
   'kpis.save': [[SUPER], m.saveKpi], 'kpis.library': [[SUPER], adm.loadLibrary],
   'periods.save': [[SUPER], m.savePeriod], 'company.save': [[SUPER], m.saveCompany], 'system.save': [[SUPER], m.saveSystem],
   'assignments.create': [[SUPER], a.createAssignments], 'assignments.update': [[SUPER], a.updateAssignment],

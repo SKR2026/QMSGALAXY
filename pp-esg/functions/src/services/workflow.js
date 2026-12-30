@@ -73,8 +73,8 @@ function record(ctx, tx, s, action, from, remarks) {
 
 async function parties(ctx, s) {
   const [plant, kpi, maker, checker, users] = await Promise.all([
-    ctx.store.get(COL.plants, s.plantId), ctx.store.get(COL.kpis, s.kpiId), ctx.store.get(COL.users, s.makerId),
-    ctx.store.get(COL.users, s.checkerId), ctx.store.query(COL.users)]);
+    ctx.store.get(COL.plants, s.plantId), ctx.store.get(COL.kpis, s.kpiId), s.makerId ? ctx.store.get(COL.users, s.makerId) : null,
+    s.checkerId ? ctx.store.get(COL.users, s.checkerId) : null, ctx.store.query(COL.users)]);
   return { plant, kpi, maker, checker, admins: users.filter((x) => x.active && x.roles.includes(ROLES.SUPER)) };
 }
 async function mail(ctx, s, to, subject, intro, action, remarks) {
@@ -172,6 +172,7 @@ async function reopen(ctx, d) {
   const s = await ctx.store.transaction(async (tx) => {
     const s = await load(ctx, tx, d.id);
     if (s.status !== STATUS.APPROVED) throw u.conflict('Only a finally approved record can be reopened.');
+    if (!s.makerId || !s.checkerId) throw u.conflict('This past record has no Maker or Checker. Correct it with another Past data upload.');
     const next = { ...s, status: STATUS.RETURNED_BY_ADMIN, returnRemarks: remarks, rev: s.rev + 1, approvedAt: null, approvedBy: null, checkedAt: null, checkedBy: null, updatedAt: ctx.now().toISOString() };
     tx.set(COL.submissions, s.id, next);
     record(ctx, tx, next, 'reopen', s.status, remarks);

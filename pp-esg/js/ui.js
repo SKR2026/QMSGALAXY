@@ -88,3 +88,30 @@ export function fiscalYear() {
 export const yearOptions = () => Array.from({ length: 6 }, (_, i) => { const y = fiscalYear() + 1 - i; return [y, state.company.fiscalYearStart === 1 ? `${y}` : `FY ${y}-${String((y + 1) % 100).padStart(2, '0')}`]; });
 export const monthOptions = () => Array.from({ length: 12 }, (_, i) => { const m = ((state.company.fiscalYearStart - 1 + i) % 12) + 1; return [m, MONTHS[m - 1]]; });
 export const liveOrDemo = (list) => list.filter((x) => !!x.isDemo === state.demo);
+
+// Checkboxes [data-pick] + #pickAll + #deleteSelected, plus optional single [data-delete] buttons.
+export function bindBulkDelete(el, action, what, reload) {
+  const picks = () => [...el.querySelectorAll('[data-pick]')];
+  const chosen = () => picks().filter((x) => x.checked).map((x) => x.dataset.pick);
+  const button = el.querySelector('#deleteSelected');
+  const update = () => { const n = chosen().length; button.disabled = !n; button.textContent = n ? `Delete selected (${n})` : 'Delete selected'; };
+  const all = el.querySelector('#pickAll');
+  if (all) all.onchange = () => { picks().forEach((x) => { x.checked = all.checked; }); update(); };
+  picks().forEach((x) => { x.onchange = update; });
+  const remove = async (from, ids) => {
+    const typed = window.prompt(`Permanently delete ${ids.length} ${what}?\nThis cannot be undone. Type DELETE to confirm.`);
+    if (typed === null) return;
+    let deleted = 0;
+    const failures = [];
+    const ok = await run(from, async () => {
+      for (let i = 0; i < ids.length; i += 200) {
+        const out = await backend.api(action, { ids: ids.slice(i, i + 200), confirm: typed });
+        deleted += out.deleted; failures.push(...(out.failures || []));
+      }
+    });
+    if (ok) toast(`${deleted} deleted.${failures.length ? ` Not deleted: ${failures.map((f) => `${f.name}: ${f.message}`).join(' ')}` : ''}`, !!failures.length);
+    if (deleted) reload(true);
+  };
+  button.onclick = () => remove(button, chosen());
+  el.querySelectorAll('[data-delete]').forEach((b) => { b.onclick = () => remove(b, [b.dataset.delete]); });
+}

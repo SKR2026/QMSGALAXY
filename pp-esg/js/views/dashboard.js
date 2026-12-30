@@ -2,6 +2,7 @@ import { api } from '../backend.js';
 import { html, state, $, has, show, table, statusPill, select, formData, yearOptions, monthOptions, fiscalYear, liveOrDemo } from '../ui.js';
 import { openRecord } from './records.js';
 import { kpiSeries } from '../analytics.js';
+import { userStatusHtml, bindUserStatus } from './user-status.js';
 
 const CAT = { E: 'Environment', S: 'Social', G: 'Governance' };
 const COLOR = { overall: '#0b2545', E: '#2e7d5a', S: '#2563aa', G: '#7048a8' };
@@ -104,7 +105,7 @@ function categoryTab(rows, key) {
     <div class="kpis">${list.map(kpiCard)}</div>`;
 }
 
-const TABS = [['', 'Overview'], ['E', 'Environment'], ['S', 'Social'], ['G', 'Governance']];
+const TABS = [['', 'Overview'], ['E', 'Environment'], ['S', 'Social'], ['G', 'Governance'], ['users', 'Submission status']];
 const tabBar = (current) => html`<div class="tabs" role="tablist">${TABS.map(([k, label]) => html`<button type="button" role="tab" aria-selected="${k === current}" class="${k === current ? 'on' : ''}" data-tab="${k}">${label}</button>`)}</div>`;
 const bindTabs = (el, reload) => el.querySelectorAll('[data-tab]').forEach((b) => { b.onclick = () => { state.filters.dashboardTab = b.dataset.tab; reload(); }; });
 
@@ -116,8 +117,7 @@ function pillBar(f) {
   })}</div>`;
   return html`<div class="pillbar">
     ${row('Plant', 'plantId', [['', 'All plants'], ...liveOrDemo(state.plants).map((p) => [p.id, p.name])])}
-    ${row('Year', 'year', yearOptions().slice(1, 5))}
-    ${row('Month', 'month', [['', 'All'], ...monthOptions()])}</div>`;
+    <div class="pillgroup">${row('Year', 'year', yearOptions().slice(1, 4).map(([v, t]) => [v, t.replace(/20(\d\d)-/, '$1-')]))}<i class="sep" aria-hidden="true"></i>${row('Month', 'month', [['', 'All'], ...monthOptions()])}</div></div>`;
 }
 const bindPills = (el, f, reload) => el.querySelectorAll('[data-f]').forEach((b) => {
   b.onclick = () => {
@@ -132,6 +132,16 @@ export async function dashboardView(el, reload) {
   if (!has('superadmin', 'management', 'plantadmin')) return workDashboard(el, reload);
   const f = (state.filters.dashboard ||= { year: fiscalYear() });
   const tab = state.filters.dashboardTab || '';
+  if (tab === 'users') {
+    let rows = await api('rows.list', { demo: state.demo, year: f.year, plantId: f.plantId });
+    // Here a month means the entries of that reporting month only.
+    if (f.month) rows = rows.filter((r) => Number(r.periodEnd.slice(5)) === Number(f.month));
+    el.innerHTML = String(html`${tabBar(tab)}${pillBar(f)}${userStatusHtml(rows)}`);
+    bindTabs(el, reload);
+    bindPills(el, f, reload);
+    bindUserStatus(el, rows);
+    return;
+  }
   if (tab) {
     let rows = await api('rows.list', { demo: state.demo, year: f.year, plantId: f.plantId });
     if (f.month) {

@@ -23,7 +23,7 @@ async function rows(ctx, f = {}) {
       ...s, plantName: p.name, plantCode: p.code, kpiCode: k.code, kpiName: k.name, unit: k.unit, valueType: k.valueType,
       category: k.category, categoryName: CATEGORIES[k.category], direction: k.direction, aggregation: k.aggregation, formula: k.formula,
       mandatory: k.mandatory, evidenceRequired: k.evidenceRequired,
-      makerName: U.get(s.makerId)?.name, checkerName: U.get(s.checkerId)?.name, approverName: U.get(s.approvedBy)?.name,
+      makerName: U.get(s.makerId)?.name || s.makerName, checkerName: U.get(s.checkerId)?.name || s.checkerName, approverName: U.get(s.approvedBy)?.name || s.approverName,
       statusLabel: STATUS_LABEL[s.status],
       overdue: s.dueDate < today && [STATUS.NOT_STARTED, STATUS.DRAFT, STATUS.RETURNED_BY_CHECKER, STATUS.RETURNED_BY_ADMIN].includes(s.status),
     };

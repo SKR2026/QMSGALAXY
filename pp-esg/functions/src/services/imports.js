@@ -8,8 +8,11 @@ const c = require('./common');
 const masters = require('./masters');
 const { createAssignments } = require('./assignments');
 const workflow = require('./workflow');
+const past = require('./history');
 
 const TEMPLATES = {
+  plants: { roles: [ROLES.SUPER], columns: ['Plant Code*', 'Plant Name*', 'Location*', 'Plant Head', 'Status (Active/Inactive)'] },
+  history: { roles: [ROLES.SUPER], columns: ['Plant Code*', 'KPI Code*', 'Reporting Period* (2025-04, FY2025-Q1, FY2025)', 'Value', 'Formula inputs (name=number; name=number)', 'Target', 'Remarks', 'Maker Email', 'Checker Email'] },
   users: { roles: [ROLES.SUPER], columns: ['Employee ID*', 'Employee Name*', 'Email ID*', 'Plant (codes, comma separated)', 'Department', 'Designation', 'Role* (maker, checker, management, plantadmin)', 'Reporting Manager', 'Status (Active/Inactive)'] },
   kpis: { roles: [ROLES.SUPER], columns: ['KPI Code*', 'KPI Name*', 'Category* (E/S/G)', 'Subcategory', 'Description', 'Unit*', 'Value Type (number/percent/boolean/text)', 'Formula', 'Frequency', 'Target', 'Better When (higher/lower)', 'Consolidation (sum/average/last/formula/none)', 'Plant Codes (blank = all)', 'Mandatory (Yes/No)', 'Document Required (Yes/No)', 'Status (Active/Inactive)', 'Framework', 'BRSR Reference'] },
   assignments: { roles: [ROLES.SUPER], columns: ['Plant Code*', 'KPI Code*', 'Maker Email*', 'Checker Email*', 'Reporting Period* (2026-04, FY2026-Q1, FY2026)', 'Due Date* (YYYY-MM-DD)', 'Target'] },
@@ -36,6 +39,17 @@ async function template(ctx, { type }) {
   ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
   ws.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0B2545' } };
   ws.columns.forEach((col, i) => { col.width = Math.max(16, t.columns[i].length + 2); });
+  if (type === 'history') {
+    ws.getColumn(3).numFmt = '@'; // keep periods as typed
+    const codes = wb.addWorksheet('Codes');
+    codes.addRow(['Plant Code', 'Plant', '', 'KPI Code', 'KPI', 'Unit', 'Formula inputs']);
+    const plants = await ctx.store.query(COL.plants), kpis = await ctx.store.query(COL.kpis);
+    for (let n = 0; n < Math.max(plants.length, kpis.length); n++) {
+      const p = plants[n], k = kpis[n];
+      codes.addRow([p?.code, p?.name, '', k?.code, k?.name, k?.unit, k?.inputs.map((x) => x.key).join('; ')]);
+    }
+    codes.columns.forEach((col) => { col.width = 22; });
+  }
   if (type === 'data') {
     for (const { s, plant, kpi } of await myOpenEntries(ctx)) {
       ws.addRow([s.id, plant.name, kpi.code, kpi.name, s.periodLabel, kpi.unit, s.value ?? '', kpi.inputs.map((i) => `${i.key}=${s.inputs[i.key] ?? ''}`).join('; '), s.remarks]);
@@ -84,10 +98,19 @@ async function parse(ctx, type, data, demo) {
   const unique = (key, row, label) => { if (seen.has(key)) throw u.bad(`Duplicate ${label}: also on row ${seen.get(key)}.`); seen.set(key, row); };
   const open = type === 'data' ? new Map((await myOpenEntries(ctx)).map((e) => [e.s.id, e])) : null;
 
+  const pastData = type === 'history' ? await past.context(ctx) : null;
+
   for (const { row, cells: v } of data) {
     try {
       let payload, summary;
-      if (type === 'users') {
+      if (type === 'history') {
+        ({ item: payload, summary } = past.parseRow(ctx, pastData, v));
+      } else if (type === 'plants') {
+        payload = { code: u.slug(u.str(v[0], 'Plant code', { max: 20 })), name: u.str(v[1], 'Plant name'), location: u.str(v[2], 'Location'), headName: v[3], active: yes(v[4]) };
+        unique(payload.code, row, 'plant code');
+        if (plantByCode.has(payload.code)) throw u.bad(`Plant code ${payload.code} already exists.`);
+        summary = `${payload.code} — ${payload.name}, ${payload.location}`;
+      } else if (type === 'users') {
         const mail = u.email(v[2]);
         const roles = list(v[6].toLowerCase());
         if (roles.includes(ROLES.SUPER)) throw u.bad('Create Super Admins one at a time, not by upload.');
@@ -150,7 +173,9 @@ async function commit(ctx, { type, base64, fileName, submit }) {
   else {
     for (const { row, payload } of items) {
       try {
-        if (type === 'users') await masters.saveUser(ctx, payload);
+        if (type === 'history') await past.save(ctx, payload);
+        else if (type === 'plants') await masters.savePlant(ctx, payload);
+        else if (type === 'users') await masters.saveUser(ctx, payload);
         else if (type === 'kpis') await masters.saveKpi(ctx, payload);
         else {
           await workflow.saveEntry(ctx, payload);
