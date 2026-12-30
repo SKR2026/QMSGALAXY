@@ -1,0 +1,119 @@
+// Bulk upload, reports, audit trail and settings.
+import { api, signOut } from '../backend.js';
+import { html, state, $, has, run, table, formData, input, select, download, readBase64, toast, liveOrDemo, yearOptions, monthOptions, fiscalYear } from '../ui.js';
+
+const IMPORTS = { users: 'User master', kpis: 'KPI master', assignments: 'KPI assignment', data: 'KPI data' };
+
+export async function bulkView(el, reload) {
+  const types = Object.entries(IMPORTS).filter(([k]) => (k === 'data' ? has('maker') : has('superadmin')));
+  const history = await api('import.history');
+  el.innerHTML = String(html`<div class="card"><form class="form">
+    ${select('type', 'What are you uploading?', types, types[0]?.[0])}
+    <label>Excel file (.xlsx)<input type="file" name="file" accept=".xlsx"></label>
+    ${has('maker') ? html`<label class="checks"><span><input type="checkbox" name="submit" data-bool>Submit KPI data to Checker after import</span></label>` : ''}
+    </form><div class="actions"><button class="btn alt" id="tpl">Download template</button><button class="btn" id="preview">Check and preview</button></div><div id="result"></div></div>
+    <div class="card"><h2>Import history</h2>${table(['When', 'Who', 'Type', 'File', 'Imported', 'Problems'], history.map((h) => [new Date(h.timestamp).toLocaleString('en-IN'), h.userName, IMPORTS[h.type], h.fileName, `${h.imported} of ${h.rows}`, h.failures.map((f) => `Row ${f.row}: ${f.message}`).join(' ')]))}</div>`);
+  const form = $('form', el), result = $('#result', el);
+  form.onchange = () => { result.innerHTML = ''; };
+  $('#tpl', el).onclick = (e) => run(e.target, async () => download(await api('import.template', { type: form.elements.type.value })));
+  $('#preview', el).onclick = (e) => run(e.target, async () => {
+    const file = form.elements.file.files[0];
+    if (!file) { toast('Choose a file first.', true); return; }
+    const payload = { type: form.elements.type.value, base64: await readBase64(file), fileName: file.name, submit: !!formData(form).submit };
+    const p = await api('import.preview', payload);
+    result.innerHTML = String(html`${p.errors.length ? html`<div class="errors"><b>${p.errors.length} row(s) need fixing. Nothing will be imported until they are fixed.</b>${table(['Row', 'Problem'], p.errors.map((x) => [x.row, x.message]))}</div>` : ''}
+      <h2 style="margin-top:14px">${p.valid.length} valid row(s)</h2>${table(['Row', 'Will import'], p.valid.map((x) => [x.row, x.summary]))}
+      ${!p.errors.length && p.valid.length ? html`<div class="actions"><button class="btn ok" id="commit">Confirm and import</button></div>` : ''}`);
+    const commit = $('#commit', el);
+    if (commit) commit.onclick = async () => {
+      const out = await run(commit, () => api('import.commit', payload));
+      if (out) { toast(`${out.imported} row(s) imported.${out.failures.length ? ` ${out.failures.length} need attention, see history.` : ''}`, !!out.failures.length); reload(true); }
+    };
+  });
+}
+
+export async function reportsView(el) {
+  const types = [['plant', 'Plant-wise ESG'], ['consolidated', 'Consolidated ESG'], ['environment', 'Environment'], ['social', 'Social'], ['governance', 'Governance'], ['kpi', 'KPI-wise'],
+    ['monthly', 'Monthly'], ['quarterly', 'Quarterly'], ['annual', 'Annual'], ['assignments', 'User-wise assignment'], ['pending', 'Pending submissions'], ['approval', 'Approval status']]
+    .filter(([k]) => has('superadmin', 'management', 'plantadmin') || !['assignments', 'pending'].includes(k));
+  el.innerHTML = String(html`<div class="card"><form class="form">
+    ${select('type', 'Report', types, 'consolidated')}${select('year', 'Reporting year', yearOptions(), fiscalYear())}
+    ${select('plantId', 'Plant', liveOrDemo(state.plants).map((p) => [p.id, p.name]), '', 'All plants')}
+    ${select('month', 'Month', monthOptions(), '', 'All')}${select('quarter', 'Quarter', [1, 2, 3, 4].map((q) => [q, `Q${q}`]), '', 'All')}
+    ${select('half', 'Half-year', [[1, 'H1'], [2, 'H2']], '', 'All')}
+    ${select('kpiId', 'KPI', liveOrDemo(state.kpis).map((k) => [k.id, `${k.code} ${k.name}`]), '', 'All KPIs')}
+    </form><div class="actions"><button class="btn" data-format="pdf">Download PDF</button><button class="btn alt" data-format="xlsx">Download Excel</button></div>
+    <p class="note">Totals and scores use finally approved data only. Every export is recorded in the audit trail.</p></div>`);
+  el.querySelectorAll('[data-format]').forEach((b) => { b.onclick = () => run(b, async () => download(await api('report.export', { ...formData($('form', el)), demo: state.demo, format: b.dataset.format })), 'Report ready.'); });
+}
+
+export async function auditView(el, reload) {
+  const f = (state.filters.audit ||= {});
+  const { rows, total } = await api('audit.list', f);
+  const users = new Map((await api('users.list')).map((u) => [u.id, u.name]));
+  const brief = (v) => (v === null || v === undefined ? '' : JSON.stringify(v).slice(0, 220));
+  const actions = ['LOGIN', 'DATA_CREATE', 'DATA_UPDATE', 'DATA_SUBMIT', 'DATA_RESUBMIT', 'CHECKER_APPROVE', 'CHECKER_RETURN', 'FINAL_APPROVE', 'ADMIN_RETURN', 'CORRECTION_REOPEN', 'KPI_ASSIGN', 'KPI_REASSIGN', 'USER_CREATE', 'USER_UPDATE', 'DATA_IMPORT', 'DATA_EXPORT', 'RESET_START', 'RESET_COMPLETE'];
+  el.innerHTML = String(html`<form class="filters">${select('action', 'Action', actions.map((a) => [a, a]), f.action, 'All actions')}${select('userId', 'User', [...users], f.userId, 'All users')}</form>
+    <div class="card"><p class="note">${total} record(s); newest 500 shown. Records cannot be edited or deleted from the application.</p>
+    ${table(['When', 'User', 'Role', 'Plant', 'Action', 'Record', 'Previous', 'New', 'Remarks'], rows.map((r) => [new Date(r.timestamp).toLocaleString('en-IN'), r.userName, r.role, state.plants.find((p) => p.id === r.plantId)?.name || '', r.action, r.recordId, brief(r.previous), brief(r.next), r.remarks]))}</div>`);
+  $('form', el).onchange = (e) => { state.filters.audit = formData(e.currentTarget); reload(); };
+}
+
+export async function settingsView(el, reload) {
+  const c = state.company, s = state.system;
+  const log = await api('notifications.list');
+  el.innerHTML = String(html`
+    <div class="two">
+      <div class="card"><h2>Company</h2><form class="form" id="company">
+        ${input('name', 'Company name', c.name, 'required')}${input('email', 'Corporate email', c.email, 'type="email"')}
+        <label class="wide">Company address<textarea name="address" rows="2">${c.address}</textarea></label>
+        ${input('primaryColor', 'Theme colour', c.primaryColor, 'type="color"')}
+        ${select('fiscalYearStart', 'Financial year starts in', Array.from({ length: 12 }, (_, i) => [i + 1, new Date(2000, i).toLocaleString('en', { month: 'long' })]), c.fiscalYearStart)}
+        <label class="wide">Company logo (PNG or JPEG, under 500 KB)<input type="file" id="logo" accept="image/png,image/jpeg"></label>
+        <div class="wide actions"><button class="btn">Save company</button></div></form></div>
+      <div class="card"><h2>Workflow and reminders</h2><form class="form" id="system">
+        ${input('reminderDaysBefore', 'Remind this many days before due date', s.reminderDaysBefore, 'type="number" min="0" max="30"')}
+        ${input('overdueEveryDays', 'Repeat overdue reminder every (days)', s.overdueEveryDays, 'type="number" min="1" max="30"')}
+        ${input('maxFileMB', 'Largest supporting file (MB)', s.maxFileMB, 'type="number" min="1" max="5"')}
+        <div class="wide note">Maker, Checker and due dates are set under KPI Assignment. Final approval belongs to users with the Super Admin role.</div>
+        <div class="wide actions"><button class="btn">Save settings</button></div></form>
+        <h2 style="margin-top:22px">Custom reporting periods</h2>${table(['Name', 'From', 'To'], state.periods.map((p) => [p.name, p.start, p.end]), 'None defined.')}
+        <form class="form" id="period">${input('name', 'Name', '', 'required')}${input('start', 'Start month', '', 'type="month" required')}${input('end', 'End month', '', 'type="month" required')}<div class="actions"><button class="btn alt">Add period</button></div></form></div>
+    </div>
+    <div class="card"><h2>Demonstration data</h2>
+      ${state.demoExists ? html`<p>Demo data is present. Use the "Data" switch at the top to view it. It never mixes with live data.</p>` : html`<p class="note">Creates 3 DEMO plants, demo users, 10 KPIs and four months of entries. No email is sent to demo users.</p>
+      <form class="form" id="demo">${input('password', 'Password for demo logins (8+ characters)', '', 'type="password" minlength="8" required autocomplete="new-password"')}<div class="actions"><button class="btn alt">Generate demo data</button></div></form>`}</div>
+    <div class="card" style="border-color:#f0b4ae"><h2>Start Fresh</h2>
+      <div class="two"><form class="form" id="resetDemo"><div class="wide"><b>Option 1: Clear demo data</b><div class="note">Genuine users, plants, KPIs, settings and branding are kept.</div></div>
+        <label class="wide checks"><span><input type="checkbox" name="assignments" data-bool checked>Also remove demo assignments</span></label>
+        <label class="wide checks"><span><input type="checkbox" name="demoMasters" data-bool>Also remove demo plants, users and KPIs</span></label>
+        ${input('confirm', 'Type CLEAR DEMO DATA', '', 'autocomplete="off"')}<div class="actions"><button class="btn danger">Clear demo data</button></div></form>
+      <form class="form" id="resetFull"><div class="wide"><b>Option 2: Complete system reset</b><div class="note">Deletes all entries, approvals and documents, plus whatever you tick. Audit logs and Super Admin access are kept.</div></div>
+        <div class="wide checks">${[['assignments', 'Assignments'], ['kpis', 'KPI master'], ['plants', 'Plants'], ['users', 'Users (except Super Admins)'], ['periods', 'Custom periods'], ['company', 'Company settings and logo']].map(([k, l]) => html`<label><input type="checkbox" name="${k}" data-bool>${l}</label>`)}</div>
+        <div class="wide actions"><button type="button" class="btn alt" id="backup">1. Take and download backup</button></div>
+        ${input('confirm', '2. Type RESET ALL DATA', '', 'autocomplete="off"')}<div class="actions"><button class="btn danger">3. Reset system</button></div></form></div>
+      <p class="note">Start Fresh requires a sign-in from the last 5 minutes. <button class="link" id="relog">Sign in again now</button></p></div>
+    <div class="card"><h2>Email notification log</h2>${table(['When', 'To', 'Subject', 'Status', 'Error'], log.slice(0, 100).map((n) => [new Date(n.createdAt).toLocaleString('en-IN'), n.to, n.subject, n.status, n.error]))}</div>`);
+
+  const submit = (id, fn, message) => {
+    const form = $(id, el);
+    if (form) form.onsubmit = async (e) => { e.preventDefault(); if (await run(e.submitter, () => fn(formData(form)), message)) reload(true); };
+  };
+  submit('#company', async (v) => {
+    const file = $('#logo', el).files[0];
+    if (file) v.logo = `data:${file.type};base64,${await readBase64(file)}`;
+    await api('company.save', v);
+  }, 'Company settings saved.');
+  submit('#system', (v) => api('system.save', v), 'Settings saved.');
+  submit('#period', (v) => api('periods.save', v), 'Period added.');
+  submit('#demo', (v) => api('demo.generate', v), 'Demo data created. Logins: maker-pun@demo.example.com, checker-pun@demo.example.com, mgmt@demo.example.com');
+  let backupId = '';
+  $('#backup', el).onclick = (e) => run(e.target, async () => {
+    const b = await api('backup.create');
+    backupId = b.id;
+    if (b.base64) download(b); else toast(`Backup is large: it is in Cloud Storage as backups/${b.id}.json`);
+  }, 'Backup taken.');
+  submit('#resetDemo', (v) => api('reset.run', { mode: 'demo', confirm: v.confirm, options: v }), 'Demo data cleared.');
+  submit('#resetFull', (v) => api('reset.run', { mode: 'full', confirm: v.confirm, backupId, options: v }), 'System reset complete.');
+  $('#relog', el).onclick = () => signOut();
+}

@@ -1,0 +1,34 @@
+# Super Admin manual
+
+## First-time setup, in order
+1. **Settings → Company**: name, address, logo, theme colour, financial year start.
+2. **Plant Management**: add each plant. Deactivate rather than delete.
+3. **ESG KPI Master**: *Load standard KPI library*, then edit targets, evidence requirement and applicable plants; add your own.
+4. **User Management** (or **Bulk Upload**): create users, choose roles and plants.
+5. **KPI Assignment**: plant → tick KPIs → Maker → Checker → period → number of periods → first due date.
+6. **Settings → Workflow and reminders**.
+
+## KPI formulas
+Use names and `+ - * / ( )`, e.g. `recycled / generated * 100`, and give each name a label.
+Unit, value type and formula are fixed once data exists; create a new KPI instead.
+
+## Approvals
+**Super Admin Approvals** holds Checker-approved entries. Approve (locks the record) or return with remarks.
+To correct an approved record: open it from **All Submissions** → *Reopen for correction* with a reason.
+
+## Changing people
+**KPI Assignment → Change** for one record, or **Reassign a user's open work** when someone leaves. Then deactivate the user.
+
+## Reports, audit, mail
+**Reports**: twelve report types in PDF and Excel. **Audit Trail**: who did what, with old and new values.
+**Settings → Email notification log**: sent, failed (retried daily, except password links) and suppressed mail.
+
+## Demo data
+Settings → *Generate demo data* (choose a demo login password). View it with the **Data: Demo** switch.
+Demo and live data never mix and demo users get no email. Prefer the separate demo project for training.
+
+## Start Fresh
+Sign in again first (needed within 5 minutes).
+- **Clear demo data**: type `CLEAR DEMO DATA`.
+- **Complete reset**: take the backup, tick what else to remove, type `RESET ALL DATA`. Audit logs and Super Admins remain.
+  The backup does not contain evidence files; see DEPLOYMENT.md §6.

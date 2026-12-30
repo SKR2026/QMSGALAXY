@@ -1,0 +1,103 @@
+// Lists of submissions and the record panel used by Maker, Checker and Super Admin.
+import { api } from '../backend.js';
+import { html, state, $, has, show, run, table, statusPill, openDrawer, closeDrawer, download, readBase64, formData, toast, select, yearOptions, fiscalYear } from '../ui.js';
+
+const EDITABLE = ['NOT_STARTED', 'DRAFT', 'RETURNED_BY_CHECKER', 'RETURNED_BY_ADMIN'];
+
+const VIEWS = {
+  assignments: { title: 'My KPI Assignments', filter: (r) => r.makerId === state.user.id },
+  entry: { title: 'Data Entry', filter: (r) => r.makerId === state.user.id && EDITABLE.includes(r.status), action: 'Enter data' },
+  submissions: { title: 'My Submissions', filter: (r) => r.makerId === state.user.id && r.version > 0 },
+  checking: { title: 'Checker Approvals', filter: (r) => r.checkerId === state.user.id && r.status === 'SUBMITTED', action: 'Review' },
+  final: { title: 'Super Admin Approvals', filter: (r) => r.status === 'PENDING_ADMIN', action: 'Review' },
+  all: { title: 'All Submissions', filter: () => true },
+};
+
+export async function recordsView(el, key, reload) {
+  const view = VIEWS[key];
+  const f = (state.filters[key] ||= { year: ['all', 'assignments', 'submissions'].includes(key) ? fiscalYear() : '' });
+  const rows = (await api('rows.list', { demo: state.demo, year: f.year || undefined, plantId: f.plantId })).filter(view.filter)
+    .filter((r) => !f.status || (f.status === 'OVERDUE' ? r.overdue : r.status === f.status));
+  el.innerHTML = String(html`
+    <form class="filters">
+      ${select('year', 'Reporting year', yearOptions(), f.year, 'All years')}
+      ${select('plantId', 'Plant', state.plants.filter((p) => !!p.isDemo === state.demo).map((p) => [p.id, p.name]), f.plantId, 'All plants')}
+      ${select('status', 'Status', [...Object.entries(state.statusLabels), ['OVERDUE', 'Overdue']], f.status, 'All statuses')}
+    </form>
+    <div class="card">${table(['Plant', 'KPI', 'Period', 'Due', 'Value', 'Target', 'Status', ''],
+    rows.map((r) => [r.plantName, html`<b>${r.kpiCode}</b> ${r.kpiName}`, r.periodLabel, r.dueDate, `${show(r.value)}${r.value === null ? '' : ` ${r.unit}`}`, show(r.target), statusPill(r),
+      html`<button class="btn alt sm" data-open="${r.id}">${view.action || 'View'}</button>`]))}</div>`);
+  $('form', el).onchange = (e) => { Object.assign(f, formData(e.currentTarget)); reload(); };
+  el.querySelectorAll('[data-open]').forEach((b) => { b.onclick = () => openRecord(b.dataset.open, reload); });
+}
+
+export async function openRecord(id, reload) {
+  const d = await run(null, () => api('rows.detail', { id }));
+  if (!d) return;
+  const { row: r, kpi } = d;
+  const canEdit = has('maker') && r.makerId === state.user.id && EDITABLE.includes(r.status);
+  const canCheck = has('checker') && r.checkerId === state.user.id && r.status === 'SUBMITTED';
+  const canFinal = has('superadmin') && r.status === 'PENDING_ADMIN';
+  const canReopen = has('superadmin') && r.status === 'APPROVED';
+
+  const field = () => {
+    if (kpi.formula) return html`${kpi.inputs.map((i) => html`<label>${i.label}<input name="in_${i.key}" inputmode="decimal" value="${r.inputs[i.key] ?? ''}"></label>`)}
+      <div class="wide note">Calculated as: ${kpi.formula}. Result: <b>${show(r.value)} ${kpi.unit}</b></div>`;
+    if (kpi.valueType === 'boolean') return select('value', `${kpi.name}?`, [['Yes', 'Yes'], ['No', 'No']], r.value, 'Select');
+    if (kpi.valueType === 'text') return html`<label class="wide">Details<textarea name="value" rows="4">${r.value}</textarea></label>`;
+    return html`<label>Value (${kpi.unit})<input name="value" inputmode="decimal" value="${r.value ?? ''}"></label>`;
+  };
+
+  const panel = openDrawer(html`
+    <h2>${r.kpiCode} — ${r.kpiName}</h2>
+    <p>${statusPill(r)}</p>
+    <p class="note">${r.plantName} · ${r.periodLabel} · Due ${r.dueDate} · Target ${show(r.target)} ${kpi.unit}<br>Maker: ${r.makerName} · Checker: ${r.checkerName}${kpi.description ? html`<br>${kpi.description}` : ''}</p>
+    ${r.returnRemarks ? html`<div class="errors"><b>Returned for correction:</b> ${r.returnRemarks}</div>` : ''}
+    ${canEdit ? html`<form class="form" id="entry">${field()}<label class="wide">Remarks<textarea name="remarks" rows="2">${r.remarks}</textarea></label></form>`
+      : html`<p style="font-size:22px;margin:6px 0"><b>${show(r.value)}</b> ${r.value === null ? '' : kpi.unit}</p>
+        ${Object.entries(r.inputs || {}).map(([k, v]) => html`<div class="note">${kpi.inputs.find((i) => i.key === k)?.label || k}: ${show(v)}</div>`)}
+        ${r.remarks ? html`<p>Maker remarks: ${r.remarks}</p>` : ''}`}
+    <h2 style="margin-top:18px">Supporting documents ${kpi.evidenceRequired ? '(required)' : ''}</h2>
+    ${table(['File', 'Size', ''], d.documents.map((doc) => [doc.current ? doc.name : `${doc.name} (earlier version)`, `${Math.ceil(doc.size / 1024)} KB`, html`<button class="btn alt sm" data-get="${doc.id}">Download</button> ${canEdit && doc.current ? html`<button class="btn alt sm" data-remove="${doc.id}">Remove</button>` : ''}`]), 'No documents attached.')}
+    ${canEdit ? html`<input type="file" id="file" accept=".pdf,.png,.jpg,.jpeg,.xlsx,.docx,.csv">
+      <div class="actions"><button class="btn alt" data-do="save">Save draft</button><button class="btn" data-do="submit">Submit to Checker</button></div>
+      <p class="note">After you submit, the entry is locked. You can edit it again only if it is returned.</p>` : ''}
+    ${canCheck || canFinal ? html`<div class="form"><label class="wide">Remarks (required to return)<textarea id="remarks" rows="3"></textarea></label></div>
+      <div class="actions"><button class="btn ok" data-do="approve">${canFinal ? 'Give final approval' : 'Approve'}</button><button class="btn danger" data-do="return">Return for correction</button></div>` : ''}
+    ${canReopen ? html`<div class="form"><label class="wide">Reason for correction<textarea id="remarks" rows="2"></textarea></label></div>
+      <div class="actions"><button class="btn danger" data-do="reopen">Reopen for correction</button></div>
+      <p class="note">The approved version is kept. The correction goes through Maker, Checker and Super Admin again.</p>` : ''}
+    <h2 style="margin-top:20px">Approval history</h2>
+    ${table(['When', 'Who', 'Action', 'Remarks'], d.history.map((h) => [new Date(h.timestamp).toLocaleString('en-IN'), h.userName, h.action.replace('-', ' '), h.remarks]), 'Not submitted yet.')}
+    <h2 style="margin-top:20px">Submitted versions</h2>
+    ${table(['Version', 'Value', 'Submitted by', 'When'], d.versions.map((v) => [v.version, show(v.value), v.submittedByName, new Date(v.submittedAt).toLocaleString('en-IN')]), 'None yet.')}`);
+
+  let rev = r.rev;
+  const values = () => {
+    const raw = formData($('#entry', panel));
+    const inputs = Object.fromEntries(Object.entries(raw).filter(([k]) => k.startsWith('in_')).map(([k, v]) => [k.slice(3), v]));
+    return { id, rev, value: raw.value, inputs, remarks: raw.remarks };
+  };
+  const done = () => { closeDrawer(); reload(); };
+  const actions = {
+    save: async () => { await api('entry.save', values()); await openRecord(id, reload); reload(); },
+    submit: async () => { rev = (await api('entry.save', values())).rev; await api('entry.submit', { id, rev }); done(); },
+    approve: async () => { await api(canFinal ? 'final.decide' : 'check.decide', { id, rev, decision: 'approve', remarks: $('#remarks', panel).value }); done(); },
+    return: async () => { await api(canFinal ? 'final.decide' : 'check.decide', { id, rev, decision: 'return', remarks: $('#remarks', panel).value }); done(); },
+    reopen: async () => { await api('final.reopen', { id, remarks: $('#remarks', panel).value }); done(); },
+  };
+  const message = { save: 'Draft saved.', submit: 'Submitted to Checker.', approve: 'Approved.', return: 'Returned for correction.', reopen: 'Reopened.' };
+  panel.querySelectorAll('[data-do]').forEach((b) => { b.onclick = () => run(b, actions[b.dataset.do], message[b.dataset.do]); });
+  panel.querySelectorAll('[data-get]').forEach((b) => { b.onclick = () => run(b, async () => download(await api('doc.download', { documentId: b.dataset.get }))); });
+  panel.querySelectorAll('[data-remove]').forEach((b) => { b.onclick = () => run(b, async () => { await api('doc.remove', { id, documentId: b.dataset.remove }); await openRecord(id, reload); }); });
+  const file = $('#file', panel);
+  if (file) file.onchange = () => run(null, async () => {
+    const chosen = file.files[0];
+    if (!chosen) return;
+    if (chosen.size > state.system.maxFileMB * 1024 * 1024) { toast(`Files must be ${state.system.maxFileMB} MB or smaller.`, true); return; }
+    await api('entry.save', values()); // keep typed figures while attaching
+    await api('doc.upload', { id, name: chosen.name, base64: await readBase64(chosen) });
+    toast('Document attached.');
+    await openRecord(id, reload);
+  });
+}

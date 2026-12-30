@@ -1,0 +1,66 @@
+'use strict';
+// Starter KPI library. Targets are left blank on purpose: they are a business decision.
+// BRSR references point to the SEBI BRSR section/principle and must be verified against the current format.
+const P = (n) => `Section C, Principle ${n}`;
+// [code, name, category, subcategory, unit, options]
+const n = { valueType: 'number' }, low = { direction: 'lower' }, last = { aggregation: 'last' }, yn = { valueType: 'boolean', unit: 'Yes/No' }, txt = { valueType: 'text', unit: 'Text' };
+const pct = (a, al, b, bl) => ({ valueType: 'percent', formula: `${a} / ${b} * 100`, inputs: [{ key: a, label: al }, { key: b, label: bl }] });
+const rate = (a, al) => ({ formula: `${a} * 1000000 / man_hours`, inputs: [{ key: a, label: al }, { key: 'man_hours', label: 'Man-hours worked' }], direction: 'lower' });
+const K = [
+  ['ENV-001', 'Total energy consumption', 'E', 'Energy', 'GJ', P(6), low],
+  ['ENV-002', 'Renewable energy consumption', 'E', 'Energy', 'GJ', P(6), n],
+  ['ENV-003', 'Electricity consumption', 'E', 'Energy', 'kWh', P(6), low],
+  ['ENV-004', 'Fuel consumption', 'E', 'Energy', 'GJ', P(6), low],
+  ['ENV-005', 'Scope 1 GHG emissions', 'E', 'Emissions', 'tCO2e', P(6), low],
+  ['ENV-006', 'Scope 2 GHG emissions', 'E', 'Emissions', 'tCO2e', P(6), low],
+  ['ENV-007', 'Scope 3 emissions', 'E', 'Emissions', 'tCO2e', P(6), low],
+  ['ENV-008', 'Carbon footprint', 'E', 'Emissions', 'tCO2e', P(6), low],
+  ['ENV-009', 'Water consumption', 'E', 'Water', 'kL', P(6), low],
+  ['ENV-010', 'Water recycled and reused', 'E', 'Water', 'kL', P(6), n],
+  ['ENV-011', 'Wastewater discharge', 'E', 'Water', 'kL', P(6), low],
+  ['ENV-012', 'Hazardous waste generated', 'E', 'Waste', 'MT', P(6), low],
+  ['ENV-013', 'Non-hazardous waste generated', 'E', 'Waste', 'MT', P(6), low],
+  ['ENV-014', 'Waste recycling percentage', 'E', 'Waste', '%', P(6), pct('recycled', 'Waste recycled (MT)', 'generated', 'Waste generated (MT)')],
+  ['ENV-015', 'Air emissions (PM, SOx, NOx)', 'E', 'Air', 'MT', P(6), low],
+  ['ENV-016', 'Pollution control compliance', 'E', 'Compliance', '', P(6), yn],
+  ['ENV-017', 'Biodiversity initiatives', 'E', 'Biodiversity', 'Count', P(6), n],
+  ['ENV-018', 'Environmental incidents', 'E', 'Compliance', 'Count', P(6), low],
+  ['ENV-019', 'Environmental compliance', 'E', 'Compliance', '', P(6), yn],
+  ['SOC-001', 'Total employee strength', 'S', 'Workforce', 'Headcount', 'Section A', last],
+  ['SOC-002', 'Permanent employees', 'S', 'Workforce', 'Headcount', 'Section A', last],
+  ['SOC-003', 'Contractual employees', 'S', 'Workforce', 'Headcount', 'Section A', last],
+  ['SOC-004', 'Gender diversity (women)', 'S', 'Diversity', '%', P(3), pct('women', 'Women employees', 'total', 'Total employees')],
+  ['SOC-005', 'Employee turnover', 'S', 'Workforce', '%', P(3), { ...pct('exits', 'Exits in period', 'headcount', 'Average headcount'), direction: 'lower' }],
+  ['SOC-006', 'Employee training hours', 'S', 'Training', 'Hours', P(3), n],
+  ['SOC-007', 'Employee training coverage', 'S', 'Training', '%', P(3), pct('trained', 'Employees trained', 'total', 'Total employees')],
+  ['SOC-008', 'Health and safety training', 'S', 'Safety', 'Hours', P(3), n],
+  ['SOC-009', 'LTIFR', 'S', 'Safety', 'per million man-hours', P(3), rate('lti', 'Lost time injuries')],
+  ['SOC-010', 'TRIR', 'S', 'Safety', 'per million man-hours', P(3), rate('recordables', 'Recordable incidents')],
+  ['SOC-011', 'Fatalities', 'S', 'Safety', 'Count', P(3), low],
+  ['SOC-012', 'Near-miss reports', 'S', 'Safety', 'Count', P(3), n],
+  ['SOC-013', 'Occupational health initiatives', 'S', 'Health', 'Count', P(3), n],
+  ['SOC-014', 'Employee welfare', 'S', 'Welfare', '', P(3), txt],
+  ['SOC-015', 'Employee satisfaction score', 'S', 'Welfare', '%', P(3), { valueType: 'percent' }],
+  ['SOC-016', 'Community development initiatives', 'S', 'Community', 'Count', P(8), n],
+  ['SOC-017', 'CSR expenditure', 'S', 'Community', 'INR lakh', P(8), n],
+  ['SOC-018', 'Human rights compliance', 'S', 'Human rights', '', P(5), yn],
+  ['GOV-001', 'Statutory compliance', 'G', 'Compliance', '', P(1), yn],
+  ['GOV-002', 'Regulatory compliance', 'G', 'Compliance', '', P(1), yn],
+  ['GOV-003', 'Business ethics complaints', 'G', 'Ethics', 'Count', P(1), low],
+  ['GOV-004', 'Anti-bribery and corruption policy in force', 'G', 'Ethics', '', P(1), yn],
+  ['GOV-005', 'Code of conduct acknowledgement', 'G', 'Ethics', '%', P(1), { valueType: 'percent' }],
+  ['GOV-006', 'Whistleblower mechanism operational', 'G', 'Ethics', '', P(1), yn],
+  ['GOV-007', 'Risk management review', 'G', 'Risk', '', 'Section B', yn],
+  ['GOV-008', 'Internal audits completed', 'G', 'Audit', 'Count', '', n],
+  ['GOV-009', 'External audits completed', 'G', 'Audit', 'Count', '', n],
+  ['GOV-010', 'Data privacy and security breaches', 'G', 'Information security', 'Count', P(9), low],
+  ['GOV-011', 'Board and management ESG oversight', 'G', 'Oversight', '', 'Section B', txt],
+  ['GOV-012', 'Suppliers assessed on ESG', 'G', 'Supply chain', '%', P(2), pct('assessed', 'Suppliers assessed', 'suppliers', 'Total key suppliers')],
+  ['GOV-013', 'Grievances unresolved', 'G', 'Grievance', 'Count', 'Section A', low],
+  ['GOV-014', 'Governance training hours', 'G', 'Training', 'Hours', P(1), n],
+  ['GOV-015', 'Compliance violations', 'G', 'Compliance', 'Count', P(1), low],
+];
+module.exports = K.map(([code, name, category, subcategory, unit, brsrRef, o]) => ({
+  code, name, category, subcategory, unit: o.unit || unit, brsrRef, framework: brsrRef ? 'BRSR' : 'Custom',
+  valueType: 'number', direction: 'higher', frequency: 'monthly', description: '', mandatory: true, evidenceRequired: false, ...o,
+}));
