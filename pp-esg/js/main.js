@@ -53,11 +53,12 @@ let renderSeq = 0;
 async function render(refresh) {
   if (!state.user) return;
   if (refresh === true) { await refreshBootstrap(); shell(); }
-  const key = location.hash.slice(2) || 'dashboard';
+  // The screen is kept in history state, so the address never changes.
+  const key = history.state?.view || 'dashboard';
   const item = allowed().find(([k]) => k === key) || NAV[0];
   const [id, title, , view] = item;
   $('#title').textContent = title;
-  document.querySelectorAll('aside a').forEach((a) => a.classList.toggle('on', a.hash === `#/${id}`));
+  document.querySelectorAll('aside a').forEach((a) => a.classList.toggle('on', a.dataset.view === id));
   $('aside').classList.remove('open');
   const seq = ++renderSeq;
   const holder = document.createElement('div');
@@ -69,7 +70,7 @@ async function render(refresh) {
 function shell() {
   app.innerHTML = String(html`<div class="shell"><aside>
       <div class="co">${state.company.logo ? html`<img src="${state.company.logo}" alt="Company logo">` : ''}${state.company.name}</div>
-      ${allowed().map(([k, label]) => html`<a href="#/${k}">${label}</a>`)}
+      ${allowed().map(([k, label]) => html`<a href="./" data-view="${k}">${label}</a>`)}
       <div class="who">${state.user.name}<br><button class="link" id="logout">Logout</button></div></aside>
     <main><div class="top"><div><button class="btn alt sm menu" aria-label="Menu">☰ Menu</button> <h1 id="title"></h1></div>
       <span id="clmsStatus" class="pill" style="display:none;margin-left:auto"></span>
@@ -82,7 +83,16 @@ function shell() {
   if (set) set.onchange = () => { state.demo = !!set.value; state.filters = {}; shell(); render(); };
 }
 
-window.addEventListener('hashchange', () => { closeDrawer(); render(); });
+// Drop any old "#/..." part left in a bookmark.
+if (location.hash) history.replaceState(history.state, '', location.pathname);
+document.addEventListener('click', (e) => {
+  const link = e.target.closest('[data-view]');
+  if (!link) return;
+  e.preventDefault();
+  if (history.state?.view !== link.dataset.view) history.pushState({ view: link.dataset.view }, '', location.pathname);
+  closeDrawer(); render();
+});
+window.addEventListener('popstate', () => { closeDrawer(); render(); });
 
 // Sign out after 30 idle minutes.
 let idle;
@@ -91,7 +101,7 @@ const touch = () => { clearTimeout(idle); idle = setTimeout(() => { if (state.us
 
 backend.init(async (user) => {
   closeDrawer();
-  if (!user) { state.user = null; state.filters = {}; state.demo = false; return loginView(); }
+  if (!user) { history.replaceState(null, '', location.pathname); state.user = null; state.filters = {}; state.demo = false; return loginView(); }
   const ok = await run(null, async () => {
     await backend.api('session.start');
     await refreshBootstrap();
