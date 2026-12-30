@@ -2,6 +2,9 @@
 import { api, signOut } from '../backend.js';
 import { html, state, $, has, run, table, formData, input, select, download, readBase64, toast, liveOrDemo, yearOptions, monthOptions, fiscalYear } from '../ui.js';
 
+// Kept in memory only, so it can be shown once after the demo data is added.
+let demoPassword = '';
+
 const IMPORTS = { users: 'User master', kpis: 'KPI master', assignments: 'KPI assignment', data: 'KPI data' };
 
 export async function bulkView(el, reload) {
@@ -81,8 +84,9 @@ export async function settingsView(el, reload) {
         <form class="form" id="period">${input('name', 'Name', '', 'required')}${input('start', 'Start month', '', 'type="month" required')}${input('end', 'End month', '', 'type="month" required')}<div class="actions"><button class="btn alt">Add period</button></div></form></div>
     </div>
     <div class="card"><h2>Demonstration data</h2>
-      ${state.demoExists ? html`<p>Demo data is present. Use the "Data" switch at the top to view it. It never mixes with live data.</p>` : html`<p class="note">Creates 3 DEMO plants, demo users, 10 KPIs and four months of entries. No email is sent to demo users.</p>
-      <form class="form" id="demo">${input('password', 'Password for demo logins (8+ characters)', '', 'type="password" minlength="8" required autocomplete="new-password"')}<div class="actions"><button class="btn alt">Generate demo data</button></div></form>`}</div>
+      ${state.demoExists ? html`<p>Demo data is present. Use the "Data" switch at the top to view it. It never mixes with live data.</p>` : html`<p class="note">Creates 3 DEMO plants, demo users, 10 KPIs and four months of entries. No email is sent to demo users. It can take a few minutes.</p>
+      <div class="actions"><button type="button" class="btn alt" id="addDemo">Add demo data</button></div>`}
+      ${demoPassword ? html`<p>Demo logins: maker-pun@demo.example.com, checker-pun@demo.example.com, mgmt@demo.example.com, plantadmin@demo.example.com<br>Password for all of them: <code>${demoPassword}</code><br><span class="note">Note it now. It is not saved and disappears when you refresh the page.</span></p>` : ''}</div>
     <div class="card" style="border-color:#f0b4ae"><h2>Start Fresh</h2>
       <div class="two"><form class="form" id="resetDemo"><div class="wide"><b>Option 1: Clear demo data</b><div class="note">Genuine users, plants, KPIs, settings and branding are kept.</div></div>
         <label class="wide checks"><span><input type="checkbox" name="assignments" data-bool checked>Also remove demo assignments</span></label>
@@ -106,7 +110,16 @@ export async function settingsView(el, reload) {
   }, 'Company settings saved.');
   submit('#system', (v) => api('system.save', v), 'Settings saved.');
   submit('#period', (v) => api('periods.save', v), 'Period added.');
-  submit('#demo', (v) => api('demo.generate', v), 'Demo data created. Logins: maker-pun@demo.example.com, checker-pun@demo.example.com, mgmt@demo.example.com');
+  const addDemo = $('#addDemo', el);
+  if (addDemo) addDemo.onclick = async () => {
+    const password = `Demo-${[...crypto.getRandomValues(new Uint32Array(3))].map((n) => n.toString(36)).join('').slice(0, 12)}`;
+    addDemo.textContent = 'Adding demo data…';
+    if (await run(addDemo, () => api('demo.generate', { password }), 'Demo data added.')) {
+      demoPassword = password;
+      state.demo = true;
+      reload(true);
+    } else addDemo.textContent = 'Add demo data';
+  };
   let backupId = '';
   $('#backup', el).onclick = (e) => run(e.target, async () => {
     const b = await api('backup.create');
