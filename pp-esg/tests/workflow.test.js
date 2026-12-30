@@ -217,3 +217,55 @@ test('demo data, Start Fresh safeguards, backup and restore', async () => {
   assert.equal((await deps.store.query('plants')).length, 2);
   assert.equal((await deps.store.query('esg_submissions')).length, 1);
 });
+
+test('bulk delete removes entries fully; users with open work are protected; only Super Admin', async () => {
+  const w = await world();
+  const subs = () => w.deps.store.query('esg_submissions');
+  await assert.rejects(w.call(w.maker, 'entries.delete', { ids: [w.id], confirm: 'DELETE' }));
+  await assert.rejects(w.sa('entries.delete', { ids: [w.id], confirm: 'yes' }), /DELETE/);
+  let out = await w.sa('users.delete', { ids: [w.maker, 'root'], confirm: 'DELETE' });
+  assert.equal(out.deleted, 0); assert.equal(out.failures.length, 2);
+  assert.equal((await w.sa('entries.delete', { ids: [w.id], confirm: 'DELETE' })).deleted, 1);
+  assert.equal((await subs()).length, 0);
+  assert.equal((await w.deps.store.query('esg_assignments')).length, 0);
+  out = await w.sa('users.delete', { ids: [w.maker], confirm: 'DELETE' });
+  assert.equal(out.deleted, 1);
+  assert.equal(await w.deps.store.get('users', w.maker), null);
+});
+
+test('past data upload is approved, replaces the same period and refuses unfinished months', async () => {
+  const w = await world();
+  const upload = async (rows) => {
+    const t = await w.sa('import.template', { type: 'history' });
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(Buffer.from(t.base64, 'base64'));
+    rows.forEach((r) => wb.worksheets[0].addRow(r));
+    const payload = { type: 'history', base64: Buffer.from(await wb.xlsx.writeBuffer()).toString('base64'), fileName: 'past.xlsx' };
+    return { preview: await w.sa('import.preview', payload), commit: () => w.sa('import.commit', payload) };
+  };
+  const bad = await upload([['P1', 'E1', '2026-12', 5], ['P1', 'E1', '2025-04', 'abc'], ['P1', 'E1', 'FY2026', 5]]);
+  assert.equal(bad.preview.errors.length, 3);
+  const good = await upload([['P1', 'E1', '2025-04', 80], ['P1', 'E1', '2026-11', 90], ['P2', 'E2', '2025-04', '', 'r=20; g=40']]);
+  assert.equal(good.preview.errors.length, 0, JSON.stringify(good.preview.errors));
+  assert.equal((await good.commit()).imported, 3);
+  const rows = await w.sa('rows.list', {});
+  assert.ok(rows.every((r) => r.status === 'APPROVED'));
+  assert.equal(rows.find((r) => r.id === w.id).value, 90);
+  assert.equal((await (await upload([['P1', 'E1', '2025-04', 70]])).commit()).imported, 1);
+  assert.equal((await w.sa('rows.list', {})).find((r) => r.periodKey === '2025-04' && r.kpiCode === 'E1').value, 70);
+  await assert.rejects(w.sa('final.reopen', { id: `${w.P1}_${w.kpi}_2025-04`, remarks: 'x' }), /Past data upload/);
+});
+
+test('an unsent password email is reported, not shown as sent', async () => {
+  const w = await world();
+  await w.sa('users.reset', { id: w.maker });
+  w.deps.config.emailMode = 'off';
+  w.deps.now = () => new Date('2026-12-30T13:00:00Z');
+  await rejects(w.sa('users.reset', { id: w.maker }), /NOT sent.*switched off/);
+  await rejects(w.call(w.maker, 'password.forgot', { email: 'maker1@co.com' }), /switched off/);
+  const saved = await w.sa('users.save', { employeeId: 'N1', name: 'New', email: 'new@co.com', roles: ['maker'], plantIds: [w.P1] });
+  assert.match(saved.warning, /NOT sent/);
+  w.deps.config.emailMode = 'live';
+  w.deps.mailer.send = async () => { throw new Error('bad password'); };
+  await rejects(w.sa('users.reset', { id: w.checker }), /Gmail did not accept/);
+});

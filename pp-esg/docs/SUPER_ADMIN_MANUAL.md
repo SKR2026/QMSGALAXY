@@ -32,3 +32,10 @@ Sign in again first (needed within 5 minutes).
 - **Clear demo data**: type `CLEAR DEMO DATA`.
 - **Complete reset**: take the backup, tick what else to remove, type `RESET ALL DATA`. Audit logs and Super Admins remain.
   The backup does not contain evidence files; see DEPLOYMENT.md §6.
+
+## Deleting entries and users
+- *All Submissions*: tick entries → **Delete selected** → type `DELETE`. Removes the entry, its assignment, history and documents. The audit trail keeps the figures.
+- *User Management*: **Delete** or **Delete selected**. A user who is still Maker or Checker on open entries cannot be deleted.
+
+## Bulk upload of past data
+*Bulk Upload → Past data*: for periods already ended. Saved as finally approved without Maker/Checker review; replaces the existing figure for the same plant, KPI and period.

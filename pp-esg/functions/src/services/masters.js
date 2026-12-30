@@ -57,6 +57,10 @@ function checkUserScope(actor, target) {
   if (!target.plantIds.length || target.plantIds.some((p) => !actor.plantIds.includes(p))) throw u.denied('That user is outside your plants.');
 }
 
+const notSent = (status) => (status === 'suppressed'
+  ? 'Email sending is switched off (EMAIL_MODE=off).'
+  : 'Gmail did not accept it. Check GMAIL_USER and the App Password.');
+
 async function sendSetPassword(ctx, user, kind) {
   const link = await ctx.auth.resetLink(user.email);
   const map = {
@@ -64,7 +68,7 @@ async function sendSetPassword(ctx, user, kind) {
     reset: ['Password reset', 'A password reset was requested for your account.', 'Set a new password. Ignore this mail if you did not ask for it.'],
   };
   const [subject, intro, action] = map[kind];
-  await notify(ctx, { eventKey: `${kind}:${user.id}:${ctx.now().toISOString().slice(0, 16)}`, user, subject, intro, action, link, button: 'Set password', secret: true,
+  return notify(ctx, { eventKey: `${kind}:${user.id}:${ctx.now().toISOString().slice(0, 16)}`, user, subject, intro, action, link, button: 'Set password', secret: true,
     rows: [['Login email', user.email], ['Application', ctx.config.appUrl]] });
 }
 
@@ -99,11 +103,12 @@ async function saveUser(ctx, d) {
   const record = { ...user, createdAt: existing?.createdAt || ctx.now().toISOString() };
   await ctx.store.set(COL.users, id, record);
   await c.audit(ctx, existing ? 'USER_UPDATE' : 'USER_CREATE', { recordId: id, previous: existing, next: record });
-  if (!existing && !user.isDemo && user.active) await sendSetPassword(ctx, { ...record, id }, 'created');
+  let mailStatus;
+  if (!existing && !user.isDemo && user.active) mailStatus = await sendSetPassword(ctx, { ...record, id }, 'created');
   if (existing && !existing.active && user.active) {
     await notify(ctx, { eventKey: `activated:${id}:${ctx.now().toISOString()}`, user: { ...record, id }, subject: 'Your account is active', intro: 'Your ESG account has been activated.', action: 'Sign in to continue.' });
   }
-  let warning;
+  let warning = mailStatus && mailStatus !== 'sent' ? `User saved, but the set-password email was NOT sent. ${notSent(mailStatus)}` : undefined;
   if (existing && existing.active && !user.active) {
     const open = (await ctx.store.query(COL.submissions)).filter((s) => (s.makerId === id || s.checkerId === id) && s.status !== STATUS.APPROVED);
     if (open.length) warning = `${open.length} open KPI assignment(s) still point to this user. Reassign them under KPI Assignment.`;
@@ -123,7 +128,8 @@ async function adminPasswordReset(ctx, { id }) {
   if (!user) throw u.notFound('User not found.');
   checkUserScope(ctx.user, user);
   if (user.isDemo) throw u.bad('Demo accounts do not receive email.');
-  await sendSetPassword(ctx, user, 'reset');
+  const status = await sendSetPassword(ctx, user, 'reset');
+  if (status !== 'sent') throw u.conflict(`Email NOT sent. ${notSent(status)}`);
   await c.audit(ctx, 'PASSWORD_RESET_SENT', { recordId: id });
   return { ok: true };
 }
@@ -131,6 +137,8 @@ async function adminPasswordReset(ctx, { id }) {
 // Public endpoint. Always answers the same way so it cannot be used to discover accounts.
 async function forgotPassword(ctx, d) {
   const address = u.email(d.email);
+  // Same answer for every address, so this does not reveal which accounts exist.
+  if (ctx.config.emailMode === 'off') throw u.conflict('Email sending is switched off. Please ask your administrator.');
   const [user] = await ctx.store.query(COL.users, { email: address });
   if (user && user.active && !user.isDemo) {
     const recent = (await ctx.store.query(COL.notifications, { userId: user.id }))
