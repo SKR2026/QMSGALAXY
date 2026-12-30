@@ -107,3 +107,8 @@ The web files live on your website; the backend lives in the separate ESG Fireba
 Never run a Firebase Hosting deploy from this repository against the project that serves your main website: it would replace that site.
 The GitHub workflow deploys everything to the ESG project only; it does not update the copy on your website, so copy changed web files again after updates.
 The security headers in `firebase.json` do not apply on your own host (`index.html` carries a content security policy).
+
+## 8. CLMS licensing
+In CLMS: Applications → Register, Unique Application ID `esg-management`, URL `https://www.qmsgalaxy.com`,
+policy Read-only or Full lock, then set Migration stage to Live. The connection is `public/js/clms.js`.
+Enforcement is in the browser only; if CLMS cannot be reached and nothing is cached, the app keeps working.

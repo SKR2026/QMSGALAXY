@@ -72,6 +72,7 @@ function shell() {
       ${allowed().map(([k, label]) => html`<a href="#/${k}">${label}</a>`)}
       <div class="who">${state.user.name}<br><button class="link" id="logout">Logout</button></div></aside>
     <main><div class="top"><div><button class="btn alt sm menu" aria-label="Menu">☰ Menu</button> <h1 id="title"></h1></div>
+      <span id="clmsStatus" class="pill" style="display:none;margin-left:auto"></span>
       ${state.demoExists && !state.user.isDemo ? html`<label class="note">Data <select id="dataset" style="width:auto"><option value="">Live</option><option value="1" ${state.demo ? 'selected' : ''}>Demo</option></select></label>` : ''}</div>
       ${state.demo ? html`<div class="demo-banner">DEMO DATA — for demonstration only. Not real company figures.</div>` : ''}
       <div id="view"></div></main></div>`);

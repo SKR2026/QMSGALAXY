@@ -36,7 +36,7 @@ export async function reportsView(el) {
   const types = [['plant', 'Plant-wise ESG'], ['consolidated', 'Consolidated ESG'], ['environment', 'Environment'], ['social', 'Social'], ['governance', 'Governance'], ['kpi', 'KPI-wise'],
     ['monthly', 'Monthly'], ['quarterly', 'Quarterly'], ['annual', 'Annual'], ['assignments', 'User-wise assignment'], ['pending', 'Pending submissions'], ['approval', 'Approval status']]
     .filter(([k]) => has('superadmin', 'management', 'plantadmin') || !['assignments', 'pending'].includes(k));
-  el.innerHTML = String(html`<div class="card"><form class="form">
+  el.innerHTML = String(html`<div class="card"><form class="form" id="reportForm">
     ${select('type', 'Report', types, 'consolidated')}${select('year', 'Reporting year', yearOptions(), fiscalYear())}
     ${select('plantId', 'Plant', liveOrDemo(state.plants).map((p) => [p.id, p.name]), '', 'All plants')}
     ${select('month', 'Month', monthOptions(), '', 'All')}${select('quarter', 'Quarter', [1, 2, 3, 4].map((q) => [q, `Q${q}`]), '', 'All')}

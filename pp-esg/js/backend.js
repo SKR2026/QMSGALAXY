@@ -1,6 +1,8 @@
 // The only file that talks to Firebase.
 // Configuration: firebase-config.json next to index.html if present (needed on your own website
 // or in a subfolder); otherwise Firebase Hosting's reserved URL when served from the root.
+import { assertLicensed } from './clms.js';
+
 let auth, callable;
 
 async function readConfig(url) {
@@ -24,6 +26,7 @@ export async function init(onUser) {
 export const signIn = (email, password) => auth.signInWithEmailAndPassword(email, password);
 export const signOut = () => auth.signOut();
 export async function api(action, data = {}) {
+  assertLicensed(action);
   return (await callable({ action, data })).data;
 }
 export function errorText(e) {
