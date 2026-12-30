@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Gift Management System v1.0.0</title>
+<title>Gift Management System v1.0.1</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
@@ -423,7 +423,7 @@ body:has(#appPanel:not(.hidden)) main.wrap{max-width:none;margin:0 0 0 var(--sid
 </style>
 <style id="gm-login-size-version">
 /* Login window: version label, and 75% size on desktop */
-#loginOverlay .kpi-right-inner::after{content:"Version 1.0.0";display:block;margin-top:12px;text-align:center;font-size:12px;color:#5f7890;}
+#loginOverlay .kpi-right-inner::after{content:"Version 1.0.1";display:block;margin-top:12px;text-align:center;font-size:12px;color:#5f7890;}
 @media(min-width:901px){
   #loginOverlay .login-window{zoom:.75;}
 }
@@ -1586,6 +1586,66 @@ async function showLastGift(input){
   if(emailKey(input.value)===key)note.textContent=text; // ignore if the email changed meanwhile
 }
 
+/* ═══ REPEAT GIFT RULE (one guest, one gift per period) ═══ */
+// Setting "guestRepeatPeriod": "year" (calendar year, default), a number of months, or "0" (no restriction).
+const REPEAT_PERIODS=[["0","No restriction"],["1","1 month"],["3","3 months"],["6","6 months"],["9","9 months"],["12","12 months"],["18","18 months"],["24","24 months"],["36","36 months"],["year","Once per calendar year"]];
+const REPEAT_STATUSES=["pending_plant_review","pending_top_management","approved","partially_approved","distributed"];
+const repeatPeriod=()=>String(SETTINGS.guestRepeatPeriod??"year");
+const repeatPeriodText=p=>p==="year"?"calendar year":p+(p==="1"?" month":" months");
+const nameKey=n=>String(n||"").trim().replace(/\s+/g," ").toLowerCase();
+const isoDay=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+
+// Same email = same guest. The name is compared only when either record has no email.
+function sameGuest(a,b){
+  const ea=emailKey(a.guestEmail),eb=emailKey(b.guestEmail);
+  if(ea&&eb)return ea===eb;
+  return !!nameKey(a.guestName)&&nameKey(a.guestName)===nameKey(b.guestName);
+}
+
+function addMonths(day,months){
+  const [y,m,d]=day.split("-").map(Number);
+  const last=new Date(y,m-1+months+1,0).getDate(); // 31 Aug + 6 months = end of February
+  return isoDay(new Date(y,m-1+months,Math.min(d,last)));
+}
+
+function withinPeriod(a,b,period){
+  if(period==="year")return a.slice(0,4)===b.slice(0,4);
+  const [first,second]=a<b?[a,b]:[b,a];
+  return second<addMonths(first,Number(period));
+}
+
+function giftDay(x){
+  const created=x.createdAt?.toDate?isoDay(x.createdAt.toDate()):"";
+  return [x.actualDistributionDate,x.distributionDate,x.approvalDate,created].find(v=>/^\d{4}-\d{2}-\d{2}$/.test(v||""))||"";
+}
+
+// Returns a checker: call it for each new guest; it returns the reason for denial, or "".
+// Accepted guests are remembered, so a repeat inside the same submission is denied too.
+async function createRepeatChecker(){
+  try{ // latest value, in case the Super Admin changed it after this user logged in
+    const doc=await db.collection("settings").doc("appSettings").get();
+    if(doc.exists)SETTINGS={...SETTINGS,...doc.data()};
+  }catch(e){}
+  const period=repeatPeriod();
+  if(period==="0")return ()=>"";
+  // All requesters' records, not only the current user's
+  const col=db.collection("giftRequests");
+  const snaps=await Promise.all([col.where("guestEmail",">","").get(),col.where("guestName",">","").get()]);
+  const byId=new Map();
+  snaps.forEach(s=>s.forEach(d=>byId.set(d.id,d.data())));
+  const history=[...byId.values()].filter(x=>!x._isDummy&&REPEAT_STATUSES.includes(x.status));
+  return (guest,day)=>{
+    if(!emailKey(guest.guestEmail)&&!nameKey(guest.guestName))return "";
+    const when=day||isoDay(new Date());
+    const hit=history.find(x=>sameGuest(guest,x)&&giftDay(x)&&withinPeriod(when,giftDay(x),period));
+    if(!hit){history.push({guestName:guest.guestName,guestEmail:guest.guestEmail,distributionDate:when,status:"pending_plant_review",giftName:guest.giftName,_new:true});return "";}
+    const who=guest.guestName||guest.guestEmail;
+    if(hit._new)return `${who} appears more than once in this submission.`;
+    const on=new Date(giftDay(hit)+"T00:00:00").toLocaleDateString("en-IN",{day:"2-digit",month:"short",year:"numeric"});
+    return `${who} already has a gift request dated ${on} (${hit.giftName||"gift"}, ${String(hit.status).replace(/_/g," ")}). Only one gift per guest ${period==="year"?"per calendar year":"in "+repeatPeriodText(period)} is allowed.`;
+  };
+}
+
 /* ═══════════════════════════════════════════════
    NEW REQUEST FORM
 ═══════════════════════════════════════════════ */
@@ -1683,25 +1743,11 @@ function renderNewRequestForm(){
       // Collect guest rows
       const guestRows=getGuestRows();
 
-      // ── Dup check for each guest ──────────────────────────────────────
-      if(guestRows.length>0&&distYear){
-        const dupSnap=await db.collection("giftRequests").where("requestedBy","==",currentUser.uid).get();
-        const activeStatuses=new Set(["approved","partially_approved","distributed","pending_plant_review","pending_top_management"]);
-        for(const g of guestRows){
-          if(!g.guestName&&!g.guestEmail) continue;
-          const dup=dupSnap.docs.find(d=>{
-            const x=d.data();
-            if(!x.distributionDate||!x.distributionDate.startsWith(distYear))return false;
-            if(!activeStatuses.has(x.status))return false;
-            if(g.guestEmail&&x.guestEmail&&x.guestEmail.toLowerCase()===g.guestEmail.toLowerCase())return true;
-            if(!g.guestEmail&&g.guestName&&x.guestName&&x.guestName.toLowerCase()===g.guestName.toLowerCase())return true;
-            return false;
-          });
-          if(dup){
-            const dx=dup.data();
-            throw new Error(`${g.guestName||g.guestEmail} already has a gift request in ${distYear} (${dx.giftName} — ${(dx.status||"").replace(/_/g," ")}). Only one gift per recipient per year is allowed.`);
-          }
-        }
+      // ── Repeat gift check for each guest ─────────────────────────────
+      if(guestRows.length>0){
+        const check=await createRepeatChecker();
+        const denied=guestRows.map(g=>check({...g,giftName:$("giftName").value.trim()},distDate)).filter(Boolean);
+        if(denied.length)throw new Error("Request denied. "+denied.join(" "));
       }
       // ─────────────────────────────────────────────────────────────────
 
@@ -2760,9 +2806,29 @@ function updateBulkProgress(done,total,failed){
 }
 
 async function submitBulk(){
-  const valid=bulkParsed.filter(r=>r._valid);
+  let valid=bulkParsed.filter(r=>r._valid);
   if(!valid.length)return;
   $("bulkSubmitBtn").disabled=true;
+  const denied=[];
+  try{
+    const check=await createRepeatChecker();
+    valid=valid.filter(r=>{
+      const reason=check(r,r.requiredByDate);
+      if(reason)denied.push(`Row ${r._rowNum}: ${reason}`);
+      return !reason;
+    });
+  }catch(e){
+    $("bulkSubmitBtn").disabled=false;
+    message("Could not check gift history, nothing was submitted: "+e.message,"error");return;
+  }
+  const deniedHtml=denied.length?`<div class="notice error" style="margin-top:10px"><strong>${denied.length} row${denied.length!==1?"s":""} denied as repeat gift:</strong><br>${denied.map(esc).join("<br>")}</div>`:"";
+  if(!valid.length){
+    $("bulkProgress").style.display="block";
+    $("bulkProgress").innerHTML=deniedHtml;
+    $("bulkActions").style.display="none";$("bulkSubmitBtn").disabled=false;
+    bulkParsed=[];$("bulkPreview").innerHTML="";if($("xlsxFile"))$("xlsxFile").value="";
+    return;
+  }
   $("bulkProgress").style.display="block";
   $("bulkProgress").innerHTML=`
     <div style="margin:8px 0">
@@ -2814,6 +2880,7 @@ async function submitBulk(){
   }else{
     $("bulkProgress").innerHTML=`<div class="notice ${realDone>0?"":"error"}" style="display:flex;align-items:center;gap:8px"><span style="font-size:18px">${realDone>0?"⚠":"❌"}</span><span>${realDone>0?"<strong>"+realDone+" submitted.</strong> ":""}<span style="color:var(--danger)">${failed} batch${failed!==1?"es":""} failed — check your connection and try again.</span></span></div>`;
   }
+  $("bulkProgress").insertAdjacentHTML("beforeend",deniedHtml);
   // Requester notifies the approver manually with the "Notify Approver" button (one consolidated email for the whole upload)
   if(realDone>0){
     const occasions=[...new Set(valid.map(r=>r.occasion).filter(Boolean))].join(", ")||"Bulk Upload";
@@ -3418,6 +3485,15 @@ async function renderSettingsSection(){
             "When OFF, only Super Admin can create user accounts. The Register tab is hidden on the login screen.")}
       ${tog("requireGuestForRequest","👤 Require Guest Info on Gift Requests",
             "When ON, Guest Name and Organisation become mandatory fields on the New Request form.")}
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 0;border-bottom:1px solid var(--border)">
+        <div>
+          <div style="font-weight:600;font-size:14px">🔁 Repeat Gift Gap per Guest</div>
+          <div style="font-size:12px;color:var(--muted);margin-top:2px">A new request for the same guest within this period is denied automatically. Applies to all requesters, including bulk upload.</div>
+        </div>
+        <select id="set_guestRepeatPeriod" style="width:220px" onchange="saveSetting('guestRepeatPeriod',this.value)">
+          ${REPEAT_PERIODS.map(([v,l])=>`<option value="${v}"${v===repeatPeriod()?" selected":""}>${l}</option>`).join("")}
+        </select>
+      </div>
     </div>`;
 }
 
