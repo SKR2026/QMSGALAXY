@@ -23,6 +23,8 @@ const NONE_EXPECTED = /incident|fatal|violation|breach|complaint|corrupt|discrim
 
 function baseFor(k, n) {
   const code = k.code;
+  // The original demo KPIs already have entries around their target: the history must be on the same scale.
+  if (k.existing && typeof k.target === 'number') return k.target || 0.3;
   if (code in BASE) return BASE[code];
   if (/^WF[CO]-/.test(code)) return (code[4] === 'E' ? 90 : 160) * (code[5] === 'P' ? 1 : 0.4) * (code[6] === 'M' ? 1 : 0.3);
   if (/^(HIR|TRN)-/.test(code)) return /F$/.test(code) ? 1 : 3;
@@ -39,7 +41,7 @@ function baseFor(k, n) {
 
 // Older years are a little worse, and months vary, so that trends have a visible shape.
 function figure(k, n, plantNo, month, yearsAgo) {
-  const base = baseFor(k, n) * (plantNo ? 0.72 : 1);
+  const base = baseFor(k, n) * (plantNo && !k.existing ? 0.72 : 1);
   const season = 1 + 0.09 * Math.sin((Number(month.slice(5)) + n) / 1.9);
   const drift = 1 + (k.direction === 'lower' ? 0.07 : -0.06) * yearsAgo;
   if (base < 1) return (Number(month.slice(5)) + n + plantNo) % 7 === 0 ? 1 : 0;
@@ -85,8 +87,8 @@ async function showcase(ctx, { people, fyStart, existing, firstWorkflowMonth }) 
       for (let month = start; month < (k.existing ? firstWorkflowMonth : thisMonth); month = periods.addMonths(month, 1)) {
         const p = periods.parsePeriod(month, fyStart);
         const { inputs, value } = entry(k, figure(k, n, plantNo, month, fy - p.fiscalYear));
-        const typical = baseFor(k, n) * (plantNo ? 0.72 : 1);
-        const target = ['number', 'percent'].includes(k.valueType) && typical >= 1 ? Math.round(typical * (k.direction === 'lower' ? 1.05 : 0.98)) : null;
+        const typical = baseFor(k, n) * (plantNo && !k.existing ? 0.72 : 1);
+        const target = k.existing ? k.target : ['number', 'percent'].includes(k.valueType) && typical >= 1 ? Math.round(typical * (k.direction === 'lower' ? 1.05 : 0.98)) : null;
         records.push({
           id: `${plant.id}_${k.id}_${month}`, plantId: plant.id, kpiId: k.id, category: k.category, makerId: maker.id, checkerId: checker.id,
           periodKey: p.key, periodType: p.type, periodLabel: p.label, periodStart: p.start, periodEnd: p.end, fiscalYear: p.fiscalYear,

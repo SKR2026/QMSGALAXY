@@ -29,11 +29,11 @@ export async function categoryRows(f, category) {
 }
 
 // Vertical bars, or a line for month-on-month.
-function bars(data, unit, { line = false, top = 0 } = {}) {
+function bars(data, unit, { line = false, top = 0, height = 135 } = {}) {
   let list = data.filter((d) => typeof d.value === 'number');
   if (top) list = [...list].sort((a, b) => b.value - a.value).slice(0, top);
   if (!list.length) return html`<div class="empty">No finally approved data yet.</div>`;
-  const W = 420, H = 135, T = 18, B = 20, max = Math.max(...list.map((d) => d.value), 0) * 1.1 || 1;
+  const W = 420, H = height, T = 16, B = 18, max = Math.max(...list.map((d) => d.value), 0) * 1.1 || 1;
   const slot = W / Math.max(list.length, 4), w = Math.min(slot * 0.6, 46);
   const x = (i) => slot * i + slot / 2, y = (v) => T + (1 - Math.max(v, 0) / max) * (H - T - B);
   return html`<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${unit}"><line x1="0" x2="${W}" y1="${H - B}" y2="${H - B}" stroke="#cbd2de"/>
@@ -100,10 +100,10 @@ function groupCards(rows, kpis, factors) {
 
 // Monthly actual as bars (coloured by standing) with the target as a dashed line.
 function monthlyChart(k) {
-  const W = 420, H = 135, L = 6, T = 20, B = 20;
+  const W = 420, H = 190, L = 2, T = 16, B = 18;
   const top = Math.max(...k.months.flatMap((m) => [m.actual, m.target]).filter((v) => typeof v === 'number'), 0) * 1.1 || 1;
   const y = (v) => T + (1 - Math.max(v, 0) / top) * (H - T - B);
-  const slot = (W - 2 * L) / Math.max(k.months.length, 4), w = Math.min(slot * 0.6, 46);
+  const slot = (W - 2 * L) / Math.max(k.months.length, 4), w = Math.min(slot * 0.72, 56);
   const x = (i) => L + slot * i + slot / 2;
   return html`<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${k.name} by month">
     <line x1="${L}" x2="${W - L}" y1="${H - B}" y2="${H - B}" stroke="#cbd2de"/>
@@ -111,21 +111,22 @@ function monthlyChart(k) {
         fill="${TONE[m.standing]}" fill-opacity="${m.count < m.total ? 0.4 : 0.85}"><title>${monthName(m.month)}: ${show(m.actual)} ${k.unit}, target ${show(m.target)}, ${m.count} of ${m.total} approved</title></rect>
       <text x="${x(i)}" y="${y(Math.max(m.actual, m.target ?? 0)) - 5}" text-anchor="middle">${show(m.actual)}${m.count < m.total ? '*' : ''}</text>`))}
     ${k.months.map((m, i) => (typeof m.target !== 'number' ? '' : html`<line x1="${x(i) - slot / 2 + 3}" x2="${x(i) + slot / 2 - 3}" y1="${y(m.target)}" y2="${y(m.target)}" stroke="#0b2545" stroke-width="1.6" stroke-dasharray="5 3"/>`))}
-    ${k.months.map((m, i) => html`<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${monthName(m.month)}</text>`)}</svg>`;
+    ${k.months.map((m, i) => html`<text x="${x(i)}" y="${H - 5}" text-anchor="middle">${monthName(m.month)}</text>`)}</svg>`;
 }
 
 // One KPI in the chosen view. Monthly keeps the target line and standing.
 function kpiCard(k, rows) {
   const head = html`<h2><small class="note">${k.code}</small><br>${k.name}</h2>`;
+  const tags = html`<p class="tags">${pill(STANDING[k.standing])} ${pill(TREND[k.trend])}</p>`;
   if (!k.last) return html`<div class="card kpi">${head}<div class="empty">No finally approved data yet.</div></div>`;
   const numeric = typeof k.last.actual === 'number';
   const own = rows.filter((r) => r.kpiId === k.id);
   const groups = grouped(own, view(), start()).map((g) => ({ label: g.label, value: consolidate(g.rows).actual }));
   let body;
   if (!numeric) body = html`<div class="checks">${groups.filter((g) => g.value !== null).map((g) => html`<span class="pill">${g.label}: ${show(g.value)}</span>`)}</div>`;
-  else body = view() === 'month' ? monthlyChart(k) : bars(groups, k.unit);
-  return html`<div class="card kpi" style="border-top:4px solid ${TONE[k.standing]}">${head}
-    <p>${pill(STANDING[k.standing])} ${pill(TREND[k.trend])}</p>
+  else body = view() === 'month' ? monthlyChart(k) : bars(groups, k.unit, { height: 190 });
+  return html`<div class="card kpi" style="border-top:4px solid ${TONE[k.standing]}">
+    <div class="khead">${head}${tags}</div>
     <div class="now"><b>${show(k.last.actual)}</b> ${k.unit}<span class="note">${monthName(k.last.month)}${k.last.count < k.last.total ? ` (only ${k.last.count} of ${k.last.total} entries approved)` : ''}${typeof k.last.target === 'number' ? ` · target ${show(k.last.target)}` : ''}${numeric ? ` · ${k.direction === 'lower' ? 'lower' : 'higher'} is better` : ''}${k.change === undefined || k.change === null ? '' : ` · ${k.change > 0 ? '+' : ''}${k.change}% on earlier months`}</span></div>
     ${body}</div>`;
 }
