@@ -58,7 +58,7 @@ async function save(ctx, item) {
     const createdAt = a?.createdAt || now;
     const next = { ...old, ...item, dueDate, createdAt, status: STATUS.APPROVED, documentIds: old?.documentIds || [],
       version: (old?.version || 0) + 1, rev: (old?.rev || 0) + 1, historical: true, returnRemarks: '',
-      submittedAt: now, submittedBy: ctx.user.id, checkedAt: null, checkedBy: null, approvedAt: now, approvedBy: ctx.user.id, updatedAt: now };
+      loggedAt: now, loggedBy: ctx.user.id, submittedAt: now, submittedBy: ctx.user.id, checkedAt: null, checkedBy: null, approvedAt: now, approvedBy: ctx.user.id, updatedAt: now };
     const { value, inputs, remarks, ...assignment } = item;
     tx.set(COL.assignments, item.id, { ...a, ...assignment, dueDate, createdAt });
     tx.set(COL.submissions, item.id, next);

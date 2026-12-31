@@ -30,6 +30,7 @@ async function rows(ctx, f = {}) {
       mandatory: k.mandatory, evidenceRequired: k.evidenceRequired,
       makerName: U.get(s.makerId)?.name || s.makerName, checkerName: U.get(s.checkerId)?.name || s.checkerName, approverName: U.get(s.approvedBy)?.name || s.approverName,
       statusLabel: STATUS_LABEL[s.status],
+      loggedAt: s.loggedAt || s.submittedAt || null, // older records have only the submission date
       overdue: s.dueDate < today && [STATUS.NOT_STARTED, STATUS.DRAFT, STATUS.RETURNED_BY_CHECKER, STATUS.RETURNED_BY_ADMIN].includes(s.status),
     };
   });
@@ -229,7 +230,13 @@ async function detail(ctx, { id }) {
   const history = (await ctx.store.query(COL.approvals, { submissionId: id })).sort((a, b) => a.id.localeCompare(b.id));
   // Current evidence plus anything attached to an earlier submitted version.
   const referenced = new Set([...s.documentIds, ...versions.flatMap((v) => v.documentIds)]);
-  return { row, kpi, documents: docs.filter((d) => referenced.has(d.id)).map(({ path, ...d }) => ({ ...d, current: s.documentIds.includes(d.id) })), versions,
+  // For the Maker's month list: the other periods of this KPI and plant that are still open to them.
+  const periods = s.makerId === ctx.user.id
+    ? (await ctx.store.query(COL.submissions, { kpiId: s.kpiId, plantId: s.plantId, makerId: ctx.user.id }))
+      .filter((x) => x.id === id || OPEN.includes(x.status)).sort((a, b) => a.periodStart.localeCompare(b.periodStart))
+      .map((x) => ({ id: x.id, label: x.periodLabel, status: STATUS_LABEL[x.status] }))
+    : [];
+  return { row, kpi, periods, documents: docs.filter((d) => referenced.has(d.id)).map(({ path, ...d }) => ({ ...d, current: s.documentIds.includes(d.id) })), versions,
     history: hide ? history.map((h) => ({ ...h, remarks: '' })) : history };
 }
 

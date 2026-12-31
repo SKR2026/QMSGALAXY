@@ -50,8 +50,12 @@ async function saveEntry(ctx, d) {
     ensureMaker(ctx, s); ensureRev(s, d.rev);
     const kpi = await tx.get(COL.kpis, s.kpiId);
     const { inputs, value } = computeValue(kpi, d, { complete: false });
+    const now = ctx.now().toISOString();
+    // The log date: set by the server when figures are entered or changed, never taken from the screen.
+    const changed = value !== s.value || JSON.stringify(inputs) !== JSON.stringify(s.inputs);
     const next = { ...s, inputs, value, remarks: u.str(d.remarks, 'Remarks', { required: false, max: 1000 }),
-      status: s.status === STATUS.NOT_STARTED ? STATUS.DRAFT : s.status, rev: s.rev + 1, updatedAt: ctx.now().toISOString() };
+      ...(changed || !s.loggedAt ? { loggedAt: now, loggedBy: ctx.user.id } : {}),
+      status: s.status === STATUS.NOT_STARTED ? STATUS.DRAFT : s.status, rev: s.rev + 1, updatedAt: now };
     tx.set(COL.submissions, s.id, next);
     c.auditTx(ctx, tx, s.status === STATUS.NOT_STARTED ? 'DATA_CREATE' : 'DATA_UPDATE', { plantId: s.plantId, recordId: s.id,
       previous: { value: s.value, inputs: s.inputs }, next: { value, inputs } });

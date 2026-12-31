@@ -336,3 +336,15 @@ test('the Super Admin approves several Checker-approved entries at once', async 
   assert.equal((await get(ids[0])).status, 'APPROVED');
   assert.equal((await get(ids[1])).status, 'SUBMITTED');
 });
+
+test('the server records the log date, and the Maker is offered the open months', async () => {
+  const w = await world();
+  const ids = ['2026-04', '2026-05'].map((p) => `${w.P1}_${w.kpi}_${p}`);
+  await w.sa('assignments.create', { items: ['2026-04', '2026-05'].map((periodKey) => ({ plantId: w.P1, kpiId: w.kpi, makerId: w.maker, checkerId: w.checker, periodKey, dueDate: '2026-12-31' })) });
+  await w.call(w.maker, 'entry.save', { id: ids[0], value: 5, loggedAt: '2001-01-01T00:00:00Z' });
+  const first = (await w.deps.store.get('esg_submissions', ids[0])).loggedAt;
+  assert.ok(first && !first.startsWith('2001'));
+  const d = await w.call(w.maker, 'rows.detail', { id: ids[0] });
+  assert.ok(ids.every((id) => d.periods.some((p) => p.id === id)));
+  assert.equal(d.row.loggedAt, first);
+});

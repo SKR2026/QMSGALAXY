@@ -49,8 +49,8 @@ export async function recordsView(el, key, reload) {
       <span class="note">${pending ? 'One consolidated email to the next level. If you do not press it, it goes within 2 hours.' : 'No new entries waiting to be emailed.'}</span></div>` : ''}
     <div class="card">${canDelete ? html`<div class="actions" style="margin:0 0 10px"><label class="checks"><span><input type="checkbox" id="pickAll">Select all ${rows.length} on this page</span></label>
       <button type="button" class="btn danger sm" id="deleteSelected" disabled>Delete selected</button></div>` : ''}${ready.length ? html`<div class="actions" style="margin:0 0 10px"><label class="checks"><span><input type="checkbox" id="approveAll">Select all ${ready.length} on this page</span></label>
-      <button type="button" class="btn sm" id="approveSelected" disabled>Approve selected</button></div>` : ''}${table([...(canDelete || ready.length ? [''] : []), 'Plant', 'KPI', 'Period', 'Due', 'Value', 'Target', 'Status', ''],
-    rows.map((r) => [...(canDelete ? [html`<input type="checkbox" data-pick="${r.id}" aria-label="Select ${r.kpiCode} ${r.periodLabel}">`] : []), ...(ready.length ? [r.status === 'PENDING_ADMIN' ? html`<input type="checkbox" data-approve="${r.id}" aria-label="Select ${r.kpiCode} ${r.periodLabel}">` : ''] : []), r.plantName, html`<b>${r.kpiCode}</b> ${r.kpiName}`, r.periodLabel, r.dueDate, `${show(r.value)}${r.value === null ? '' : ` ${r.unit}`}`, show(r.target), statusPill(r),
+      <button type="button" class="btn sm" id="approveSelected" disabled>Approve selected</button></div>` : ''}${table([...(canDelete || ready.length ? [''] : []), 'Plant', 'KPI', 'Period', 'Due', 'Value', 'Target', 'Status', 'Log date', ''],
+    rows.map((r) => [...(canDelete ? [html`<input type="checkbox" data-pick="${r.id}" aria-label="Select ${r.kpiCode} ${r.periodLabel}">`] : []), ...(ready.length ? [r.status === 'PENDING_ADMIN' ? html`<input type="checkbox" data-approve="${r.id}" aria-label="Select ${r.kpiCode} ${r.periodLabel}">` : ''] : []), r.plantName, html`<b>${r.kpiCode}</b> ${r.kpiName}`, r.periodLabel, r.dueDate, `${show(r.value)}${r.value === null ? '' : ` ${r.unit}`}`, show(r.target), statusPill(r), logDate(r.loggedAt) || '—',
       html`<button class="btn alt sm" data-open="${r.id}">${view.action || 'View'}</button>`]))}${pager(out)}</div>`);
   $('form', el).onchange = (e) => { Object.assign(f, formData(e.currentTarget), { page: 1 }); reload(); };
   bindPager(el, f, reload);
@@ -65,6 +65,9 @@ export async function recordsView(el, key, reload) {
   if (canDelete) bindBulkDelete(el, 'entries.delete', 'entry(ies) with their history and documents', reload);
   el.querySelectorAll('[data-open]').forEach((b) => { b.onclick = () => openRecord(b.dataset.open, reload); });
 }
+
+// Date and time in India, e.g. 31/12/2026, 02:41 pm.
+const logDate = (iso) => (iso ? new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
 
 export async function openRecord(id, reload) {
   const d = await run(null, () => api('rows.detail', { id }));
@@ -86,9 +89,11 @@ export async function openRecord(id, reload) {
   const panel = openDrawer(html`
     <h2>${r.kpiCode} — ${r.kpiName}</h2>
     <p>${statusPill(r)}</p>
-    <p class="note">${r.plantName} · ${r.periodLabel} · Due ${r.dueDate} · Target ${show(r.target)} ${kpi.unit}<br>Maker: ${r.makerName} · Checker: ${r.checkerName}${kpi.description ? html`<br>${kpi.description}` : ''}</p>
+    <p class="note">${r.plantName} · ${r.periodLabel} · Due ${r.dueDate} · Target ${show(r.target)} ${kpi.unit}<br>Maker: ${r.makerName} · Checker: ${r.checkerName}${kpi.description ? html`<br>${kpi.description}` : ''}${!canEdit && r.loggedAt ? html`<br>Log date: ${logDate(r.loggedAt)}` : ''}</p>
     ${r.returnRemarks ? html`<div class="errors"><b>Returned for correction:</b> ${r.returnRemarks}</div>` : ''}
-    ${canEdit ? html`<form class="form" id="entry">${field()}<label class="wide">Remarks<textarea name="remarks" rows="2">${r.remarks}</textarea></label></form>`
+    ${canEdit ? html`<div class="form" style="margin-bottom:10px">${select('period', 'Data is being filled for', d.periods.map((p) => [p.id, `${p.label} — ${p.status}`]), id)}
+      <label>Log date (recorded automatically)<input value="${logDate(r.loggedAt) || 'Recorded when you save'}" readonly></label></div>
+      <form class="form" id="entry">${field()}<label class="wide">Remarks<textarea name="remarks" rows="2">${r.remarks}</textarea></label></form>`
       : html`<p style="font-size:22px;margin:6px 0"><b>${show(r.value)}</b> ${r.value === null ? '' : kpi.unit}</p>
         ${Object.entries(r.inputs || {}).map(([k, v]) => html`<div class="note">${kpi.inputs.find((i) => i.key === k)?.label || k}: ${show(v)}</div>`)}
         ${r.remarks ? html`<p>Maker remarks: ${r.remarks}</p>` : ''}`}
@@ -108,6 +113,15 @@ export async function openRecord(id, reload) {
     ${table(['Version', 'Value', 'Submitted by', 'When'], d.versions.map((v) => [v.version, show(v.value), v.submittedByName, new Date(v.submittedAt).toLocaleString('en-IN')]), 'None yet.')}`);
 
   let rev = r.rev;
+  const month = $('[name=period]', panel);
+  if (month) {
+    let typed = false;
+    $('#entry', panel).oninput = () => { typed = true; };
+    month.onchange = () => {
+      if (typed && !window.confirm('The figures you typed are not saved. Change the month anyway?')) { month.value = id; return; }
+      openRecord(month.value, reload);
+    };
+  }
   const values = () => {
     const raw = formData($('#entry', panel));
     const inputs = Object.fromEntries(Object.entries(raw).filter(([k]) => k.startsWith('in_')).map(([k, v]) => [k.slice(3), v]));
