@@ -2,7 +2,7 @@
 import { allRows } from './records.js';
 import { api } from '../backend.js';
 import { MENUS, menuOf, menusFor } from '../esg.js';
-import { bindBulkDelete, html, state, $, has, show, run, table, openDrawer, closeDrawer, formData, input, select, options, checks, statusPill, liveOrDemo, yearOptions, fiscalYear, toast, pager, bindPager } from '../ui.js';
+import { bindBulkDelete, html, state, $, has, show, run, table, openDrawer, closeDrawer, formData, input, select, options, checks, statusPill, liveOrDemo, yearOptions, fiscalYear, toast, pager, bindPager, bindSearch } from '../ui.js';
 
 const ROLE_LABEL = { superadmin: 'Super Admin', maker: 'Maker', checker: 'Checker', management: 'Management', plantadmin: 'Plant Admin', developer: 'Developer' };
 const yesNo = (v) => (v === false ? 'Inactive' : 'Active');
@@ -66,14 +66,18 @@ export async function usersView(el, reload) {
 
 export async function kpisView(el, reload) {
   const f = (state.filters.kpis ||= {});
-  const kpis = liveOrDemo(state.kpis).filter((k) => !f.category || k.category === f.category);
+  const words = String(f.search || '').trim().toLowerCase();
+  const kpis = liveOrDemo(state.kpis).filter((k) => (!f.category || k.category === f.category)
+    && (!words || `${k.code} ${k.name} ${menuOf(k)}`.toLowerCase().includes(words) || `${k.code} ${k.name}`.toLowerCase() === words));
   el.innerHTML = String(html`<div class="actions" style="margin:0 0 12px"><button class="btn" data-edit="">Add KPI</button>${state.demo ? '' : html`<button class="btn alt" id="library">Load standard KPI library</button><button class="btn alt" id="graphs">Load ESG graph-list KPIs</button>`}</div>
-    <form class="filters">${select('category', 'ESG category', Object.entries(state.categories), f.category, 'All')}</form>
+    <form class="filters">${select('category', 'ESG category', Object.entries(state.categories), f.category, 'All')}
+      <label>Search KPI<input type="search" name="search" value="${f.search || ''}" placeholder="Type code, name or sub-menu"></label></form>
     <div class="card">${has('superadmin') && kpis.length ? html`<div class="actions" style="margin:0 0 10px"><label class="checks"><span><input type="checkbox" id="pickAll">Select all ${kpis.length}</span></label>
       <button type="button" class="btn danger sm" id="deleteSelected" disabled>Delete selected</button></div>` : ''}${table([...(has('superadmin') ? [''] : []), 'Code', 'KPI', 'Category', 'Sub-menu', 'Unit', 'Frequency', 'Target', 'Framework / BRSR', 'Status', ''],
       kpis.map((k) => [...(has('superadmin') ? [html`<input type="checkbox" data-pick="${k.id}" aria-label="Select ${k.code}">`] : []), k.code, k.name, state.categories[k.category], menuOf(k), k.unit, k.frequency, show(k.target), [k.framework, k.brsrRef].filter(Boolean).join(' · '), yesNo(k.active), html`<button class="btn alt sm" data-edit="${k.id}">Edit</button>${has('superadmin') ? html` <button class="btn danger sm" data-delete="${k.id}">Delete</button>` : ''}`]),
-      'No KPIs yet. Load the standard library or add your own.')}</div>`);
-  $('form', el).onchange = (e) => { state.filters.kpis = formData(e.currentTarget); reload(); };
+      words ? 'No KPI matches this search.' : 'No KPIs yet. Load the standard library or add your own.')}</div>`);
+  $('form', el).onchange = (e) => { if (e.target.name === 'search') return; Object.assign(f, formData(e.currentTarget)); reload(); };
+  bindSearch(el, f, reload);
   if (has('superadmin') && kpis.length) bindBulkDelete(el, 'kpis.delete', 'KPI(s)', reload);
   const lib = $('#library', el);
   const load = (button, set) => { if (button) button.onclick = async () => { const r = await run(button, () => api('kpis.library', { set })); if (r) { toast(`${r.added} KPIs added.`); reload(true); } }; };

@@ -1,6 +1,6 @@
 // Lists of submissions and the record panel used by Maker, Checker and Super Admin.
 import { api } from '../backend.js';
-import { html, state, $, has, show, run, table, statusPill, openDrawer, closeDrawer, download, readBase64, formData, toast, bindBulkDelete, select, yearOptions, fiscalYear, pager, bindPager } from '../ui.js';
+import { html, state, $, has, show, run, table, statusPill, openDrawer, closeDrawer, download, readBase64, formData, toast, bindBulkDelete, select, yearOptions, fiscalYear, pager, bindPager, bindSearch } from '../ui.js';
 
 const EDITABLE = ['NOT_STARTED', 'DRAFT', 'RETURNED_BY_CHECKER', 'RETURNED_BY_ADMIN'];
 
@@ -44,7 +44,10 @@ export async function recordsView(el, key, reload) {
   // The export covers every page of the current selection, not only the one shown.
   el.exportData = async () => [{ name: view.title, head: ['Plant', 'KPI code', 'KPI', 'Period', 'Due', 'Value', 'Unit', 'Target', 'Status', 'Log date'],
     body: (await allRows(query)).map((r) => [r.plantName, r.kpiCode, r.kpiName, r.periodLabel, r.dueDate, r.value ?? '', r.unit, r.target ?? '', `${r.statusLabel}${r.overdue ? ' (overdue)' : ''}`, logDate(r.loggedAt)]) }];
+  const words = String(f.search || '').trim().toLowerCase();
+  const stale = words && rows.some((r) => !`${r.kpiCode} ${r.kpiName}`.toLowerCase().includes(words));
   el.innerHTML = String(html`
+    ${stale ? html`<div class="errors">Search needs the updated server. Run the Cloud Shell deploy command, then reload this page.</div>` : ''}
     ${unlocks.length ? html`<div class="card" style="margin-bottom:12px"><h2>Unlock requests (${unlocks.length})</h2>
       ${table(['Plant', 'KPI', 'Period', 'Requested by', 'Reason', ''], unlocks.map((r) => [r.plantName, html`<b>${r.kpiCode}</b> ${r.kpiName}`, r.periodLabel,
         `${r.unlockRequest.byName}, ${logDate(r.unlockRequest.at)}`, r.unlockRequest.reason, html`<button class="btn sm" data-open="${r.id}">Review</button>`]))}</div>` : ''}
@@ -52,7 +55,7 @@ export async function recordsView(el, key, reload) {
       ${select('year', 'Reporting year', yearOptions(), f.year, key === 'all' ? undefined : 'All years')}
       ${select('plantId', 'Plant', state.plants.filter((p) => !!p.isDemo === state.demo).map((p) => [p.id, p.name]), f.plantId, 'All plants')}
       ${select('status', 'Status', [...Object.entries(state.statusLabels), ['OVERDUE', 'Overdue']], f.status, 'All statuses')}
-      ${key === 'all' ? html`<label>Search KPI<input type="search" name="search" value="${f.search || ''}" placeholder="Code or name, then Enter" list="kpiList"></label>
+      ${key === 'all' ? html`<label>Search KPI<input type="search" name="search" value="${f.search || ''}" placeholder="Type code or name" list="kpiList"></label>
       <datalist id="kpiList">${state.kpis.filter((k) => !!k.isDemo === state.demo).map((k) => html`<option value="${k.code} ${k.name}"></option>`)}</datalist>` : ''}
     </form>
     ${canMail ? html`<div class="actions" style="margin:0 0 10px"><button type="button" class="btn" id="sendMail" ${pending ? '' : 'disabled'}>Send email notification${pending ? ` (${pending})` : ''}</button>
@@ -62,8 +65,8 @@ export async function recordsView(el, key, reload) {
       <button type="button" class="btn sm" id="approveSelected" disabled>Approve selected</button></div>` : ''}${table([...(canDelete || ready.length ? [''] : []), 'Plant', 'KPI', 'Period', 'Due', 'Value', 'Target', 'Status', 'Log date', ''],
     rows.map((r) => [...(canDelete ? [html`<input type="checkbox" data-pick="${r.id}" aria-label="Select ${r.kpiCode} ${r.periodLabel}">`] : []), ...(ready.length ? [r.status === 'PENDING_ADMIN' ? html`<input type="checkbox" data-approve="${r.id}" aria-label="Select ${r.kpiCode} ${r.periodLabel}">` : ''] : []), r.plantName, html`<b>${r.kpiCode}</b> ${r.kpiName}`, r.periodLabel, r.dueDate, `${show(r.value)}${r.value === null ? '' : ` ${r.unit}`}`, show(r.target), statusPill(r), logDate(r.loggedAt) || '—',
       html`<button class="btn alt sm" data-open="${r.id}">${view.action || 'View'}</button>`]))}${pager(out)}</div>`);
-  $('form', el).onchange = (e) => { Object.assign(f, formData(e.currentTarget), { page: 1 }); reload(); };
-  $('form', el).onsubmit = (e) => e.preventDefault();
+  $('form', el).onchange = (e) => { if (e.target.name === 'search') return; Object.assign(f, formData(e.currentTarget), { page: 1 }); reload(); };
+  bindSearch(el, f, reload);
   bindPager(el, f, reload);
   if (ready.length) bindBulkApprove(el, ready, reload);
   const send = $('#sendMail', el);

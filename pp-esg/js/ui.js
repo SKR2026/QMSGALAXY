@@ -118,6 +118,24 @@ export function bindBulkDelete(el, action, what, reload) {
   el.querySelectorAll('[data-delete]').forEach((b) => { b.onclick = () => remove(b, [b.dataset.delete]); });
 }
 
+// Filters as you type. The screen is drawn again, so the cursor is put back in the box.
+let searchTimer;
+export function bindSearch(el, f, reload) {
+  const box = el.querySelector('[name=search]');
+  if (!box) return;
+  box.form.onsubmit = (e) => e.preventDefault();
+  box.oninput = () => {
+    Object.assign(f, { search: box.value, page: 1 });
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(async () => {
+      if (!box.isConnected) return; // another screen is open
+      await reload();
+      const next = document.querySelector('#view [name=search]');
+      if (next && (document.activeElement === document.body || !document.activeElement)) { next.focus(); next.value = ''; next.value = f.search; }
+    }, 500);
+  };
+}
+
 // Previous / Next under a long list.
 export const pager = (out) => (out.pages > 1 ? html`<div class="pager"><button type="button" class="btn alt sm" data-page="${out.page - 1}" ${out.page <= 1 ? 'disabled' : ''}>Previous</button>
   <span>Page ${out.page} of ${out.pages} · ${out.total.toLocaleString('en-IN')} records</span>
