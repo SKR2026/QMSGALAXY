@@ -439,3 +439,45 @@ test('assignments and factors can be deleted in bulk; entries with data stay', a
   await rejects(w.call(w.maker, 'factors.bulkDelete', { ids: [f.id], confirm: 'DELETE' }), /./);
   assert.equal((await w.sa('factors.bulkDelete', { ids: [f.id], confirm: 'DELETE' })).deleted, 1);
 });
+
+test('the Super Admin enters and bulk uploads for a Maker; the Checker still verifies', async () => {
+  const ExcelJS = require(require.resolve('exceljs', { paths: [require('path').join(__dirname, '../functions')] }));
+  const w = await world();
+  const id = w.id('2026-07');
+  await w.sa('entry.save', { id, value: 7 });
+  await w.sa('entry.submit', { id });
+  assert.equal((await w.get('2026-07')).enteredBy, 'Root');
+  await rejects(w.sa('final.decide', { id, decision: 'approve', rev: (await w.get('2026-07')).rev }), /Checker approval/);
+  await w.call(w.checker, 'check.decide', { id, decision: 'approve', rev: (await w.get('2026-07')).rev });
+  await w.sa('final.decide', { id, decision: 'approve', rev: (await w.get('2026-07')).rev });
+  await rejects(w.sa('entry.save', { id, value: 9 }), /Locked/);
+  await rejects(w.call(w.newbie, 'entry.save', { id: w.id('2026-08'), value: 1 }), /./);
+  assert.equal((await w.sa('rows.page', { scope: 'entry' })).total, 3);
+  assert.equal((await w.sa('rows.page', { scope: 'entry', makerId: w.newbie })).total, 0);
+
+  const file = await w.sa('import.template', { type: 'data', plantId: w.P1 });
+  const wb = new ExcelJS.Workbook(); await wb.xlsx.load(Buffer.from(file.base64, 'base64'));
+  wb.worksheets[0].getCell('G2').value = 42; // the other two rows stay blank
+  const base64 = Buffer.from(await wb.xlsx.writeBuffer()).toString('base64');
+  const out = await w.sa('import.commit', { type: 'data', base64, submit: true });
+  assert.deepEqual([out.imported, out.failures.length], [1, 0]);
+  const s = await w.get('2026-08');
+  assert.deepEqual([s.value, s.status, s.enteredBy], [42, 'SUBMITTED', 'Root']);
+});
+
+test('the Super Admin can approve directly and act as Checker; others cannot', async () => {
+  const w = await world();
+  await rejects(w.call(w.maker, 'entry.approve', { id: w.id('2026-07') }), /./);
+  await rejects(w.sa('entry.approve', { id: w.id('2026-07') }), /value/i);
+  await w.sa('entry.save', { id: w.id('2026-07'), value: 5 });
+  await w.sa('entry.approve', { id: w.id('2026-07') });
+  const a = await w.get('2026-07');
+  assert.deepEqual([a.status, a.approvedBy, a.checkedBy], ['APPROVED', 'root', null]);
+  await w.move('2026-08', 'submitted');
+  assert.equal((await w.sa('rows.page', { scope: 'checking' })).total, 1);
+  await w.sa('check.decide', { id: w.id('2026-08'), decision: 'approve', rev: (await w.get('2026-08')).rev });
+  assert.equal((await w.get('2026-08')).status, 'APPROVED');
+  await w.move('2026-09', 'draft');
+  const out = await w.sa('final.bulk', { direct: true, items: [{ id: w.id('2026-09'), rev: (await w.get('2026-09')).rev }, { id: w.id('2026-10'), rev: 0 }] });
+  assert.deepEqual([out.approved, out.failures.length], [1, 1]);
+});

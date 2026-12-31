@@ -16,7 +16,7 @@ const TEMPLATES = {
   users: { roles: [ROLES.SUPER], columns: ['Employee ID*', 'Employee Name*', 'Email ID*', 'Plant (codes, comma separated)', 'Department', 'Designation', 'Role* (maker, checker, management, plantadmin)', 'Reporting Manager', 'Status (Active/Inactive)'] },
   kpis: { roles: [ROLES.SUPER], columns: ['KPI Code*', 'KPI Name*', 'Category* (E/S/G)', 'Subcategory', 'Description', 'Unit*', 'Value Type (number/percent/boolean/text)', 'Formula', 'Frequency', 'Target', 'Better When (higher/lower)', 'Consolidation (sum/average/last/formula/none)', 'Plant Codes (blank = all)', 'Mandatory (Yes/No)', 'Document Required (Yes/No)', 'Status (Active/Inactive)', 'Framework', 'BRSR Reference'] },
   assignments: { roles: [ROLES.SUPER], columns: ['Plant Code*', 'KPI Code*', 'Maker Email*', 'Checker Email*', 'Reporting Period* (2026-04, FY2026-Q1, FY2026)', 'Due Date* (YYYY-MM-DD)', 'Target'] },
-  data: { roles: [ROLES.MAKER], columns: ['Record ID (do not change)*', 'Plant', 'KPI Code', 'KPI Name', 'Period', 'Unit', 'Value', 'Formula inputs (name=number; name=number)', 'Remarks'] },
+  data: { roles: [ROLES.SUPER, ROLES.MAKER], columns: ['Record ID (do not change)*', 'Plant', 'KPI Code', 'KPI Name', 'Period', 'Unit', 'Value', 'Formula inputs (name=number; name=number)', 'Remarks'] },
 };
 const spec = (ctx, type) => {
   const t = TEMPLATES[type];
@@ -25,13 +25,20 @@ const spec = (ctx, type) => {
   return t;
 };
 
-async function myOpenEntries(ctx) {
-  const subs = (await ctx.store.query(COL.submissions, { makerId: ctx.user.id })).filter((s) => MAKER_EDITABLE.includes(s.status) && c.canSee(ctx.user, s));
-  const P = c.byId(await ctx.store.query(COL.plants)), K = c.byId(await ctx.store.query(COL.kpis));
-  return subs.map((s) => ({ s, plant: P.get(s.plantId), kpi: K.get(s.kpiId) }));
+// A Maker's own open entries; for the Super Admin, anyone's.
+async function openEntries(ctx, f = {}) {
+  const who = c.isSuper(ctx.user) ? f.makerId : ctx.user.id;
+  const lists = await Promise.all(MAKER_EDITABLE.map((status) => ctx.store.query(COL.submissions, { status, ...(who ? { makerId: who } : {}) })));
+  const subs = lists.flat().filter((s) => s.makerId && s.checkerId && (!f.plantId || s.plantId === f.plantId) && c.canSee(ctx.user, s));
+  const [plants, kpis, users] = await Promise.all([ctx.store.query(COL.plants), ctx.store.query(COL.kpis), ctx.store.query(COL.users)]);
+  const P = c.byId(plants), K = c.byId(kpis), U = c.byId(users);
+  return subs.map((s) => ({ s, plant: P.get(s.plantId), kpi: K.get(s.kpiId), maker: U.get(s.makerId) }))
+    .sort((a, b) => a.plant.name.localeCompare(b.plant.name) || a.s.periodStart.localeCompare(b.s.periodStart) || a.kpi.code.localeCompare(b.kpi.code));
 }
+// A row left without any figure is simply not imported.
+const unfilled = (v) => !v[6] && !list(v[7]).some((p) => p.split('=')[1]?.trim());
 
-async function template(ctx, { type }) {
+async function template(ctx, { type, plantId, makerId, demo }) {
   const t = spec(ctx, type);
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Data');
@@ -51,8 +58,11 @@ async function template(ctx, { type }) {
     codes.columns.forEach((col) => { col.width = 22; });
   }
   if (type === 'data') {
-    for (const { s, plant, kpi } of await myOpenEntries(ctx)) {
-      ws.addRow([s.id, plant.name, kpi.code, kpi.name, s.periodLabel, kpi.unit, s.value ?? '', kpi.inputs.map((i) => `${i.key}=${s.inputs[i.key] ?? ''}`).join('; '), s.remarks]);
+    ws.getCell(1, 10).value = 'Maker (information)';
+    ws.getColumn(10).width = 24;
+    const entries = (await openEntries(ctx, { plantId, makerId })).filter((e) => !c.isSuper(ctx.user) || !!e.s.isDemo === !!demo);
+    for (const { s, plant, kpi, maker } of entries.slice(0, 500)) {
+      ws.addRow([s.id, plant.name, kpi.code, kpi.name, s.periodLabel, kpi.unit, s.value ?? '', kpi.inputs.map((i) => `${i.key}=${s.inputs[i.key] ?? ''}`).join('; '), s.remarks, maker?.name]);
     }
   }
   return { name: `template-${type}.xlsx`, base64: Buffer.from(await wb.xlsx.writeBuffer()).toString('base64') };
@@ -96,11 +106,12 @@ async function parse(ctx, type, data, demo) {
   const plantIds = (v) => list(v).map((code) => { const p = plantByCode.get(u.slug(code)); if (!p) throw u.bad(`Unknown plant code "${code}".`); return p.id; });
   const seen = new Map();
   const unique = (key, row, label) => { if (seen.has(key)) throw u.bad(`Duplicate ${label}: also on row ${seen.get(key)}.`); seen.set(key, row); };
-  const open = type === 'data' ? new Map((await myOpenEntries(ctx)).map((e) => [e.s.id, e])) : null;
+  const open = type === 'data' ? new Map((await openEntries(ctx)).map((e) => [e.s.id, e])) : null;
 
   const pastData = type === 'history' ? await past.context(ctx) : null;
 
   for (const { row, cells: v } of data) {
+    if (type === 'data' && unfilled(v)) continue;
     try {
       let payload, summary;
       if (type === 'history') {
@@ -141,7 +152,7 @@ async function parse(ctx, type, data, demo) {
         summary = `${plant.code} | ${kpi.code} | ${v[4]} | due ${v[5]}`;
       } else {
         const e = open.get(v[0]);
-        if (!e) throw u.bad('Record ID is unknown, not yours, or locked after submission.');
+        if (!e) throw u.bad('Record ID is unknown, not open to you, or locked after submission.');
         unique(v[0], row, 'record');
         const inputs = Object.fromEntries(list(v[7]).map((p) => p.split('=').map((x) => x.trim())));
         payload = { id: v[0], value: v[6], inputs, remarks: v[8] };
@@ -164,7 +175,7 @@ async function preview(ctx, { type, base64 }) {
 }
 
 // Imports only when every row is valid. Data rows follow the normal workflow and locking.
-async function commit(ctx, { type, base64, fileName, submit }) {
+async function commit(ctx, { type, base64, fileName, submit, approve }) {
   const t = spec(ctx, type);
   const { items, errors } = await parse(ctx, type, await readRows(base64, t.columns));
   if (errors.length) throw u.bad('Fix the errors and upload again. Nothing was imported.', errors);
@@ -180,7 +191,10 @@ async function commit(ctx, { type, base64, fileName, submit }) {
         else if (type === 'kpis') await masters.saveKpi(ctx, payload);
         else {
           await workflow.saveEntry(ctx, payload);
-          if (submit) {
+          if (approve && c.isSuper(ctx.user)) {
+            try { await workflow.approveDirect(ctx, { id: payload.id }); }
+            catch (e) { failures.push({ row, message: `Saved as draft, not approved: ${e.message}` }); }
+          } else if (submit) {
             try { await workflow.submit(ctx, { id: payload.id }); }
             catch (e) { failures.push({ row, message: `Saved as draft, not submitted: ${e.message}` }); }
           }

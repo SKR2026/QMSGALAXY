@@ -40,6 +40,8 @@ Only the Super Admin can add, change or delete them (**Conversion Factors**). En
 - **Developer account**: one account with every Super Admin function. Create it in **User Management** (tick **Developer**). After that the Super Admin cannot edit, deactivate, reset or delete it. Its actions appear in the Audit Trail like anyone else's.
 - **Excel / PDF**: the buttons at the top export the lists on the open screen (all pages, current filters). Charts are not included. **Reports** and **BRSR Report** keep their own buttons.
 - **KPI search**: *All Submissions* or *ESG KPI Master* → type a code or name.
+- **Entering for a Maker**: **Data Entry** lists every open entry (filter by plant, Maker, KPI). **Bulk Upload → KPI data** does the same by Excel. It is marked as entered by you, goes to the Checker, and you can then approve it. Approved entries must be unlocked first.
+- **Approving directly**: the Super Admin can skip the Maker and Checker steps: **Save and approve** on an entry, tick entries and **Approve selected** (Data Entry, Checker Approvals), or tick **Approve KPI data directly** in Bulk Upload. The history and audit trail show a direct approval.
 - **Locked entries**: finally approved entries show a lock. The Maker opens one (My Submissions) and presses **Request unlock** with a reason. You see it under Super Admin Approvals → **Unlock requests**: unlock or reject. An unlocked entry goes through Checker and Super Admin again.
 - **Super Admin Approvals**: open an entry to approve or return it, or tick several and press **Approve selected**.
 - Calculated GJ and tCO2e appear on the dashboard only; they are not in the PDF/Excel reports and do not affect scores.

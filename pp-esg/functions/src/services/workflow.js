@@ -21,7 +21,9 @@ function ensureRev(s, rev) {
   if (rev !== undefined && rev !== null && Number(rev) !== s.rev) throw u.conflict('This record changed since you opened it. Reload and review it again.');
 }
 function ensureMaker(ctx, s) {
-  if (!c.has(ctx.user, ROLES.MAKER) || s.makerId !== ctx.user.id) throw u.denied('Only the assigned Maker can enter this data.');
+  // The Super Admin may enter any plant's figures on behalf of its Maker.
+  if (!c.isSuper(ctx.user) && (!c.has(ctx.user, ROLES.MAKER) || s.makerId !== ctx.user.id)) throw u.denied('Only the assigned Maker or the Super Admin can enter this data.');
+  if (!s.makerId || !s.checkerId) throw u.conflict('This record has no Maker and Checker.');
   if (!MAKER_EDITABLE.includes(s.status)) throw u.conflict(`Locked: status is "${STATUS_LABEL[s.status]}". It can be edited only if returned to you.`);
 }
 
@@ -54,7 +56,7 @@ async function saveEntry(ctx, d) {
     // The log date: set by the server when figures are entered or changed, never taken from the screen.
     const changed = value !== s.value || JSON.stringify(inputs) !== JSON.stringify(s.inputs);
     const next = { ...s, inputs, value, remarks: u.str(d.remarks, 'Remarks', { required: false, max: 1000 }),
-      ...(changed || !s.loggedAt ? { loggedAt: now, loggedBy: ctx.user.id } : {}),
+      ...(changed || !s.loggedAt ? { loggedAt: now, loggedBy: ctx.user.id, enteredBy: onBehalf(ctx, s) } : {}),
       status: s.status === STATUS.NOT_STARTED ? STATUS.DRAFT : s.status, rev: s.rev + 1, updatedAt: now };
     tx.set(COL.submissions, s.id, next);
     c.auditTx(ctx, tx, s.status === STATUS.NOT_STARTED ? 'DATA_CREATE' : 'DATA_UPDATE', { plantId: s.plantId, recordId: s.id,
@@ -63,9 +65,12 @@ async function saveEntry(ctx, d) {
   });
 }
 
+const onBehalf = (ctx, s) => (s.makerId === ctx.user.id ? null : ctx.user.name);
+
 const STAGE_EVENTS = { submit: 'DATA_SUBMIT', resubmit: 'DATA_RESUBMIT', 'checker-approve': 'CHECKER_APPROVE', 'checker-return': 'CHECKER_RETURN',
   'admin-approve': 'FINAL_APPROVE', 'admin-return': 'ADMIN_RETURN', reopen: 'CORRECTION_REOPEN',
-  'unlock-request': 'UNLOCK_REQUEST', 'unlock-reject': 'UNLOCK_REJECT' };
+  'unlock-request': 'UNLOCK_REQUEST', 'unlock-reject': 'UNLOCK_REJECT',
+  'direct-approve': 'DIRECT_APPROVE' };
 
 // Writes approval history (and audit) for a transition. Both are create-only.
 function record(ctx, tx, s, action, from, remarks) {
@@ -108,7 +113,7 @@ async function submit(ctx, d) {
     const returned = [STATUS.RETURNED_BY_CHECKER, STATUS.RETURNED_BY_ADMIN].includes(s.status);
     const now = ctx.now().toISOString();
     const next = { ...s, inputs, value, status: STATUS.SUBMITTED, version: s.version + 1, rev: s.rev + 1,
-      submittedAt: now, submittedBy: ctx.user.id, checkedAt: null, checkedBy: null, approvedAt: null, approvedBy: null, returnRemarks: '', updatedAt: now };
+      submittedAt: now, submittedBy: ctx.user.id, enteredBy: onBehalf(ctx, s) || s.enteredBy || null, checkedAt: null, checkedBy: null, approvedAt: null, approvedBy: null, returnRemarks: '', updatedAt: now };
     tx.set(COL.submissions, s.id, next);
     // Immutable snapshot of exactly what was submitted.
     tx.create(COL.versions, `${s.id}__v${next.version}`, { submissionId: s.id, version: next.version, value, inputs, remarks: s.remarks,
@@ -116,19 +121,51 @@ async function submit(ctx, d) {
     record(ctx, tx, next, returned || s.version > 0 ? 'resubmit' : 'submit', s.status, s.remarks);
     return next;
   });
+  if (s.makerId !== ctx.user.id) await mail(ctx, s, 'maker', 'Submitted on your behalf', `${ctx.user.name} has entered and submitted this KPI for you.`, 'None. Tell the Super Admin if a figure is wrong.');
   await mail(ctx, s, 'checker', 'Submitted for checking', `${ctx.user.name} has submitted KPI data for your verification.`, 'Review the data and evidence, then approve or return it.');
+  return { rev: s.rev };
+}
+
+// The Super Admin may close any open entry without the Maker and Checker steps. The history says so.
+async function approveDirect(ctx, d) {
+  c.requireRole(ctx, ROLES.SUPER);
+  const remarks = u.str(d.remarks, 'Remarks', { required: false, max: 1000 });
+  const s = await ctx.store.transaction(async (tx) => {
+    const s = await load(ctx, tx, d.id);
+    if (s.status === STATUS.APPROVED) throw u.conflict('This record is already approved and locked.');
+    ensureRev(s, d.rev);
+    const kpi = await tx.get(COL.kpis, s.kpiId);
+    const { inputs, value } = computeValue(kpi, s, { complete: true });
+    const now = ctx.now().toISOString();
+    const next = { ...s, inputs, value, status: STATUS.APPROVED, version: s.version + 1, rev: s.rev + 1,
+      submittedAt: now, submittedBy: ctx.user.id, checkedAt: null, checkedBy: null, approvedAt: now, approvedBy: ctx.user.id,
+      returnRemarks: '', unlockPending: false, unlockRequest: null, updatedAt: now };
+    tx.set(COL.submissions, s.id, next);
+    tx.create(COL.versions, `${s.id}__v${next.version}`, { submissionId: s.id, version: next.version, value, inputs, remarks: s.remarks,
+      documentIds: s.documentIds, target: s.target, submittedBy: ctx.user.id, submittedByName: ctx.user.name, submittedAt: now, isDemo: !!s.isDemo });
+    record(ctx, tx, next, 'direct-approve', s.status, remarks);
+    return next;
+  });
+  if (s.makerId && s.makerId !== ctx.user.id) await mail(ctx, s, 'maker', 'Finally approved', 'The Super Admin approved this entry directly. It is now locked.', 'None.', remarks);
   return { rev: s.rev };
 }
 
 async function checkerDecision(ctx, d) {
   const approve = d.decision === 'approve';
   if (!approve && d.decision !== 'return') throw u.bad('Choose approve or return.');
+  // A Super Admin acting as Checker gives the final approval in the same step.
+  const admin = c.isSuper(ctx.user);
+  if (admin && approve) {
+    const current = await ctx.store.get(COL.submissions, d.id);
+    if (current && current.status !== STATUS.SUBMITTED) throw u.conflict('This record is not awaiting checking.');
+    return approveDirect(ctx, d);
+  }
   const remarks = u.str(d.remarks, 'Remarks', { required: !approve, max: 1000 });
   const s = await ctx.store.transaction(async (tx) => {
     const s = await load(ctx, tx, d.id);
-    if (!c.has(ctx.user, ROLES.CHECKER) || s.checkerId !== ctx.user.id) throw u.denied('Only the assigned Checker can decide this.');
+    if (!admin && (!c.has(ctx.user, ROLES.CHECKER) || s.checkerId !== ctx.user.id)) throw u.denied('Only the assigned Checker or the Super Admin can decide this.');
     if (s.status !== STATUS.SUBMITTED) throw u.conflict('This record is not awaiting checking.');
-    if (s.submittedBy === ctx.user.id) throw u.denied('You cannot check your own submission.');
+    if (!admin && s.submittedBy === ctx.user.id) throw u.denied('You cannot check your own submission.');
     if (d.rev === undefined) throw u.bad('Reload the record before deciding.');
     ensureRev(s, d.rev);
     const now = ctx.now().toISOString();
@@ -155,7 +192,8 @@ async function adminDecision(ctx, d) {
   const s = await ctx.store.transaction(async (tx) => {
     const s = await load(ctx, tx, d.id);
     if (s.status !== STATUS.PENDING_ADMIN || !s.checkedBy) throw u.conflict('Final approval needs a Checker approval first.');
-    if (s.submittedBy === ctx.user.id || s.checkedBy === ctx.user.id) throw u.denied('You took part in an earlier stage of this record.');
+    // Figures the Super Admin entered for a Maker were still verified by the Checker, so they may be approved.
+    if ((s.submittedBy === ctx.user.id && s.makerId === ctx.user.id) || s.checkedBy === ctx.user.id) throw u.denied('You took part in an earlier stage of this record.');
     if (d.rev === undefined) throw u.bad('Reload the record before deciding.');
     ensureRev(s, d.rev);
     const now = ctx.now().toISOString();
@@ -184,7 +222,10 @@ async function adminBulkApprove(ctx, d) {
   const failures = [];
   let approved = 0;
   for (const { id, rev } of items) {
-    try { await adminDecision(ctx, { id, rev, decision: 'approve' }); approved++; } catch (e) {
+    try {
+      if (d.direct) await approveDirect(ctx, { id, rev }); else await adminDecision(ctx, { id, rev, decision: 'approve' });
+      approved++;
+    } catch (e) {
       if (!e.code) throw e;
       failures.push({ id, message: e.message });
     }
@@ -299,4 +340,4 @@ async function downloadDocument(ctx, { documentId }) {
   return { name: doc.name, mime: doc.mime, base64: (await ctx.files.read(doc.path)).toString('base64') };
 }
 
-module.exports = { saveEntry, submit, checkerDecision, adminDecision, adminBulkApprove, reopen, requestUnlock, decideUnlock, uploadDocument, removeDocument, downloadDocument, computeValue };
+module.exports = { saveEntry, submit, checkerDecision, adminDecision, adminBulkApprove, approveDirect, reopen, requestUnlock, decideUnlock, uploadDocument, removeDocument, downloadDocument, computeValue };

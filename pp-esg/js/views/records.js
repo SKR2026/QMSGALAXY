@@ -13,7 +13,7 @@ const VIEWS = {
   all: { title: 'All Submissions' },
 };
 
-function bindBulkApprove(el, ready, reload) {
+function bindBulkApprove(el, ready, reload, direct) {
   const boxes = [...el.querySelectorAll('[data-approve]')];
   const button = $('#approveSelected', el);
   const chosen = () => boxes.filter((x) => x.checked).map((x) => ready.find((r) => r.id === x.dataset.approve));
@@ -24,7 +24,7 @@ function bindBulkApprove(el, ready, reload) {
     const items = chosen().map(({ id, rev }) => ({ id, rev }));
     if (!window.confirm(`Give final approval to ${items.length} entry(ies)? Approved entries are locked.`)) return;
     let out;
-    if (!await run(button, async () => { out = await api('final.bulk', { items }); })) return;
+    if (!await run(button, async () => { out = await api('final.bulk', { items, direct }); })) return;
     toast(`${out.approved} approved.${out.failures.length ? ` ${out.failures.length} not approved: ${out.failures[0].message}` : ''}`, !!out.failures.length);
     reload(true);
   };
@@ -33,11 +33,16 @@ function bindBulkApprove(el, ready, reload) {
 export async function recordsView(el, key, reload) {
   const view = VIEWS[key];
   const f = (state.filters[key] ||= { year: ['all', 'assignments', 'submissions'].includes(key) ? fiscalYear() : '' });
-  const query = { scope: key, demo: state.demo, year: f.year || undefined, plantId: f.plantId, status: f.status, search: f.search };
+  const onBehalf = key === 'entry' && has('superadmin');
+  const makers = onBehalf ? (await api('users.list')).filter((x) => x.roles.includes('maker') && !!x.isDemo === state.demo) : [];
+  const query = { makerId: f.makerId, scope: key, demo: state.demo, year: f.year || undefined, plantId: f.plantId, status: f.status, search: f.search };
   const out = await api('rows.page', { ...query, page: f.page });
   const rows = out.rows;
   const canDelete = key === 'all' && has('superadmin') && rows.length > 0;
-  const ready = key === 'final' && has('superadmin') ? rows.filter((r) => r.status === 'PENDING_ADMIN') : [];
+  // The Super Admin can also approve directly: submitted entries, and open entries that already hold a figure.
+  const direct = key === 'checking' || key === 'entry';
+  const approvable = (r) => (key === 'final' ? r.status === 'PENDING_ADMIN' : key === 'checking' ? r.status === 'SUBMITTED' : EDITABLE.includes(r.status) && r.value !== null);
+  const ready = (key === 'final' || direct) && has('superadmin') ? rows.filter(approvable) : [];
   const canMail = ['entry', 'submissions', 'checking', 'final'].includes(key);
   const pending = canMail ? (await api('mail.pending')).count : 0;
   const unlocks = key === 'final' && has('superadmin') ? (await api('rows.page', { scope: 'unlock', demo: state.demo })).rows : [];
@@ -55,7 +60,8 @@ export async function recordsView(el, key, reload) {
       ${select('year', 'Reporting year', yearOptions(), f.year, key === 'all' ? undefined : 'All years')}
       ${select('plantId', 'Plant', state.plants.filter((p) => !!p.isDemo === state.demo).map((p) => [p.id, p.name]), f.plantId, 'All plants')}
       ${select('status', 'Status', [...Object.entries(state.statusLabels), ['OVERDUE', 'Overdue']], f.status, 'All statuses')}
-      ${key === 'all' ? html`<label>Search KPI<input type="search" name="search" value="${f.search || ''}" placeholder="Type code or name" list="kpiList"></label>
+      ${onBehalf ? select('makerId', 'Maker', makers.map((x) => [x.id, `${x.employeeId} ${x.name}`]), f.makerId, 'All Makers') : ''}
+      ${key === 'all' || onBehalf ? html`<label>Search KPI<input type="search" name="search" value="${f.search || ''}" placeholder="Type code or name" list="kpiList"></label>
       <datalist id="kpiList">${state.kpis.filter((k) => !!k.isDemo === state.demo).map((k) => html`<option value="${k.code} ${k.name}"></option>`)}</datalist>` : ''}
     </form>
     ${canMail ? html`<div class="actions" style="margin:0 0 10px"><button type="button" class="btn" id="sendMail" ${pending ? '' : 'disabled'}>Send email notification${pending ? ` (${pending})` : ''}</button>
@@ -63,12 +69,12 @@ export async function recordsView(el, key, reload) {
     <div class="card">${canDelete ? html`<div class="actions" style="margin:0 0 10px"><label class="checks"><span><input type="checkbox" id="pickAll">Select all ${rows.length} on this page</span></label>
       <button type="button" class="btn danger sm" id="deleteSelected" disabled>Delete selected</button></div>` : ''}${ready.length ? html`<div class="actions" style="margin:0 0 10px"><label class="checks"><span><input type="checkbox" id="approveAll">Select all ${ready.length} on this page</span></label>
       <button type="button" class="btn sm" id="approveSelected" disabled>Approve selected</button></div>` : ''}${table([...(canDelete || ready.length ? [''] : []), 'Plant', 'KPI', 'Period', 'Due', 'Value', 'Target', 'Status', 'Log date', ''],
-    rows.map((r) => [...(canDelete ? [html`<input type="checkbox" data-pick="${r.id}" aria-label="Select ${r.kpiCode} ${r.periodLabel}">`] : []), ...(ready.length ? [r.status === 'PENDING_ADMIN' ? html`<input type="checkbox" data-approve="${r.id}" aria-label="Select ${r.kpiCode} ${r.periodLabel}">` : ''] : []), r.plantName, html`<b>${r.kpiCode}</b> ${r.kpiName}`, r.periodLabel, r.dueDate, `${show(r.value)}${r.value === null ? '' : ` ${r.unit}`}`, show(r.target), statusPill(r), logDate(r.loggedAt) || '—',
+    rows.map((r) => [...(canDelete ? [html`<input type="checkbox" data-pick="${r.id}" aria-label="Select ${r.kpiCode} ${r.periodLabel}">`] : []), ...(ready.length ? [approvable(r) ? html`<input type="checkbox" data-approve="${r.id}" aria-label="Select ${r.kpiCode} ${r.periodLabel}">` : ''] : []), r.plantName, html`<b>${r.kpiCode}</b> ${r.kpiName}`, r.periodLabel, r.dueDate, `${show(r.value)}${r.value === null ? '' : ` ${r.unit}`}`, show(r.target), statusPill(r), logDate(r.loggedAt) || '—',
       html`<button class="btn alt sm" data-open="${r.id}">${view.action || 'View'}</button>`]))}${pager(out)}</div>`);
   $('form', el).onchange = (e) => { if (e.target.name === 'search') return; Object.assign(f, formData(e.currentTarget), { page: 1 }); reload(); };
   bindSearch(el, f, reload);
   bindPager(el, f, reload);
-  if (ready.length) bindBulkApprove(el, ready, reload);
+  if (ready.length) bindBulkApprove(el, ready, reload, direct);
   const send = $('#sendMail', el);
   if (send) send.onclick = async () => {
     let out;
@@ -97,8 +103,8 @@ export async function openRecord(id, reload) {
   const d = await run(null, () => api('rows.detail', { id }));
   if (!d) return;
   const { row: r, kpi } = d;
-  const canEdit = has('maker') && r.makerId === state.user.id && EDITABLE.includes(r.status);
-  const canCheck = has('checker') && r.checkerId === state.user.id && r.status === 'SUBMITTED';
+  const canEdit = EDITABLE.includes(r.status) && !!r.makerId && (has('superadmin') || (has('maker') && r.makerId === state.user.id));
+  const canCheck = r.status === 'SUBMITTED' && (has('superadmin') || (has('checker') && r.checkerId === state.user.id));
   const canFinal = has('superadmin') && r.status === 'PENDING_ADMIN';
   const canDecideUnlock = has('superadmin') && r.status === 'APPROVED' && r.unlockPending;
   const canReopen = has('superadmin') && r.status === 'APPROVED' && !r.unlockPending;
@@ -115,7 +121,7 @@ export async function openRecord(id, reload) {
   const panel = openDrawer(html`
     <h2>${r.kpiCode} — ${r.kpiName}</h2>
     <p>${statusPill(r)}</p>
-    <p class="note">${r.plantName} · ${r.periodLabel} · Due ${r.dueDate} · Target ${show(r.target)} ${kpi.unit}<br>Maker: ${r.makerName} · Checker: ${r.checkerName}${kpi.description ? html`<br>${kpi.description}` : ''}${!canEdit && r.loggedAt ? html`<br>Log date: ${logDate(r.loggedAt)}` : ''}</p>
+    <p class="note">${r.plantName} · ${r.periodLabel} · Due ${r.dueDate} · Target ${show(r.target)} ${kpi.unit}<br>Maker: ${r.makerName} · Checker: ${r.checkerName}${r.enteredBy ? html`<br><b>Entered by ${r.enteredBy} on behalf of the Maker.</b>` : ''}${canEdit && r.makerId !== state.user.id ? html`<br><b>You are entering this on behalf of ${r.makerName}.</b>` : ''}${kpi.description ? html`<br>${kpi.description}` : ''}${!canEdit && r.loggedAt ? html`<br>Log date: ${logDate(r.loggedAt)}` : ''}</p>
     ${r.returnRemarks ? html`<div class="errors"><b>Returned for correction:</b> ${r.returnRemarks}</div>` : ''}
     ${canEdit ? html`<div class="form" style="margin-bottom:10px">${select('period', 'Data is being filled for', d.periods.map((p) => [p.id, `${p.label} — ${p.status}`]), id)}
       <label>Log date (recorded automatically)<input value="${logDate(r.loggedAt) || 'Recorded when you save'}" readonly></label></div>
@@ -126,7 +132,7 @@ export async function openRecord(id, reload) {
     <h2 style="margin-top:18px">Supporting documents ${kpi.evidenceRequired ? '(required)' : ''}</h2>
     ${table(['File', 'Size', ''], d.documents.map((doc) => [doc.current ? doc.name : `${doc.name} (earlier version)`, `${Math.ceil(doc.size / 1024)} KB`, html`<button class="btn alt sm" data-get="${doc.id}">Download</button> ${canEdit && doc.current ? html`<button class="btn alt sm" data-remove="${doc.id}">Remove</button>` : ''}`]), 'No documents attached.')}
     ${canEdit ? html`<input type="file" id="file" accept=".pdf,.png,.jpg,.jpeg,.xlsx,.docx,.csv">
-      <div class="actions"><button class="btn alt" data-do="save">Save draft</button><button class="btn" data-do="submit">Submit to Checker</button></div>
+      <div class="actions"><button class="btn alt" data-do="save">Save draft</button><button class="btn" data-do="submit">Submit to Checker</button>${has('superadmin') ? html`<button class="btn ok" data-do="direct">Save and approve</button>` : ''}</div>
       <p class="note">After you submit, the entry is locked. You can edit it again only if it is returned.</p>` : ''}
     ${canCheck || canFinal ? html`<div class="form"><label class="wide">Remarks (required to return)<textarea id="remarks" rows="3"></textarea></label></div>
       <div class="actions"><button class="btn ok" data-do="approve">${canFinal ? 'Give final approval' : 'Approve'}</button><button class="btn danger" data-do="return">Return for correction</button></div>` : ''}
@@ -165,12 +171,13 @@ export async function openRecord(id, reload) {
     submit: async () => { rev = (await api('entry.save', values())).rev; await api('entry.submit', { id, rev }); done(); },
     approve: async () => { await api(canFinal ? 'final.decide' : 'check.decide', { id, rev, decision: 'approve', remarks: $('#remarks', panel).value }); done(); },
     return: async () => { await api(canFinal ? 'final.decide' : 'check.decide', { id, rev, decision: 'return', remarks: $('#remarks', panel).value }); done(); },
+    direct: async () => { rev = (await api('entry.save', values())).rev; await api('entry.approve', { id, rev }); done(); },
     reopen: async () => { await api('final.reopen', { id, remarks: $('#remarks', panel).value }); done(); },
     ask: async () => { await api('unlock.request', { id, remarks: $('#why', panel).value }); done(); },
     unlock: async () => { await api('unlock.decide', { id, decision: 'approve', remarks: $('#remarks', panel).value }); done(); },
     refuse: async () => { await api('unlock.decide', { id, decision: 'reject', remarks: $('#remarks', panel).value }); done(); },
   };
-  const message = { save: 'Draft saved.', submit: 'Submitted to Checker.', approve: 'Approved.', return: 'Returned for correction.', reopen: 'Unlocked.', ask: 'Unlock request sent.', unlock: 'Unlocked. The Maker can now edit it.', refuse: 'Request rejected.' };
+  const message = { save: 'Draft saved.', submit: 'Submitted to Checker.', approve: 'Approved.', return: 'Returned for correction.', direct: 'Approved and locked.', reopen: 'Unlocked.', ask: 'Unlock request sent.', unlock: 'Unlocked. The Maker can now edit it.', refuse: 'Request rejected.' };
   panel.querySelectorAll('[data-do]').forEach((b) => { b.onclick = () => run(b, actions[b.dataset.do], message[b.dataset.do]); });
   panel.querySelectorAll('[data-get]').forEach((b) => { b.onclick = () => run(b, async () => download(await api('doc.download', { documentId: b.dataset.get }))); });
   panel.querySelectorAll('[data-remove]').forEach((b) => { b.onclick = () => run(b, async () => { await api('doc.remove', { id, documentId: b.dataset.remove }); await openRecord(id, reload); }); });

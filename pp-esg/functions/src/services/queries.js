@@ -73,8 +73,12 @@ async function page(ctx, d = {}) {
   const base = { demo: !!d.demo, year: d.year || undefined, plantId: d.plantId || undefined };
   const exact = d.status && d.status !== 'OVERDUE' ? d.status : undefined;
   let list;
-  if (scope === 'entry') list = await merge(ctx, OPEN.map((status) => ({ ...base, makerId: me, status })));
-  else if (scope === 'checking') list = await rows(ctx, { ...base, checkerId: me, status: STATUS.SUBMITTED });
+  if (scope === 'entry') {
+    // The Super Admin sees every open entry, of all Makers or a chosen one.
+    const makerId = c.isSuper(ctx.user) ? d.makerId || undefined : me;
+    list = (await merge(ctx, OPEN.map((status) => ({ ...base, makerId, status })))).filter((r) => r.makerId);
+  }
+  else if (scope === 'checking') list = await rows(ctx, { ...base, checkerId: c.isSuper(ctx.user) ? undefined : me, status: STATUS.SUBMITTED });
   else if (scope === 'final') list = await rows(ctx, { ...base, status: STATUS.PENDING_ADMIN });
   else if (scope === 'unlock') {
     c.requireRole(ctx, ROLES.SUPER);
@@ -238,8 +242,8 @@ async function detail(ctx, { id }) {
   // Current evidence plus anything attached to an earlier submitted version.
   const referenced = new Set([...s.documentIds, ...versions.flatMap((v) => v.documentIds)]);
   // For the Maker's month list: the other periods of this KPI and plant that are still open to them.
-  const periods = s.makerId === ctx.user.id
-    ? (await ctx.store.query(COL.submissions, { kpiId: s.kpiId, plantId: s.plantId, makerId: ctx.user.id }))
+  const periods = s.makerId === ctx.user.id || (c.isSuper(ctx.user) && s.makerId)
+    ? (await ctx.store.query(COL.submissions, { kpiId: s.kpiId, plantId: s.plantId, makerId: s.makerId }))
       .filter((x) => x.id === id || OPEN.includes(x.status)).sort((a, b) => a.periodStart.localeCompare(b.periodStart))
       .map((x) => ({ id: x.id, label: x.periodLabel, status: STATUS_LABEL[x.status] }))
     : [];

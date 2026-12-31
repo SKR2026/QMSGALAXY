@@ -5,24 +5,28 @@ import { html, state, $, has, run, table, formData, input, select, download, rea
 // Kept in memory only, so it can be shown once after the demo data is added.
 let demoPassword = '';
 
-const IMPORTS = { plants: 'Plants', users: 'Users', kpis: 'KPI master', assignments: 'KPI assignments', history: 'Past data (saved as approved)', data: 'KPI data (my open entries)' };
+const IMPORTS = { plants: 'Plants', users: 'Users', kpis: 'KPI master', assignments: 'KPI assignments', history: 'Past data (saved as approved)', data: 'KPI data (open entries)' };
 
 export async function bulkView(el, reload) {
-  const types = Object.entries(IMPORTS).filter(([k]) => (k === 'data' ? has('maker') : has('superadmin')));
+  const types = Object.entries(IMPORTS).filter(([k]) => (k === 'data' ? has('maker', 'superadmin') : has('superadmin')));
+  const makers = has('superadmin') ? (await api('users.list')).filter((x) => x.roles.includes('maker') && !!x.isDemo === state.demo) : [];
   const history = await api('import.history');
   el.innerHTML = String(html`<div class="card"><form class="form">
     ${select('type', 'What are you uploading?', types, types[0]?.[0])}
+    ${has('superadmin') ? html`${select('plantId', 'KPI data: plant', liveOrDemo(state.plants).map((p) => [p.id, p.name]), '', 'All plants')}
+      ${select('makerId', 'KPI data: Maker', makers.map((x) => [x.id, `${x.employeeId} ${x.name}`]), '', 'All Makers')}` : ''}
     <label>Excel file (.xlsx)<input type="file" name="file" accept=".xlsx"></label>
-    ${has('maker') ? html`<label class="checks"><span><input type="checkbox" name="submit" data-bool>Submit KPI data to Checker after import</span></label>` : ''}
-    </form>${has('superadmin') ? html`<p class="note">Upload in this order: Plants → Users → KPI master → Assignments or Past data. Past data is for periods already ended: it is saved as finally approved without Maker/Checker review, and replaces an existing figure for the same plant, KPI and period. Up to 500 rows a file.</p>` : ''}<div class="actions"><button class="btn alt" id="tpl">Download template</button><button class="btn" id="preview">Check and preview</button></div><div id="result"></div></div>
+    ${has('maker', 'superadmin') ? html`<label class="checks"><span><input type="checkbox" name="submit" data-bool>Submit KPI data to Checker after import</span></label>` : ''}
+    ${has('superadmin') ? html`<label class="checks"><span><input type="checkbox" name="approve" data-bool>Approve KPI data directly (no Maker or Checker step)</span></label>` : ''}
+    </form>${has('superadmin') ? html`<p class="note">Upload in this order: Plants → Users → KPI master → Assignments or Past data. Past data is for periods already ended: it is saved as finally approved without Maker/Checker review, and replaces an existing figure for the same plant, KPI and period. Up to 500 rows a file.</p><p class="note">KPI data: choose a plant or Maker, download the template, fill the values and upload. Rows left blank are skipped. The figures go to the Checker when you tick Submit.</p>` : ''}<div class="actions"><button class="btn alt" id="tpl">Download template</button><button class="btn" id="preview">Check and preview</button></div><div id="result"></div></div>
     <div class="card"><h2>Import history</h2>${table(['When', 'Who', 'Type', 'File', 'Imported', 'Problems'], history.map((h) => [new Date(h.timestamp).toLocaleString('en-IN'), h.userName, IMPORTS[h.type], h.fileName, `${h.imported} of ${h.rows}`, h.failures.map((f) => `Row ${f.row}: ${f.message}`).join(' ')]))}</div>`);
   const form = $('form', el), result = $('#result', el);
   form.onchange = () => { result.innerHTML = ''; };
-  $('#tpl', el).onclick = (e) => run(e.target, async () => download(await api('import.template', { type: form.elements.type.value })));
+  $('#tpl', el).onclick = (e) => run(e.target, async () => download(await api('import.template', { type: form.elements.type.value, plantId: form.elements.plantId?.value, makerId: form.elements.makerId?.value, demo: state.demo })));
   $('#preview', el).onclick = (e) => run(e.target, async () => {
     const file = form.elements.file.files[0];
     if (!file) { toast('Choose a file first.', true); return; }
-    const payload = { type: form.elements.type.value, base64: await readBase64(file), fileName: file.name, submit: !!formData(form).submit };
+    const payload = { type: form.elements.type.value, base64: await readBase64(file), fileName: file.name, submit: !!formData(form).submit, approve: !!formData(form).approve };
     const p = await api('import.preview', payload);
     result.innerHTML = String(html`${p.errors.length ? html`<div class="errors"><b>${p.errors.length} row(s) need fixing. Nothing will be imported until they are fixed.</b>${table(['Row', 'Problem'], p.errors.map((x) => [x.row, x.message]))}</div>` : ''}
       <h2 style="margin-top:14px">${p.valid.length} valid row(s)</h2>${table(['Row', 'Will import'], p.valid.map((x) => [x.row, x.summary]))}
@@ -55,7 +59,7 @@ export async function auditView(el, reload) {
   const { rows, total } = await api('audit.list', f);
   const users = new Map((await api('users.list')).map((u) => [u.id, u.name]));
   const brief = (v) => (v === null || v === undefined ? '' : JSON.stringify(v).slice(0, 220));
-  const actions = ['LOGIN', 'DATA_CREATE', 'DATA_UPDATE', 'DATA_SUBMIT', 'DATA_RESUBMIT', 'CHECKER_APPROVE', 'CHECKER_RETURN', 'FINAL_APPROVE', 'ADMIN_RETURN', 'CORRECTION_REOPEN', 'UNLOCK_REQUEST', 'UNLOCK_REJECT', 'KPI_ASSIGN', 'KPI_REASSIGN', 'USER_CREATE', 'USER_UPDATE', 'USER_DELETE', 'DATA_DELETE', 'FACTOR_CREATE', 'FACTOR_UPDATE', 'FACTOR_DELETE', 'BRSR_UPDATE', 'NETZERO_UPDATE', 'HISTORY_UPLOAD', 'DATA_IMPORT', 'DATA_EXPORT', 'RESET_START', 'RESET_COMPLETE'];
+  const actions = ['LOGIN', 'DATA_CREATE', 'DATA_UPDATE', 'DATA_SUBMIT', 'DATA_RESUBMIT', 'CHECKER_APPROVE', 'CHECKER_RETURN', 'FINAL_APPROVE', 'ADMIN_RETURN', 'CORRECTION_REOPEN', 'UNLOCK_REQUEST', 'UNLOCK_REJECT', 'DIRECT_APPROVE', 'KPI_ASSIGN', 'KPI_REASSIGN', 'USER_CREATE', 'USER_UPDATE', 'USER_DELETE', 'DATA_DELETE', 'FACTOR_CREATE', 'FACTOR_UPDATE', 'FACTOR_DELETE', 'BRSR_UPDATE', 'NETZERO_UPDATE', 'HISTORY_UPLOAD', 'DATA_IMPORT', 'DATA_EXPORT', 'RESET_START', 'RESET_COMPLETE'];
   el.innerHTML = String(html`<form class="filters">${select('action', 'Action', actions.map((a) => [a, a]), f.action, 'All actions')}${select('userId', 'User', [...users], f.userId, 'All users')}</form>
     <div class="card"><p class="note">Showing the newest ${total} record(s), up to 500. Records cannot be edited or deleted from the application.</p>
     ${table(['When', 'User', 'Role', 'Plant', 'Action', 'Record', 'Previous', 'New', 'Remarks'], rows.map((r) => [new Date(r.timestamp).toLocaleString('en-IN'), r.userName, r.role, state.plants.find((p) => p.id === r.plantId)?.name || '', r.action, r.recordId, brief(r.previous), brief(r.next), r.remarks]))}</div>`);
