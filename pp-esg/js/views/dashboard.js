@@ -16,7 +16,7 @@ const delta = (now, before) => {
 };
 
 function trendChart(trend) {
-  const W = 640, H = 220, L = 30, B = 22, T = 8;
+  const W = 640, H = 165, L = 30, B = 22, T = 8;
   const x = (i) => L + (i * (W - L - 12)) / 11, y = (v) => T + (1 - v / 100) * (H - T - B);
   const line = (key) => {
     const pts = trend.map((t, i) => (t[key] === null ? null : [x(i), y(t[key]), t])).filter(Boolean);
@@ -84,7 +84,7 @@ export async function dashboardView(el, reload) {
     let rows = await api('rows.list', { demo: state.demo, year: f.year, plantId: f.plantId, slim: 'people' });
     // Here a month means the entries of that reporting month only.
     if (f.month) rows = rows.filter((r) => Number(r.periodEnd.slice(5)) === Number(f.month));
-    el.innerHTML = String(html`${tabBar(tab)}${pillBar(f)}${userStatusHtml(rows)}`);
+    el.innerHTML = String(html`${pillBar(f)}${tabBar(tab)}${userStatusHtml(rows)}`);
     bindTabs(el, reload);
     bindPills(el, f, reload);
     bindUserStatus(el, rows);
@@ -92,7 +92,7 @@ export async function dashboardView(el, reload) {
   }
   if (tab) {
     const { rows, factors } = await categoryRows(f, tab);
-    el.innerHTML = String(html`${tabBar(tab)}${pillBar(f)}${f.month ? html`<p class="note">Position up to the selected month.</p>` : ''}${categoryView(rows, factors, tab)}`);
+    el.innerHTML = String(html`${pillBar(f)}${tabBar(tab)}${categoryView(rows, factors, tab)}`);
     bindTabs(el, reload);
     bindPills(el, f, reload);
     bindCategory(el, tab, reload);
@@ -100,8 +100,8 @@ export async function dashboardView(el, reload) {
   }
   const d = await api('dashboard', { ...f, demo: state.demo });
   const n = d.counts;
-  el.innerHTML = String(html`${tabBar('')}
-    ${pillBar(f)}
+  el.innerHTML = String(html`${pillBar(f)}
+    ${tabBar('')}
     <form class="filters">
       ${select('quarter', 'Quarter', [1, 2, 3, 4].map((q) => [q, `Q${q}`]), f.quarter, 'All')}
       ${select('category', 'ESG category', Object.entries(CAT), f.category, 'All')}

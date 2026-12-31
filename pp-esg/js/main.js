@@ -131,7 +131,7 @@ function shell() {
       <div class="co">${state.company.logo ? html`<img src="${state.company.logo}" alt="Company logo">` : ''}<span class="label">${state.company.name}</span>
         <button type="button" id="collapse" aria-label="Collapse or expand sidebar">${icon('M4 6h16M4 12h16M4 18h16')}</button></div>
       ${allowed().map(([k, label]) => html`<a href="./" data-view="${k}" title="${label}">${icon(ICONS[k])}<span class="label">${label}</span></a>`)}
-      <div class="who"><div class="themes"><span class="label">Sidebar colour</span>
+      <div class="who"><div class="themes" role="group" aria-label="Sidebar colour">
         ${Object.entries(THEMES).map(([key, [colour, name]]) => html`<button type="button" data-theme="${key}" style="background:${colour}" title="${name} sidebar" aria-label="${name} sidebar"></button>`)}</div>
         <span class="label">${state.user.name}</span></div></aside>
     <main><div class="top"><div><button class="btn alt sm menu" aria-label="Menu">☰ Menu</button> <h1 id="title"></h1></div>

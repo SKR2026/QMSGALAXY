@@ -33,7 +33,7 @@ function bars(data, unit, { line = false, top = 0 } = {}) {
   let list = data.filter((d) => typeof d.value === 'number');
   if (top) list = [...list].sort((a, b) => b.value - a.value).slice(0, top);
   if (!list.length) return html`<div class="empty">No finally approved data yet.</div>`;
-  const W = 420, H = 180, T = 18, B = 20, max = Math.max(...list.map((d) => d.value), 0) * 1.1 || 1;
+  const W = 420, H = 135, T = 18, B = 20, max = Math.max(...list.map((d) => d.value), 0) * 1.1 || 1;
   const slot = W / Math.max(list.length, 4), w = Math.min(slot * 0.6, 46);
   const x = (i) => slot * i + slot / 2, y = (v) => T + (1 - Math.max(v, 0) / max) * (H - T - B);
   return html`<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${unit}"><line x1="0" x2="${W}" y1="${H - B}" y2="${H - B}" stroke="#cbd2de"/>
@@ -100,7 +100,7 @@ function groupCards(rows, kpis, factors) {
 
 // Monthly actual as bars (coloured by standing) with the target as a dashed line.
 function monthlyChart(k) {
-  const W = 420, H = 180, L = 6, T = 20, B = 20;
+  const W = 420, H = 135, L = 6, T = 20, B = 20;
   const top = Math.max(...k.months.flatMap((m) => [m.actual, m.target]).filter((v) => typeof v === 'number'), 0) * 1.1 || 1;
   const y = (v) => T + (1 - Math.max(v, 0) / top) * (H - T - B);
   const slot = (W - 2 * L) / Math.max(k.months.length, 4), w = Math.min(slot * 0.6, 46);
@@ -180,7 +180,7 @@ export function categoryView(rows, factors, category) {
   const button = (attr, value, label, on) => html`<button type="button" data-${attr}="${value}" aria-pressed="${on}" class="${on ? 'on' : ''}">${label}</button>`;
   return html`<nav class="submenu" aria-label="${CAT[category]} topics">${['', ...menus].map((m) => button('menu', m, m || 'Summary', m === menu))}</nav>
     <div class="pillrow" role="group" aria-label="Chart view"><span>View</span>${VIEWS.map(([k, label]) => button('chart', k, label, k === view()))}</div>
-    <p class="note">Finally approved data only.${view() === 'month' ? ' Dashed line = target. Faded bar with * = not every entry for that month is approved yet.' : ''}</p>
+    <p class="note">${state.filters.dashboard?.month ? 'Position up to the selected month. ' : ''}Finally approved data only.${view() === 'month' ? ' Dashed line = target. Faded bar with * = not every entry for that month is approved yet.' : ''}</p>
     ${menu ? topic(rows, factors, category, menu, kpis) : summary(rows, factors, category)}`;
 }
 

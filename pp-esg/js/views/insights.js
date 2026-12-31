@@ -30,7 +30,7 @@ const STATUS = { on: ['On track', 'APPROVED'], off: ['Above pathway', 'late'], p
 
 // Bars show actual emissions, the line shows the pathway to the target.
 function pathway(years) {
-  const W = 900, H = 260, L = 8, B = 22, T = 18;
+  const W = 900, H = 195, L = 8, B = 22, T = 18;
   const max = Math.max(...years.map((y) => Math.max(y.actual || 0, y.goal || 0)), 0) * 1.15 || 1;
   const slot = (W - L) / years.length, x = (i) => L + slot * i + slot / 2, y = (v) => T + (1 - v / max) * (H - T - B);
   const every = Math.ceil(years.length / 10);
