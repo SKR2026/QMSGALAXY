@@ -76,6 +76,7 @@ The bell at the top shows each user their own notifications (assignments, submis
 ## Running for many years
 - Lists show 100 records a page, and approval queues read only what is waiting, so old years do not slow them.
 - The Dashboard reads the chosen year and the year before. It grows with entries per year, not with total history.
-- Screens reuse figures for up to a minute. Your own changes show at once; other people's within a minute.
+- Screens reuse figures for a short time. Your own changes show at once; other people's within a minute on work queues and five minutes on charts and reports.
+- The server keeps record lists in memory until something changes. If you edit data in the Firebase console, allow ten minutes.
 - The in-app backup reads the whole database and large files stay in Storage only. As data grows, rely on scheduled Firestore backups (DEPLOYMENT.md §6).
 - Evidence files are the main storage growth.

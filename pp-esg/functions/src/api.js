@@ -2,6 +2,7 @@
 // Single entry point. Authenticates, loads the user's live record, then dispatches.
 const { COL, ROLES, STATUS_LABEL, CATEGORIES } = require('./core/constants');
 const { AppError, denied, bad } = require('./core/util');
+const { forRequest } = require('./core/cache');
 const c = require('./services/common');
 const m = require('./services/masters');
 const a = require('./services/assignments');
@@ -73,9 +74,14 @@ async function handle(deps, request, identity) {
   if (!route) throw bad('Unknown action.');
   const user = await deps.store.get(COL.users, identity.uid);
   if (!user || !user.active) throw denied('Your account is not active. Contact the Super Admin.');
-  const ctx = { ...deps, user: { ...user, id: identity.uid }, authTime: identity.authTime };
+  const scope = forRequest(deps.store);
+  const ctx = { ...deps, store: scope.store, user: { ...user, id: identity.uid }, authTime: identity.authTime };
   c.requireRole(ctx, ...route[0]);
-  return route[1](ctx, data || {});
+  try {
+    return await route[1](ctx, data || {});
+  } finally {
+    await scope.finish();
+  }
 }
 
 module.exports = { handle, ROUTES };

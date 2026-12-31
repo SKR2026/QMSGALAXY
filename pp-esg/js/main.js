@@ -57,7 +57,9 @@ const ICONS = {
   settings: 'M4 6h10M18 6h2M4 12h2M10 12h10M4 18h8M16 18h4M16 4v4M8 10v4M14 16v4',
 };
 const icon = (d) => html`<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
-const THEMES = { blue: '#0b2545', green: '#14532d' };
+// [colour, name]; the light ones use dark lettering.
+const THEMES = { blue: ['#0b2545', 'Blue'], green: ['#14532d', 'Green'], sky: ['#e8f4fd', 'Light blue'], mint: ['#e9f6ec', 'Light green'] };
+const LIGHT = ['sky', 'mint'];
 
 // Look-and-feel choices are remembered in this browser only.
 const pref = {
@@ -67,8 +69,9 @@ const pref = {
 const look = { mini: pref.get('mini') === '1', theme: pref.get('theme') };
 
 function applyLook() {
-  const side = THEMES[look.theme];
+  const side = THEMES[look.theme]?.[0];
   if (side) document.documentElement.style.setProperty('--side', side);
+  $('aside').classList.toggle('light', LIGHT.includes(look.theme));
   $('.shell').classList.toggle('mini', look.mini);
   $('aside').classList.toggle('mini', look.mini);
   const toggle = $('#collapse');
@@ -116,7 +119,10 @@ async function render(refresh) {
   refreshBell();
   const holder = document.createElement('div');
   if (!$('#view').children.length) $('#view').innerHTML = '<div class="loading">Loading…</div>';
+  // Show at once that the click was taken.
+  $('#view').classList.add('busy');
   const ok = await run(null, async () => { await (view ? view(holder, render) : recordsView(holder, id, render)); });
+  if (seq === renderSeq) $('#view').classList.remove('busy');
   if (seq === renderSeq) $('#view').replaceChildren(...(ok ? [holder] : []));
 }
 
@@ -126,7 +132,7 @@ function shell() {
         <button type="button" id="collapse" aria-label="Collapse or expand sidebar">${icon('M4 6h16M4 12h16M4 18h16')}</button></div>
       ${allowed().map(([k, label]) => html`<a href="./" data-view="${k}" title="${label}">${icon(ICONS[k])}<span class="label">${label}</span></a>`)}
       <div class="who"><div class="themes"><span class="label">Sidebar colour</span>
-        ${Object.entries(THEMES).map(([name, colour]) => html`<button type="button" data-theme="${name}" style="background:${colour}" title="${name === 'blue' ? 'Blue' : 'Green'} sidebar" aria-label="${name} sidebar"></button>`)}</div>
+        ${Object.entries(THEMES).map(([key, [colour, name]]) => html`<button type="button" data-theme="${key}" style="background:${colour}" title="${name} sidebar" aria-label="${name} sidebar"></button>`)}</div>
         <span class="label">${state.user.name}</span></div></aside>
     <main><div class="top"><div><button class="btn alt sm menu" aria-label="Menu">☰ Menu</button> <h1 id="title"></h1></div>
       <div class="tools">${state.demoExists && !state.user.isDemo ? html`<label class="note">Data <select id="dataset" style="width:auto"><option value="">Live</option><option value="1" ${state.demo ? 'selected' : ''}>Demo</option></select></label>` : ''}

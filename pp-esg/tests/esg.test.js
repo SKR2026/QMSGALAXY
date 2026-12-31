@@ -168,6 +168,8 @@ test('paged lists show each user only their own queue, 100 at a time', async () 
   // 250 extra records make three pages.
   const one = await w.get('2026-07');
   for (let i = 0; i < 250; i++) await w.deps.store.set('esg_submissions', `x${i}`, { ...one, id: `x${i}`, status: 'APPROVED' });
+  // Written behind the app's back, so say that the records changed.
+  await fn('src/core/cache').bump(w.deps.store);
   const last = await w.sa('rows.page', { scope: 'all', year: 2026, page: 99 });
   assert.equal(last.page, last.pages);
   assert.equal(last.pages, 3);
@@ -224,4 +226,20 @@ test('demo data fills every tab and can be reloaded without touching live record
   const kpis = new Map((await w.sa('bootstrap')).kpis.map((k) => [k.id, k]));
   const filled = new Set(rows.filter((r) => r.status === 'APPROVED').map((r) => `${r.category}:${menuOf(kpis.get(r.kpiId))}`));
   for (const [cat, menus] of Object.entries(MENUS)) for (const m of menus.filter((x) => x !== 'Waste Targets')) assert.ok(filled.has(`${cat}:${m}`), `${cat} ${m}`);
+});
+
+test('the server reuses record lists until something changes, and each user still sees only their own', async () => {
+  const w = await world();
+  let read = 0;
+  const real = w.deps.store.query;
+  w.deps.store.query = async (...a) => { const out = await real(...a); if (a[0] === 'esg_submissions') read += out.length; return out; };
+  const first = await w.sa('dashboard', { year: 2026 });
+  const cold = read;
+  assert.ok(cold > 0);
+  assert.deepEqual(await w.sa('dashboard', { year: 2026 }), first);
+  assert.equal(read, cold, 'nothing read again');
+  await w.move('2026-07', 'approved');
+  const after = await w.sa('dashboard', { year: 2026 });
+  assert.equal(after.counts.approved, first.counts.approved + 1);
+  assert.equal((await w.call(w.newbie, 'rows.list', { year: 2026 })).length, 0);
 });

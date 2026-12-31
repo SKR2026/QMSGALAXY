@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const { COL, ROLES, STATUS } = require('../core/constants');
 const u = require('../core/util');
+const { bump } = require('../core/cache');
 const periods = require('../core/periods');
 const c = require('./common');
 const masters = require('./masters');
@@ -141,6 +142,7 @@ async function restore(ctx, backup) {
       else { await ctx.store.set(name, d.id, d); count++; }
     }
   }
+  await bump(ctx.store);
   return { count };
 }
 
