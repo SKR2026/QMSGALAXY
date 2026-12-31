@@ -65,9 +65,16 @@ const ROUTES = {
   'demo.generate': [[SUPER], adm.generateDemo], 'backup.create': [[SUPER], adm.createBackup], 'reset.run': [[SUPER], adm.startFresh],
 };
 
+// For the sign-in page, so it needs no login: only what is meant to be shown there.
+async function brand(ctx) {
+  const { name, logo, primaryColor } = await c.companySettings(ctx);
+  return { name, logo, primaryColor };
+}
+
 // request: { action, data }, identity: { uid, authTime } | null
 async function handle(deps, request, identity) {
   const { action, data } = request || {};
+  if (action === 'brand.get') return brand({ ...deps, user: null });
   if (action === 'password.forgot') return m.forgotPassword({ ...deps, user: null }, data || {});
   if (!identity?.uid) throw new AppError('unauthenticated', 'Please sign in.');
   const route = Object.hasOwn(ROUTES, action) ? ROUTES[action] : null;

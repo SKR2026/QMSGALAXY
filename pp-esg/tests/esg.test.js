@@ -243,3 +243,13 @@ test('the server reuses record lists until something changes, and each user stil
   assert.equal(after.counts.approved, first.counts.approved + 1);
   assert.equal((await w.call(w.newbie, 'rows.list', { year: 2026 })).length, 0);
 });
+
+test('the sign-in page gets the company logo and name, and nothing else, without signing in', async () => {
+  const w = await world();
+  const logo = `data:image/png;base64,${Buffer.from('89504e470d0a1a0a', 'hex').toString('base64')}`;
+  await w.sa('company.save', { name: 'Acme', logo });
+  const b = await handle(w.deps, { action: 'brand.get' }, null);
+  assert.deepEqual(Object.keys(b).sort(), ['logo', 'name', 'primaryColor']);
+  assert.equal(b.name, 'Acme');
+  assert.equal(b.logo, logo);
+});

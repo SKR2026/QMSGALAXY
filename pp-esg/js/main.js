@@ -80,13 +80,26 @@ function applyLook() {
   document.querySelectorAll('[data-theme]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.theme === (look.theme || 'blue'))));
 }
 
+// The logo and name are remembered in this browser, so the sign-in page can show them at once.
+const BRAND = 'esgBrand';
+const keepBrand = ({ name, logo, primaryColor }) => { try { localStorage.setItem(BRAND, JSON.stringify({ name, logo, primaryColor })); } catch { /* not remembered */ } };
+const keptBrand = () => { try { return JSON.parse(localStorage.getItem(BRAND)) || {}; } catch { return {}; } };
+function showBrand(box, { name, logo, primaryColor }) {
+  if (primaryColor) document.documentElement.style.setProperty('--brand', primaryColor);
+  box.innerHTML = logo ? String(html`<img src="${logo}" alt="${name || 'Company'} logo">`) : '';
+}
+
 function loginView() {
   app.innerHTML = String(html`<div class="login"><form>
+    <div class="brand"></div>
     <h1>ESG Management System</h1><div class="note">Environment · Social · Governance</div>
     <label>Email<input name="email" type="email" required autocomplete="username"></label>
     <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
     <button class="btn">Sign in</button><button type="button" class="link" id="forgot">Forgot password?</button></form></div>`);
   const form = $('form', app);
+  const box = $('.brand', form);
+  showBrand(box, keptBrand());
+  backend.api('brand.get').then((b) => { keepBrand(b); if (box.isConnected) showBrand(box, b); }).catch(() => { /* the remembered logo stays */ });
   form.onsubmit = (e) => { e.preventDefault(); const v = formData(form); run(e.submitter, () => backend.signIn(v.email, v.password)); };
   $('#forgot', app).onclick = (e) => {
     const email = form.elements.email.value;
@@ -98,6 +111,7 @@ function loginView() {
 async function refreshBootstrap() {
   const b = await backend.api('bootstrap');
   Object.assign(state, b);
+  keepBrand(b.company);
   if (b.user.isDemo) state.demo = true;
   else if (!b.demoExists) state.demo = false;
   document.documentElement.style.setProperty('--brand', b.company.primaryColor);

@@ -100,7 +100,7 @@ function groupCards(rows, kpis, factors) {
 
 // Monthly actual as bars (coloured by standing) with the target as a dashed line.
 function monthlyChart(k) {
-  const W = 420, H = 190, L = 2, T = 16, B = 18;
+  const W = 420, H = 215, L = 2, T = 16, B = 18;
   const top = Math.max(...k.months.flatMap((m) => [m.actual, m.target]).filter((v) => typeof v === 'number'), 0) * 1.1 || 1;
   const y = (v) => T + (1 - Math.max(v, 0) / top) * (H - T - B);
   const slot = (W - 2 * L) / Math.max(k.months.length, 4), w = Math.min(slot * 0.72, 56);
@@ -124,10 +124,10 @@ function kpiCard(k, rows) {
   const groups = grouped(own, view(), start()).map((g) => ({ label: g.label, value: consolidate(g.rows).actual }));
   let body;
   if (!numeric) body = html`<div class="checks">${groups.filter((g) => g.value !== null).map((g) => html`<span class="pill">${g.label}: ${show(g.value)}</span>`)}</div>`;
-  else body = view() === 'month' ? monthlyChart(k) : bars(groups, k.unit, { height: 190 });
+  else body = view() === 'month' ? monthlyChart(k) : bars(groups, k.unit, { height: 215 });
   return html`<div class="card kpi" style="border-top:4px solid ${TONE[k.standing]}">
-    <div class="khead">${head}${tags}</div>
-    <div class="now"><b>${show(k.last.actual)}</b> ${k.unit}<span class="note">${monthName(k.last.month)}${k.last.count < k.last.total ? ` (only ${k.last.count} of ${k.last.total} entries approved)` : ''}${typeof k.last.target === 'number' ? ` · target ${show(k.last.target)}` : ''}${numeric ? ` · ${k.direction === 'lower' ? 'lower' : 'higher'} is better` : ''}${k.change === undefined || k.change === null ? '' : ` · ${k.change > 0 ? '+' : ''}${k.change}% on earlier months`}</span></div>
+    <div class="khead"><div>${head}<span class="note">${monthName(k.last.month)}${k.last.count < k.last.total ? ` (only ${k.last.count} of ${k.last.total} entries approved)` : ''}${typeof k.last.target === 'number' ? ` · target ${show(k.last.target)}` : ''}${numeric ? ` · ${k.direction === 'lower' ? 'lower' : 'higher'} is better` : ''}${k.change === undefined || k.change === null ? '' : ` · ${k.change > 0 ? '+' : ''}${k.change}% on earlier months`}</span></div>
+      <div class="side">${tags}<div class="now"><b>${show(k.last.actual)}</b> ${k.unit}</div></div></div>
     ${body}</div>`;
 }
 
