@@ -7,6 +7,7 @@ import { factorsView } from './views/factors.js';
 import { brsrView } from './views/brsr.js';
 import { flowView, netZeroView } from './views/insights.js';
 import { clearCache } from './cache.js';
+import { canExport, exportScreen } from './export.js';
 import { refreshBell, bindBell, resetBell } from './views/bell.js';
 import { bulkView, reportsView, auditView, settingsView, emailsView } from './views/tools.js';
 
@@ -120,6 +121,10 @@ async function refreshBootstrap() {
   document.title = `${b.company.name} — ESG`;
 }
 
+// These screens have their own export buttons, or nothing to list.
+const NO_EXPORT = ['reports', 'brsr', 'settings'];
+let shown = null; // the screen now open, for Excel / PDF
+
 let renderSeq = 0;
 async function render(refresh) {
   if (!state.user) return;
@@ -139,7 +144,11 @@ async function render(refresh) {
   $('#view').classList.add('busy');
   const ok = await run(null, async () => { await (view ? view(holder, render) : recordsView(holder, id, render)); });
   if (seq === renderSeq) $('#view').classList.remove('busy');
-  if (seq === renderSeq) $('#view').replaceChildren(...(ok ? [holder] : []));
+  if (seq === renderSeq) {
+    $('#view').replaceChildren(...(ok ? [holder] : []));
+    shown = ok ? { holder, title } : null;
+    $('#exporters').hidden = !ok || NO_EXPORT.includes(id) || !canExport(holder);
+  }
 }
 
 function shell() {
@@ -151,13 +160,15 @@ function shell() {
         ${Object.entries(THEMES).map(([key, [colour, name]]) => html`<button type="button" data-theme="${key}" style="background:${colour}" title="${name} sidebar" aria-label="${name} sidebar"></button>`)}</div>
         <span class="label">${state.user.name}</span></div></aside>
     <main><div class="top"><div><button class="btn alt sm menu" aria-label="Menu">☰ Menu</button> <h1 id="title"></h1></div>
-      <div class="tools">${state.demoExists && !state.user.isDemo ? html`<label class="note">Data <select id="dataset" style="width:auto"><option value="">Live</option><option value="1" ${state.demo ? 'selected' : ''}>Demo</option></select></label>` : ''}
+      <div class="tools"><div id="exporters" hidden><button type="button" class="btn alt sm" data-export="xlsx">Excel</button> <button type="button" class="btn alt sm" data-export="pdf">PDF</button></div>
+        ${state.demoExists && !state.user.isDemo ? html`<label class="note">Data <select id="dataset" style="width:auto"><option value="">Live</option><option value="1" ${state.demo ? 'selected' : ''}>Demo</option></select></label>` : ''}
         <span id="clmsStatus" class="pill" style="display:none"></span>
         <div class="bell"><button type="button" id="bell" title="Notifications" aria-label="Notifications" aria-expanded="false">${icon('M6 9a6 6 0 1112 0c0 6 2 7 2 8H4c0-1 2-2 2-8M10 20a2 2 0 004 0')}</button><span id="bellCount" hidden></span><div id="bellPanel" hidden></div></div>
         <button type="button" id="logout" title="Sign out" aria-label="Sign out">${icon('M12 3v9M7 6.5a8 8 0 1010 0')}</button></div></div>
       ${state.demo ? html`<div class="demo-banner">DEMO DATA — for demonstration only. Not real company figures.</div>` : ''}
       <div id="view"></div></main></div>`);
   $('#logout').onclick = () => backend.signOut();
+  document.querySelectorAll('[data-export]').forEach((b) => { b.onclick = () => { if (shown) exportScreen(b, shown.holder, shown.title, b.dataset.export); }; });
   bindBell((view) => { history.pushState({ view }, '', location.pathname); render(); }, render);
   $('#collapse').onclick = () => { look.mini = !look.mini; pref.set('mini', look.mini ? '1' : ''); applyLook(); };
   document.querySelectorAll('[data-theme]').forEach((b) => { b.onclick = () => { look.theme = b.dataset.theme; pref.set('theme', look.theme); applyLook(); }; });

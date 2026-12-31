@@ -66,7 +66,7 @@ const ROUTES = {
   'audit.list': [[SUPER], q.auditTrail], 'notifications.list': [[SUPER], q.notificationLog],
   'import.template': [[SUPER, MAKER], imp.template], 'import.preview': [[SUPER, MAKER], imp.preview],
   'import.commit': [[SUPER, MAKER], imp.commit], 'import.history': [[SUPER, MAKER], imp.history],
-  'report.export': [ANY, rep.exportReport],
+  'report.export': [ANY, rep.exportReport], 'table.export': [ANY, rep.exportTable],
   'demo.generate': [[SUPER], adm.generateDemo], 'backup.create': [[SUPER], adm.createBackup], 'reset.run': [[SUPER], adm.startFresh],
 };
 

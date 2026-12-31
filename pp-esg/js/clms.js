@@ -6,7 +6,7 @@ const CACHE = `clms:config:${CLMS_APP_ID}`;
 
 // Actions that only view or export. Everything else is refused while the license is not active.
 const READ_ONLY_OK = new Set(['session.start', 'bootstrap', 'users.list', 'rows.list', 'rows.detail', 'dashboard', 'audit.list', 'notifications.list',
-  'doc.download', 'import.template', 'import.history', 'report.export', 'backup.create', 'password.forgot', 'brand.get', 'mail.pending', 'schedules.list', 'factors.list', 'brsr.get', 'brsr.export', 'inbox.list', 'inbox.read', 'rows.page', 'rows.work', 'insights.flow', 'insights.netzero']);
+  'doc.download', 'import.template', 'import.history', 'report.export', 'table.export', 'backup.create', 'password.forgot', 'brand.get', 'mail.pending', 'schedules.list', 'factors.list', 'brsr.get', 'brsr.export', 'inbox.list', 'inbox.read', 'rows.page', 'rows.work', 'insights.flow', 'insights.netzero']);
 export function assertLicensed(action) {
   const blocked = ['read_only', 'restricted', 'full_lock'].includes(document.documentElement.dataset.clmsMode);
   if (blocked && !READ_ONLY_OK.has(action)) throw new Error('The license is not active. Changes cannot be saved.');

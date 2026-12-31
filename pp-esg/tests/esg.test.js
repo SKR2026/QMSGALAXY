@@ -414,3 +414,16 @@ test('the Developer has Super Admin functions and the Super Admin cannot touch t
   await w.call(dev, 'users.save', { ...root, id: 'root', active: false });
   await rejects(w.call(dev, 'users.save', { ...person, id: dev, roles: ['superadmin'] }), /Developer/);
 });
+
+test('a screen can be exported, and All Submissions can be searched by KPI', async () => {
+  const w = await world();
+  assert.equal((await w.sa('rows.page', { scope: 'all', search: 'dies' })).total, 4);
+  assert.equal((await w.sa('rows.page', { scope: 'all', search: 'water' })).total, 0);
+  const sections = [{ name: 'Users', head: ['Name', 'Value'], body: [['A', 1], ['=1+1', 2]] }, { name: 'Users', head: ['X'], body: [['y']] }];
+  for (const format of ['xlsx', 'pdf']) {
+    const out = await w.call(w.maker, 'table.export', { format, title: 'User Management', sections });
+    assert.match(out.name, new RegExp(`^User-Management-.*\\.${format}$`));
+    assert.ok(out.base64.length > 500);
+  }
+  await rejects(w.sa('table.export', { format: 'pdf', title: 'x', sections: [] }), /Nothing/);
+});

@@ -33,13 +33,17 @@ function bindBulkApprove(el, ready, reload) {
 export async function recordsView(el, key, reload) {
   const view = VIEWS[key];
   const f = (state.filters[key] ||= { year: ['all', 'assignments', 'submissions'].includes(key) ? fiscalYear() : '' });
-  const out = await api('rows.page', { scope: key, demo: state.demo, year: f.year || undefined, plantId: f.plantId, status: f.status, page: f.page });
+  const query = { scope: key, demo: state.demo, year: f.year || undefined, plantId: f.plantId, status: f.status, search: f.search };
+  const out = await api('rows.page', { ...query, page: f.page });
   const rows = out.rows;
   const canDelete = key === 'all' && has('superadmin') && rows.length > 0;
   const ready = key === 'final' && has('superadmin') ? rows.filter((r) => r.status === 'PENDING_ADMIN') : [];
   const canMail = ['entry', 'submissions', 'checking', 'final'].includes(key);
   const pending = canMail ? (await api('mail.pending')).count : 0;
   const unlocks = key === 'final' && has('superadmin') ? (await api('rows.page', { scope: 'unlock', demo: state.demo })).rows : [];
+  // The export covers every page of the current selection, not only the one shown.
+  el.exportData = async () => [{ name: view.title, head: ['Plant', 'KPI code', 'KPI', 'Period', 'Due', 'Value', 'Unit', 'Target', 'Status', 'Log date'],
+    body: (await allRows(query)).map((r) => [r.plantName, r.kpiCode, r.kpiName, r.periodLabel, r.dueDate, r.value ?? '', r.unit, r.target ?? '', `${r.statusLabel}${r.overdue ? ' (overdue)' : ''}`, logDate(r.loggedAt)]) }];
   el.innerHTML = String(html`
     ${unlocks.length ? html`<div class="card" style="margin-bottom:12px"><h2>Unlock requests (${unlocks.length})</h2>
       ${table(['Plant', 'KPI', 'Period', 'Requested by', 'Reason', ''], unlocks.map((r) => [r.plantName, html`<b>${r.kpiCode}</b> ${r.kpiName}`, r.periodLabel,
@@ -48,6 +52,8 @@ export async function recordsView(el, key, reload) {
       ${select('year', 'Reporting year', yearOptions(), f.year, key === 'all' ? undefined : 'All years')}
       ${select('plantId', 'Plant', state.plants.filter((p) => !!p.isDemo === state.demo).map((p) => [p.id, p.name]), f.plantId, 'All plants')}
       ${select('status', 'Status', [...Object.entries(state.statusLabels), ['OVERDUE', 'Overdue']], f.status, 'All statuses')}
+      ${key === 'all' ? html`<label>Search KPI<input type="search" name="search" value="${f.search || ''}" placeholder="Code or name, then Enter" list="kpiList"></label>
+      <datalist id="kpiList">${state.kpis.filter((k) => !!k.isDemo === state.demo).map((k) => html`<option value="${k.code} ${k.name}"></option>`)}</datalist>` : ''}
     </form>
     ${canMail ? html`<div class="actions" style="margin:0 0 10px"><button type="button" class="btn" id="sendMail" ${pending ? '' : 'disabled'}>Send email notification${pending ? ` (${pending})` : ''}</button>
       <span class="note">${pending ? 'One consolidated email to the next level. If you do not press it, it goes within 2 hours.' : 'No new entries waiting to be emailed.'}</span></div>` : ''}
@@ -57,6 +63,7 @@ export async function recordsView(el, key, reload) {
     rows.map((r) => [...(canDelete ? [html`<input type="checkbox" data-pick="${r.id}" aria-label="Select ${r.kpiCode} ${r.periodLabel}">`] : []), ...(ready.length ? [r.status === 'PENDING_ADMIN' ? html`<input type="checkbox" data-approve="${r.id}" aria-label="Select ${r.kpiCode} ${r.periodLabel}">` : ''] : []), r.plantName, html`<b>${r.kpiCode}</b> ${r.kpiName}`, r.periodLabel, r.dueDate, `${show(r.value)}${r.value === null ? '' : ` ${r.unit}`}`, show(r.target), statusPill(r), logDate(r.loggedAt) || '—',
       html`<button class="btn alt sm" data-open="${r.id}">${view.action || 'View'}</button>`]))}${pager(out)}</div>`);
   $('form', el).onchange = (e) => { Object.assign(f, formData(e.currentTarget), { page: 1 }); reload(); };
+  $('form', el).onsubmit = (e) => e.preventDefault();
   bindPager(el, f, reload);
   if (ready.length) bindBulkApprove(el, ready, reload);
   const send = $('#sendMail', el);
@@ -68,6 +75,16 @@ export async function recordsView(el, key, reload) {
   };
   if (canDelete) bindBulkDelete(el, 'entries.delete', 'entry(ies) with their history and documents', reload);
   el.querySelectorAll('[data-open]').forEach((b) => { b.onclick = () => openRecord(b.dataset.open, reload); });
+}
+
+// All pages of a list, for export.
+export async function allRows(query) {
+  const rows = [];
+  for (let page = 1, pages = 1; page <= pages && rows.length < 20000; page++) {
+    const out = await api('rows.page', { ...query, page, export: true });
+    rows.push(...out.rows); pages = out.pages;
+  }
+  return rows;
 }
 
 // Date and time in India, e.g. 31/12/2026, 02:41 pm.

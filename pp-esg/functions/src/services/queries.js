@@ -83,9 +83,12 @@ async function page(ctx, d = {}) {
   else list = await rows(ctx, { ...base, year: base.year || await currentYear(ctx), status: exact });
   if (scope === 'submissions') list = list.filter((r) => r.version > 0);
   if (d.status) list = list.filter((r) => (d.status === 'OVERDUE' ? r.overdue : r.status === d.status));
-  const pages = Math.max(1, Math.ceil(list.length / PAGE));
+  const wanted = String(d.search || '').trim().toLowerCase();
+  if (wanted) list = list.filter((r) => `${r.kpiCode} ${r.kpiName}`.toLowerCase().includes(wanted));
+  const size = d.export ? 2000 : PAGE;
+  const pages = Math.max(1, Math.ceil(list.length / size));
   const at = Math.min(pages, Math.max(1, Math.floor(Number(d.page)) || 1));
-  return { total: list.length, page: at, pages, rows: list.slice((at - 1) * PAGE, at * PAGE) };
+  return { total: list.length, page: at, pages, rows: list.slice((at - 1) * size, at * size) };
 }
 
 // The Maker and Checker home screen: open work, plus this year's approvals.

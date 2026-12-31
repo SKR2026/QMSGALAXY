@@ -1,4 +1,5 @@
 // Plant, user, KPI and assignment management.
+import { allRows } from './records.js';
 import { api } from '../backend.js';
 import { MENUS, menuOf, menusFor } from '../esg.js';
 import { bindBulkDelete, html, state, $, has, show, run, table, openDrawer, closeDrawer, formData, input, select, options, checks, statusPill, liveOrDemo, yearOptions, fiscalYear, toast, pager, bindPager } from '../ui.js';
@@ -126,6 +127,12 @@ export async function assignView(el, reload) {
     <div class="card">${table(['Plant', 'KPI', 'Period', 'Maker', 'Checker', 'Due', 'Target', 'Status', ''], rows.map((r) => [r.plantName, `${r.kpiCode} ${r.kpiName}`, r.periodLabel, r.makerName, r.checkerName, r.dueDate, show(r.target), statusPill(r),
       r.status === 'APPROVED' ? '' : html`<button class="btn alt sm" data-edit="${r.id}">Change</button>${r.status === 'NOT_STARTED' ? html` <button class="btn alt sm" data-del="${r.id}">Remove</button>` : ''}`]))}${pager(out)}</div>`);
   el.querySelectorAll('[data-stop]').forEach((b) => { b.onclick = async () => { if (confirm('Stop opening new periods for this KPI?') && await run(b, () => api('schedules.stop', { id: b.dataset.stop }), 'Stopped.')) reload(); }; });
+  el.exportData = async () => [
+    { name: 'Assignments', head: ['Plant', 'KPI code', 'KPI', 'Period', 'Maker', 'Checker', 'Due', 'Target', 'Status'],
+      body: (await allRows({ demo: state.demo, year: f.year, plantId: f.plantId })).map((r) => [r.plantName, r.kpiCode, r.kpiName, r.periodLabel, r.makerName, r.checkerName, r.dueDate, r.target ?? '', r.statusLabel]) },
+    { name: 'Recurring assignments', head: ['Plant', 'KPI', 'Frequency', 'Maker', 'Checker', 'Next period'],
+      body: schedules.map((s) => [nameOf(state.plants, s.plantId), kpiOf(s.kpiId), FREQUENCY[s.frequency], nameOf(users, s.makerId), nameOf(users, s.checkerId), s.nextLabel]) },
+  ];
   $('form', el).onchange = (e) => { state.filters.assign = formData(e.currentTarget); reload(); };
   bindPager(el, f, reload);
   el.querySelectorAll('[data-del]').forEach((b) => { b.onclick = async () => { if (confirm('Remove this assignment?') && await run(b, () => api('assignments.delete', { id: b.dataset.del }), 'Removed.')) reload(); }; });
