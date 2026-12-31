@@ -62,9 +62,14 @@ export async function auditView(el, reload) {
   $('form', el).onchange = (e) => { state.filters.audit = formData(e.currentTarget); reload(); };
 }
 
+export async function emailsView(el) {
+  const log = await api('notifications.list');
+  el.innerHTML = String(html`<div class="card"><h2>Email notification log</h2><p class="note">The latest 100 emails, newest first.</p>${table(['When', 'To', 'Subject', 'Status', 'Error'],
+    log.slice(0, 100).map((n) => [new Date(n.createdAt).toLocaleString('en-IN'), n.to, n.subject, n.status, n.error]), 'No emails sent yet.')}</div>`);
+}
+
 export async function settingsView(el, reload) {
   const c = state.company, s = state.system;
-  const log = await api('notifications.list');
   el.innerHTML = String(html`
     <div class="two">
       <div class="card"><h2>Company</h2><form class="form" id="company">
@@ -100,8 +105,7 @@ export async function settingsView(el, reload) {
         <div class="wide checks">${[['assignments', 'Assignments'], ['kpis', 'KPI master'], ['plants', 'Plants'], ['users', 'Users (except Super Admins)'], ['periods', 'Custom periods'], ['company', 'Company settings and logo']].map(([k, l]) => html`<label><input type="checkbox" name="${k}" data-bool>${l}</label>`)}</div>
         <div class="wide actions"><button type="button" class="btn alt" id="backup">1. Take and download backup</button></div>
         ${input('confirm', '2. Type RESET ALL DATA', '', 'autocomplete="off"')}<div class="actions"><button class="btn danger">3. Reset system</button></div></form></div>
-      <p class="note">Start Fresh requires a sign-in from the last 5 minutes. <button class="link" id="relog">Sign in again now</button></p></div>
-    <div class="card"><h2>Email notification log</h2>${table(['When', 'To', 'Subject', 'Status', 'Error'], log.slice(0, 100).map((n) => [new Date(n.createdAt).toLocaleString('en-IN'), n.to, n.subject, n.status, n.error]))}</div>`);
+      <p class="note">Start Fresh requires a sign-in from the last 5 minutes. <button class="link" id="relog">Sign in again now</button></p></div>`);
 
   const submit = (id, fn, message) => {
     const form = $(id, el);

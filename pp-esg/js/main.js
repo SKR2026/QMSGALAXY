@@ -8,7 +8,7 @@ import { brsrView } from './views/brsr.js';
 import { flowView, netZeroView } from './views/insights.js';
 import { clearCache } from './cache.js';
 import { refreshBell, bindBell, resetBell } from './views/bell.js';
-import { bulkView, reportsView, auditView, settingsView } from './views/tools.js';
+import { bulkView, reportsView, auditView, settingsView, emailsView } from './views/tools.js';
 
 const NAV = [
   ['dashboard', 'Dashboard', null, dashboardView],
@@ -28,6 +28,7 @@ const NAV = [
   ['bulk', 'Bulk Upload', ['superadmin', 'maker'], bulkView],
   ['reports', 'Reports', null, reportsView],
   ['brsr', 'BRSR Report', ['superadmin', 'management', 'plantadmin'], brsrView],
+  ['emails', 'Email Notifications', ['superadmin'], emailsView],
   ['audit', 'Audit Trail', ['superadmin'], auditView],
   ['settings', 'Settings', ['superadmin'], settingsView],
 ];
@@ -53,6 +54,7 @@ const ICONS = {
   factors: 'M4 8h14l-4-4M20 16H6l4 4',
   bulk: 'M12 16V4M7 9l5-5 5 5M4 16v4h16v-4',
   reports: 'M4 20V10M10 20V4M16 20v-7M21 20H3',
+  emails: 'M3 6h18v12H3zM3 7l9 7 9-7',
   audit: 'M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l4 2',
   settings: 'M4 6h10M18 6h2M4 12h2M10 12h10M4 18h8M16 18h4M16 4v4M8 10v4M14 16v4',
 };
