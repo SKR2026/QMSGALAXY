@@ -3,7 +3,7 @@ import { api } from '../backend.js';
 import { MENUS, menuOf, menusFor } from '../esg.js';
 import { bindBulkDelete, html, state, $, has, show, run, table, openDrawer, closeDrawer, formData, input, select, options, checks, statusPill, liveOrDemo, yearOptions, fiscalYear, toast, pager, bindPager } from '../ui.js';
 
-const ROLE_LABEL = { superadmin: 'Super Admin', maker: 'Maker', checker: 'Checker', management: 'Management', plantadmin: 'Plant Admin' };
+const ROLE_LABEL = { superadmin: 'Super Admin', maker: 'Maker', checker: 'Checker', management: 'Management', plantadmin: 'Plant Admin', developer: 'Developer' };
 const yesNo = (v) => (v === false ? 'Inactive' : 'Active');
 const plantName = (id) => state.plants.find((p) => p.id === id)?.name || '—';
 const flag = (name, label, on) => html`<label class="checks"><span><input type="checkbox" name="${name}" data-bool ${on ? 'checked' : ''}>${label}</span></label>`;
@@ -38,12 +38,15 @@ export async function plantsView(el, reload) {
 
 export async function usersView(el, reload) {
   const users = (await api('users.list')).filter((u) => u.roles.includes('superadmin') || !!u.isDemo === state.demo);
-  const roleList = Object.entries(ROLE_LABEL).filter(([r]) => has('superadmin') || ['maker', 'checker'].includes(r));
+  const developer = users.find((u) => u.roles.includes('developer'));
+  // Developer is offered only while there is no such account, or on that account itself.
+  const roleList = (u) => Object.entries(ROLE_LABEL).filter(([r]) => (r === 'developer' ? has('superadmin') && (!developer || developer.id === u.id) : has('superadmin') || ['maker', 'checker'].includes(r)));
+  const locked = (u) => u.roles.includes('developer') && !has('developer');
   el.innerHTML = String(html`<div class="actions" style="margin:0 0 12px"><button class="btn" data-edit="">Add user</button>${has('superadmin') ? html`<button type="button" class="btn alt" id="transfer">Transfer KPIs by user ID</button>` : ''}</div><div class="card">${has('superadmin') ? html`<div class="actions" style="margin:0 0 10px"><label class="checks"><span><input type="checkbox" id="pickAll">Select all</span></label>
       <button type="button" class="btn danger sm" id="deleteSelected" disabled>Delete selected</button></div>` : ''}${table([...(has('superadmin') ? [''] : []), 'Employee ID', 'Name', 'Email', 'Roles', 'Plants', 'Status', ''],
-    users.map((u) => [...(has('superadmin') ? [u.id === state.user.id ? '' : html`<input type="checkbox" data-pick="${u.id}" aria-label="Select ${u.name}">`] : []), u.employeeId, u.name, u.email, u.roles.map((r) => ROLE_LABEL[r]).join(', '), u.plantIds.map(plantName).join(', '), yesNo(u.active),
-      has('superadmin') || u.roles.every((r) => ['maker', 'checker'].includes(r))
-        ? html`<button class="btn alt sm" data-edit="${u.id}">Edit</button> <button class="btn alt sm" data-reset="${u.id}">Reset password</button> ${has('superadmin') && u.id !== state.user.id ? html`<button class="btn danger sm" data-delete="${u.id}">Delete</button>` : ''}` : '']))}</div>`);
+    users.map((u) => [...(has('superadmin') ? [u.id === state.user.id || u.roles.includes('developer') ? '' : html`<input type="checkbox" data-pick="${u.id}" aria-label="Select ${u.name}">`] : []), u.employeeId, u.name, u.email, u.roles.map((r) => ROLE_LABEL[r]).join(', '), u.plantIds.map(plantName).join(', '), yesNo(u.active),
+      locked(u) ? html`<span class="note">Protected</span>` : has('superadmin') || u.roles.every((r) => ['maker', 'checker'].includes(r))
+        ? html`<button class="btn alt sm" data-edit="${u.id}">Edit</button> <button class="btn alt sm" data-reset="${u.id}">Reset password</button> ${has('superadmin') && u.id !== state.user.id && !u.roles.includes('developer') ? html`<button class="btn danger sm" data-delete="${u.id}">Delete</button>` : ''}` : '']))}</div>`);
   if (has('superadmin')) {
     bindBulkDelete(el, 'users.delete', 'user(s)', reload);
     $('#transfer', el).onclick = () => transferDrawer(reload);
@@ -54,7 +57,7 @@ export async function usersView(el, reload) {
     editor(id ? 'Edit user' : 'Add user', html`${input('employeeId', 'Employee ID', u.employeeId, 'required')}${input('name', 'Employee name', u.name, 'required')}
       ${input('email', 'Email ID', u.email, 'required type="email"')}${input('department', 'Department', u.department)}
       ${input('designation', 'Designation', u.designation)}${input('reportingManager', 'Reporting manager', u.reportingManager)}
-      ${checks('roles', 'Roles', roleList, u.roles)}${checks('plantIds', 'Plants', liveOrDemo(state.plants).map((p) => [p.id, p.name]), u.plantIds)}
+      ${checks('roles', 'Roles', roleList(u), u.roles)}${checks('plantIds', 'Plants', liveOrDemo(state.plants).map((p) => [p.id, p.name]), u.plantIds)}
       ${flag('active', 'Active', u.active !== false)}${id ? '' : html`<div class="wide note">The user receives an email with a link to set their own password.</div>`}`,
       (v) => api('users.save', { ...v, id: id || undefined }), reload, true);
   });

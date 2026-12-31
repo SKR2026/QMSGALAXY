@@ -80,7 +80,10 @@ async function parties(ctx, s) {
   const [plant, kpi, maker, checker, users] = await Promise.all([
     ctx.store.get(COL.plants, s.plantId), ctx.store.get(COL.kpis, s.kpiId), s.makerId ? ctx.store.get(COL.users, s.makerId) : null,
     s.checkerId ? ctx.store.get(COL.users, s.checkerId) : null, ctx.store.query(COL.users)]);
-  return { plant, kpi, maker, checker, admins: users.filter((x) => x.active && x.roles.includes(ROLES.SUPER)) };
+  // Approval mail goes to the Super Admins who run the system; the Developer gets it only if there is no one else.
+  const supers = users.filter((x) => x.active && x.roles.includes(ROLES.SUPER));
+  const running = supers.filter((x) => !x.roles.includes(ROLES.DEV));
+  return { plant, kpi, maker, checker, admins: running.length ? running : supers };
 }
 async function mail(ctx, s, to, subject, intro, action, remarks) {
   const p = await parties(ctx, s);

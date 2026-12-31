@@ -37,6 +37,7 @@ Only the Super Admin can add, change or delete them (**Conversion Factors**). En
 - For a new year, add a new factor with its starting month. Do not overwrite the old one.
 - Do not give a factor to two KPIs that record the same energy (for example *Electricity consumption* and *Electricity purchased*), or it is counted twice.
 - **KPI Assignment**: choose plant, KPIs, Maker, Checker, a frequency (monthly, quarterly, half-yearly or yearly), a start month and the due day. New periods then open by themselves until you press **Stop**.
+- **Developer account**: one account with every Super Admin function. Create it in **User Management** (tick **Developer**). After that the Super Admin cannot edit, deactivate, reset or delete it. Its actions appear in the Audit Trail like anyone else's.
 - **Locked entries**: finally approved entries show a lock. The Maker opens one (My Submissions) and presses **Request unlock** with a reason. You see it under Super Admin Approvals → **Unlock requests**: unlock or reject. An unlocked entry goes through Checker and Super Admin again.
 - **Super Admin Approvals**: open an entry to approve or return it, or tick several and press **Approve selected**.
 - Calculated GJ and tCO2e appear on the dashboard only; they are not in the PDF/Excel reports and do not affect scores.

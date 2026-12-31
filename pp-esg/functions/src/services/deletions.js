@@ -47,6 +47,7 @@ async function deleteUsers(ctx, d) {
     const subs = await ctx.store.query(COL.submissions);
     const open = subs.filter((s) => (s.makerId === id || s.checkerId === id) && s.status !== STATUS.APPROVED);
     const why = id === ctx.user.id ? 'You cannot delete your own account.'
+      : user.roles.includes(ROLES.DEV) ? 'The Developer account cannot be deleted.'
       : user.roles.includes(ROLES.SUPER) && !all.some((x) => x.id !== id && x.active && x.roles.includes(ROLES.SUPER)) ? 'At least one active Super Admin is required.'
         : open.length ? `Still Maker or Checker on ${open.length} open entries. Reassign or delete those first.` : '';
     if (why) { failures.push({ id, name: user.name, message: why }); continue; }

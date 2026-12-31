@@ -397,3 +397,20 @@ test('an approved entry is locked until the Super Admin accepts the Maker unlock
   await w.call(w.maker, 'entry.save', { id, value: 11 });
   assert.equal((await w.get('2026-07')).value, 11);
 });
+
+test('the Developer has Super Admin functions and the Super Admin cannot touch that account', async () => {
+  const w = await world();
+  const root = await w.deps.store.get('users', 'root');
+  const person = { employeeId: 'DEV', name: 'Dev', email: 'dev@co.com', roles: ['developer'] };
+  const dev = (await w.sa('users.save', person)).id;
+  assert.deepEqual((await w.deps.store.get('users', dev)).roles, ['superadmin', 'developer']);
+  await rejects(w.sa('users.save', { ...person, employeeId: 'D2', email: 'd2@co.com' }), /already/);
+  await rejects(w.sa('users.save', { ...person, id: dev, roles: ['maker'], plantIds: [w.P1] }), /Developer/);
+  await rejects(w.sa('users.save', { ...person, id: dev, roles: ['superadmin'], active: false }), /Developer/);
+  await rejects(w.sa('users.reset', { id: dev }), /Developer/);
+  assert.equal((await w.sa('users.delete', { ids: [dev], confirm: 'DELETE' })).deleted, 0);
+  // the Developer can do what a Super Admin does, and manage the Super Admin
+  assert.ok(await w.call(dev, 'audit.list', {}));
+  await w.call(dev, 'users.save', { ...root, id: 'root', active: false });
+  await rejects(w.call(dev, 'users.save', { ...person, id: dev, roles: ['superadmin'] }), /Developer/);
+});

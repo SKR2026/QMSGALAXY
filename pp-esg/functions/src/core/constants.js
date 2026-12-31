@@ -1,6 +1,6 @@
 'use strict';
 
-const ROLES = { SUPER: 'superadmin', MAKER: 'maker', CHECKER: 'checker', MGMT: 'management', PLANT: 'plantadmin' };
+const ROLES = { SUPER: 'superadmin', MAKER: 'maker', CHECKER: 'checker', MGMT: 'management', PLANT: 'plantadmin', DEV: 'developer' };
 
 const STATUS = {
   NOT_STARTED: 'NOT_STARTED',

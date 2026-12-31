@@ -39,7 +39,9 @@ function cleanUser(d) {
   const roles = [...new Set([].concat(d.roles || []).filter(Boolean))];
   if (!roles.length) throw u.bad('Select at least one role.');
   roles.forEach((r) => u.oneOf(r, Object.values(ROLES), 'Role'));
-  if (roles.includes(ROLES.SUPER) && roles.length > 1) throw u.bad('Super Admin cannot be combined with other roles.');
+  // The Developer has every Super Admin function; the extra role only protects the account.
+  if (roles.includes(ROLES.DEV) && !roles.includes(ROLES.SUPER)) roles.unshift(ROLES.SUPER);
+  if (roles.includes(ROLES.SUPER) && roles.some((r) => r !== ROLES.SUPER && r !== ROLES.DEV)) throw u.bad('Super Admin cannot be combined with other roles.');
   return {
     employeeId: u.str(d.employeeId, 'Employee ID', { max: 40 }), name: u.str(d.name, 'Employee name'),
     email: u.email(d.email), department: u.str(d.department, 'Department', { required: false }),
@@ -50,7 +52,8 @@ function cleanUser(d) {
 }
 
 // Plant Admins may only manage Maker/Checker accounts inside their own plants.
-function checkUserScope(actor, target) {
+function checkUserScope(actor, target, current = target) {
+  if (current.roles.includes(ROLES.DEV) && !c.has(actor, ROLES.DEV)) throw u.denied('Only the Developer can change the Developer account.');
   if (c.isSuper(actor)) return;
   if (!c.has(actor, ROLES.PLANT)) throw u.denied();
   if (target.roles.some((r) => !PLANT_ADMIN_MAY_GRANT.includes(r))) throw u.denied('Plant Admins can manage only Maker and Checker accounts.');
@@ -77,7 +80,7 @@ async function saveUser(ctx, d) {
   if (d.id && !existing) throw u.notFound('User not found.');
   if (existing) checkUserScope(ctx.user, existing);
   const user = cleanUser(d);
-  checkUserScope(ctx.user, user);
+  checkUserScope(ctx.user, user, existing || { roles: [] });
   if (existing && existing.email !== user.email && !c.isSuper(ctx.user)) throw u.denied('Only the Super Admin can change a login email.');
   const plants = c.byId(await ctx.store.query(COL.plants));
   user.plantIds.forEach((p) => { if (!plants.has(p)) throw u.bad('Unknown plant selected.'); });
@@ -88,6 +91,13 @@ async function saveUser(ctx, d) {
   const all = await ctx.store.query(COL.users);
   if (all.some((x) => x.id !== d.id && x.email === user.email)) throw u.bad(`Email ${user.email} is already in use.`);
   if (all.some((x) => x.id !== d.id && x.employeeId.toLowerCase() === user.employeeId.toLowerCase())) throw u.bad(`Employee ID ${user.employeeId} is already in use.`);
+  if (user.roles.includes(ROLES.DEV)) {
+    // One account only. While there is none, a Super Admin may create it; afterwards only the Developer holds it.
+    if (!c.isSuper(ctx.user)) throw u.denied();
+    if (user.isDemo) throw u.bad('A demo account cannot be the Developer.');
+    if (all.some((x) => x.id !== d.id && x.roles.includes(ROLES.DEV))) throw u.bad('There is already a Developer account.');
+  }
+  if (existing?.roles.includes(ROLES.DEV) && (!user.active || !user.roles.includes(ROLES.DEV))) throw u.bad('The Developer account cannot be deactivated or lose the Developer role.');
   if (existing && existing.roles.includes(ROLES.SUPER) && (!user.active || !user.roles.includes(ROLES.SUPER))) {
     if (existing.id === ctx.user.id) throw u.bad('You cannot remove your own Super Admin access.');
     if (all.filter((x) => x.active && x.roles.includes(ROLES.SUPER)).length < 2) throw u.bad('At least one active Super Admin is required.');
