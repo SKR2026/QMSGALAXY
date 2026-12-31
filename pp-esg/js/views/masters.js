@@ -8,8 +8,10 @@ const yesNo = (v) => (v === false ? 'Inactive' : 'Active');
 const plantName = (id) => state.plants.find((p) => p.id === id)?.name || '—';
 const flag = (name, label, on) => html`<label class="checks"><span><input type="checkbox" name="${name}" data-bool ${on ? 'checked' : ''}>${label}</span></label>`;
 
-function editor(title, fields, save, reload) {
+// big: a wide window with more columns, so that a long form fits without scrolling.
+function editor(title, fields, save, reload, big = false) {
   const panel = openDrawer(html`<h2>${title}</h2><form class="form">${fields}<div class="wide actions"><button class="btn">Save</button></div></form>`);
+  if (big) { const form = $('form', panel); form.classList.add('big'); form.parentElement.classList.add('big'); }
   $('form', panel).onsubmit = async (e) => {
     e.preventDefault();
     const out = await run(e.submitter, () => save(formData(e.target)), 'Saved.');
@@ -54,7 +56,7 @@ export async function usersView(el, reload) {
       ${input('designation', 'Designation', u.designation)}${input('reportingManager', 'Reporting manager', u.reportingManager)}
       ${checks('roles', 'Roles', roleList, u.roles)}${checks('plantIds', 'Plants', liveOrDemo(state.plants).map((p) => [p.id, p.name]), u.plantIds)}
       ${flag('active', 'Active', u.active !== false)}${id ? '' : html`<div class="wide note">The user receives an email with a link to set their own password.</div>`}`,
-      (v) => api('users.save', { ...v, id: id || undefined }), reload);
+      (v) => api('users.save', { ...v, id: id || undefined }), reload, true);
   });
 }
 
@@ -77,7 +79,7 @@ export async function kpisView(el, reload) {
     const panel = editor(id ? 'Edit KPI' : 'Add KPI', html`${input('code', 'KPI code', k.code, 'required')}${input('name', 'KPI name', k.name, 'required')}
       ${select('category', 'ESG category', Object.entries(state.categories), k.category)}${input('subcategory', 'Sub-menu (pick or type a new one)', k.subcategory, 'list="menus"')}<datalist id="menus"></datalist>
       ${input('charts', 'Pie chart (optional), e.g. Waste by type=Plastic', (k.charts || []).map((c) => `${c.group}=${c.part}`).join('; '))}
-      <label class="wide">Description<textarea name="description" rows="2">${k.description}</textarea></label>
+      <label class="span2">Description<textarea name="description" rows="1">${k.description}</textarea></label>
       ${input('unit', 'Measurement unit', k.unit, 'required')}${select('valueType', 'Value type', list(['number', 'percent', 'boolean', 'text']), k.valueType)}
       ${input('formula', 'Calculation formula (optional), e.g. recycled / generated * 100', k.formula)}
       ${input('inputLabels', 'Input names, e.g. recycled=Waste recycled; generated=Waste generated', (k.inputs || []).map((i) => `${i.key}=${i.label}`).join('; '))}
@@ -87,11 +89,11 @@ export async function kpisView(el, reload) {
       ${select('aggregation', 'Consolidation across periods / plants', [['sum', 'Add up'], ['average', 'Average'], ['first', 'Earliest value'], ['last', 'Latest value'], ['formula', 'Recalculate from inputs'], ['none', 'Do not consolidate']], k.aggregation, 'Automatic')}
       ${input('framework', 'Framework (Custom, BRSR, …)', k.framework || 'Custom')}${input('brsrRef', 'BRSR reference (mapping)', k.brsrRef)}${input('otherRefs', 'Other framework references', k.otherRefs)}
       ${checks('plantIds', 'Applicable plants (none ticked = all)', liveOrDemo(state.plants).map((p) => [p.id, p.name]), k.plantIds)}
-      ${flag('mandatory', 'Mandatory', k.mandatory !== false)}${flag('evidenceRequired', 'Supporting document required', k.evidenceRequired)}${flag('active', 'Active', k.active !== false)}`,
+      <div class="wide checks">${flag('mandatory', 'Mandatory', k.mandatory !== false)}${flag('evidenceRequired', 'Supporting document required', k.evidenceRequired)}${flag('active', 'Active', k.active !== false)}</div>`,
       (v) => {
         const pairs = (text) => text.split(';').map((p) => p.split('=').map((x) => x.trim())).filter((p) => p.length === 2);
         return api('kpis.save', { ...v, id: id || undefined, inputs: pairs(v.inputLabels).map(([key, label]) => ({ key, label })), charts: pairs(v.charts).map(([group, part]) => ({ group, part })) });
-      }, reload);
+      }, reload, true);
     const category = $('[name=category]', panel);
     const suggest = () => { $('#menus', panel).innerHTML = String(html`${(MENUS[category.value] ? menusFor(category.value, liveOrDemo(state.kpis)) : []).map((m) => html`<option value="${m}"></option>`)}`); };
     category.onchange = suggest;
