@@ -286,3 +286,25 @@ test('KPI units come from the Unit Master that only the Super Admin changes', as
   const units = (await w.sa('bootstrap')).units;
   assert.ok(units.includes('m3') && !units.includes('SCM'));
 });
+
+test('entry updates are emailed together, once, and only if they still apply', async () => {
+  const { sendDigests } = require('../functions/src/services/notify');
+  const w = await world();
+  const run = () => sendDigests({ ...w.deps, user: null });
+  const ids = ['2026-04', '2026-05'].map((p) => `${w.P1}_${w.kpi}_${p}`);
+  await w.sa('assignments.create', { items: ids.map((_, i) => ({ plantId: w.P1, kpiId: w.kpi, makerId: w.maker, checkerId: w.checker, periodKey: `2026-0${4 + i}`, dueDate: '2026-12-31' })) });
+  await run();
+  const before = w.deps._test.sent.length;
+  for (const id of ids) { await w.call(w.maker, 'entry.save', { id, value: 5 }); await w.call(w.maker, 'entry.submit', { id }); }
+  assert.equal(w.deps._test.sent.length, before, 'nothing goes out per entry');
+  assert.equal((await run()).emails, 1);
+  assert.equal(w.deps._test.sent.length, before + 1);
+  assert.match(w.deps._test.sent.at(-1).subject, /2 Submitted for checking/);
+  assert.equal((await run()).emails, 0, 'already sent');
+  // Returned and submitted again before the next run: the Checker is told once; the old return is dropped for the Maker.
+  const rev = async () => (await w.deps.store.get('esg_submissions', ids[0])).rev;
+  await w.call(w.checker, 'check.decide', { id: ids[0], decision: 'return', remarks: 'Recheck', rev: await rev() });
+  await w.call(w.maker, 'entry.submit', { id: ids[0] });
+  assert.deepEqual(await run(), { emails: 1, entries: 1, failed: 0 });
+  assert.equal(w.deps._test.sent.at(-1).to, (await w.deps.store.get('users', w.checker)).email);
+});

@@ -172,6 +172,10 @@ test('reports export, logo restriction, notifications, reminders', async () => {
   assert.ok(deps._test.sent.some((m) => /Overdue/.test(m.subject)));
   await call(maker, 'entry.save', { id, value: 90 });
   await call(maker, 'entry.submit', { id });
+  assert.ok(!deps._test.sent.some((m) => /Submitted for checking/.test(m.subject)), 'no email for a single entry');
+  assert.equal((await call(maker, 'mail.pending')).count, 1);
+  assert.equal((await call(maker, 'mail.send')).entries, 1);
+  assert.equal((await call(maker, 'mail.send')).entries, 0, 'never sent twice');
   assert.ok(deps._test.sent.some((m) => m.to === 'checker1@co.com' && /Submitted for checking/.test(m.subject)));
   for (const type of ['plant', 'consolidated', 'environment', 'social', 'governance', 'kpi', 'monthly', 'quarterly', 'annual', 'assignments', 'pending', 'approval']) {
     for (const format of ['xlsx', 'pdf']) {

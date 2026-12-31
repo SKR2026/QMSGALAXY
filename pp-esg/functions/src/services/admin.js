@@ -10,7 +10,7 @@ const masters = require('./masters');
 const { createAssignments } = require('./assignments');
 const workflow = require('./workflow');
 const { showcase, inChunks } = require('./demo-showcase');
-const { notify, retryFailed, submissionRows } = require('./notify');
+const { notify, retryFailed, submissionRows, sendDigests } = require('./notify');
 const catalogue = require('./catalogue');
 const esgCatalogue = require('./catalogue-esg');
 
@@ -240,9 +240,12 @@ async function daily(ctx) {
       eventKey: `${bucket}:${s.id}:${s.dueDate}`, recordId: s.id, user: U.get(s.makerId), subject: late ? 'Overdue submission' : 'Submission due soon',
       intro: late ? 'This KPI submission is past its due date.' : 'This KPI submission is due soon.',
       rows: submissionRows(s, P.get(s.plantId), K.get(s.kpiId)), action: 'Enter and submit the data.',
+      queue: { title: late ? 'Overdue submission' : 'Submission due soon', entryStatus: s.status, reminder: true,
+        line: `${late ? 'Overdue' : 'Due soon'}: ${K.get(s.kpiId)?.code} ${K.get(s.kpiId)?.name} | ${P.get(s.plantId)?.name} | ${s.periodLabel} | due ${s.dueDate}` },
     });
     sent++;
   }
+  await sendDigests(ctx, { reminder: true });
   await retryFailed(ctx);
   return { considered: sent };
 }

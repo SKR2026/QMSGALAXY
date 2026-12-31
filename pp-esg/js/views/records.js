@@ -19,18 +19,29 @@ export async function recordsView(el, key, reload) {
   const out = await api('rows.page', { scope: key, demo: state.demo, year: f.year || undefined, plantId: f.plantId, status: f.status, page: f.page });
   const rows = out.rows;
   const canDelete = key === 'all' && has('superadmin') && rows.length > 0;
+  const canMail = ['entry', 'submissions', 'checking', 'final'].includes(key);
+  const pending = canMail ? (await api('mail.pending')).count : 0;
   el.innerHTML = String(html`
     <form class="filters">
       ${select('year', 'Reporting year', yearOptions(), f.year, key === 'all' ? undefined : 'All years')}
       ${select('plantId', 'Plant', state.plants.filter((p) => !!p.isDemo === state.demo).map((p) => [p.id, p.name]), f.plantId, 'All plants')}
       ${select('status', 'Status', [...Object.entries(state.statusLabels), ['OVERDUE', 'Overdue']], f.status, 'All statuses')}
     </form>
+    ${canMail ? html`<div class="actions" style="margin:0 0 10px"><button type="button" class="btn" id="sendMail" ${pending ? '' : 'disabled'}>Send email notification${pending ? ` (${pending})` : ''}</button>
+      <span class="note">${pending ? 'One consolidated email to the next level. If you do not press it, it goes within 2 hours.' : 'No new entries waiting to be emailed.'}</span></div>` : ''}
     <div class="card">${canDelete ? html`<div class="actions" style="margin:0 0 10px"><label class="checks"><span><input type="checkbox" id="pickAll">Select all ${rows.length} on this page</span></label>
       <button type="button" class="btn danger sm" id="deleteSelected" disabled>Delete selected</button></div>` : ''}${table([...(canDelete ? [''] : []), 'Plant', 'KPI', 'Period', 'Due', 'Value', 'Target', 'Status', ''],
     rows.map((r) => [...(canDelete ? [html`<input type="checkbox" data-pick="${r.id}" aria-label="Select ${r.kpiCode} ${r.periodLabel}">`] : []), r.plantName, html`<b>${r.kpiCode}</b> ${r.kpiName}`, r.periodLabel, r.dueDate, `${show(r.value)}${r.value === null ? '' : ` ${r.unit}`}`, show(r.target), statusPill(r),
       html`<button class="btn alt sm" data-open="${r.id}">${view.action || 'View'}</button>`]))}${pager(out)}</div>`);
   $('form', el).onchange = (e) => { Object.assign(f, formData(e.currentTarget), { page: 1 }); reload(); };
   bindPager(el, f, reload);
+  const send = $('#sendMail', el);
+  if (send) send.onclick = async () => {
+    let out;
+    if (!await run(send, async () => { out = await api('mail.send'); })) return;
+    toast(out.failed ? 'The email could not be sent. It will be tried again automatically.' : out.emails ? `${out.emails} email(s) sent covering ${out.entries} update(s).` : 'No email sent: email is switched off, or there was nothing new.', !!out.failed);
+    reload(true);
+  };
   if (canDelete) bindBulkDelete(el, 'entries.delete', 'entry(ies) with their history and documents', reload);
   el.querySelectorAll('[data-open]').forEach((b) => { b.onclick = () => openRecord(b.dataset.open, reload); });
 }

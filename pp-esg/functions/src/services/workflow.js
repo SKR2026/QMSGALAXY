@@ -82,7 +82,9 @@ async function mail(ctx, s, to, subject, intro, action, remarks) {
   const targets = to === 'admins' ? p.admins : [p[to]];
   for (const user of targets) {
     await notify(ctx, { eventKey: `wf:${s.id}:${s.rev}:${subject}`, recordId: s.id, user, demo: s.isDemo, subject: `${subject}: ${p.kpi.code} ${s.periodLabel}`, intro, action,
-      rows: [...submissionRows(s, p.plant, p.kpi), ['Remarks', remarks]] });
+      rows: [...submissionRows(s, p.plant, p.kpi), ['Remarks', remarks]],
+      queue: { title: subject, entryStatus: s.status, byUserId: ctx.user.id,
+        line: `${subject}: ${p.kpi.code} ${p.kpi.name} | ${p.plant?.name} | ${s.periodLabel} | due ${s.dueDate}${remarks ? ` | ${remarks}` : ''}` } });
   }
 }
 

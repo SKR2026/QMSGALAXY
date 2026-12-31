@@ -11,6 +11,7 @@ const q = require('./services/queries');
 const imp = require('./services/imports');
 const rep = require('./services/reports');
 const adm = require('./services/admin');
+const mailer = require('./services/notify');
 const del = require('./services/deletions');
 const fac = require('./services/factors');
 const brsr = require('./services/brsr');
@@ -46,6 +47,7 @@ const ROUTES = {
   'plants.save': [[SUPER], m.savePlant],
   'users.list': [[SUPER, PLANT], m.listUsers], 'users.save': [[SUPER, PLANT], m.saveUser], 'users.reset': [[SUPER, PLANT], m.adminPasswordReset],
   'users.delete': [[SUPER], del.deleteUsers], 'entries.delete': [[SUPER], del.deleteEntries], 'kpis.delete': [[SUPER], del.deleteKpis],
+  'mail.pending': [[SUPER, ROLES.MAKER, ROLES.CHECKER], mailer.myPending], 'mail.send': [[SUPER, ROLES.MAKER, ROLES.CHECKER], mailer.sendMine],
   'kpis.save': [[SUPER], m.saveKpiFromForm], 'units.save': [[SUPER], m.saveUnits], 'kpis.library': [[SUPER], adm.loadLibrary],
   'factors.list': [ANY, fac.listFactors], 'factors.save': [[SUPER], fac.saveFactor], 'factors.delete': [[SUPER], fac.deleteFactor],
   'brsr.get': [[SUPER, MGMT, PLANT], brsr.build], 'brsr.export': [[SUPER, MGMT, PLANT], brsr.exportBrsr], 'brsr.save': [[SUPER], brsr.save],

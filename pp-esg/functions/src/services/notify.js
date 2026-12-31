@@ -47,6 +47,7 @@ async function deliver(ctx, log, message) {
 }
 
 // msg: { eventKey, user, subject, intro, rows, list, action, link?, button?, demo?, secret?, recordId?, view? }
+// queue: { title, line, entryStatus, byUserId, reminder } holds the message back for the consolidated email.
 async function notify(ctx, msg) {
   if (!msg.user) return;
   const company = await companySettings(ctx);
@@ -58,21 +59,86 @@ async function notify(ctx, msg) {
     // Password links are credentials: never stored in the log, so those mails are not retried.
     content: msg.secret ? null : content,
   };
+  if (msg.queue) Object.assign(log, msg.queue, { digest: true, status: log.demo ? 'suppressed' : 'pending' });
   try { await ctx.store.create(COL.notifications, id, log); }
   catch (e) { if (e.code === 'already-exists' || e.code === 6) return (await ctx.store.get(COL.notifications, id))?.status; throw e; }
+  if (msg.queue) return log.status;
   return deliver(ctx, log, render(company, content));
 }
 
 async function retryFailed(ctx) {
   const company = await companySettings(ctx);
   for (const log of await ctx.store.query(COL.notifications, { status: 'failed' })) {
-    if (log.content && log.attempts < 3) await deliver(ctx, log, render(company, log.content));
+    if (log.content && !log.digest && log.attempts < 3) await deliver(ctx, log, render(company, log.content));
   }
 }
+
+/* ---------- Consolidated email ---------- */
+const setLog = (ctx, log, patch) => ctx.store.set(COL.notifications, log.id, { ...log, ...patch, updatedAt: ctx.now().toISOString() });
+// Taken in a transaction, so the button and the timer can never both send the same update.
+const claim = (ctx, id) => ctx.store.transaction(async (tx) => {
+  const log = await tx.get(COL.notifications, id);
+  if (log?.status !== 'pending') return null;
+  tx.set(COL.notifications, id, { ...log, status: 'sending', updatedAt: ctx.now().toISOString() });
+  return log;
+});
+
+// One email for each person, with every update not yet mailed to them.
+// Updates that no longer apply (the entry has moved on, or was deleted) are left out.
+async function sendDigests(ctx, where = {}) {
+  const waiting = (await ctx.store.query(COL.notifications, { ...where, status: 'pending' })).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const out = { emails: 0, entries: 0, failed: 0 };
+  if (!waiting.length) return out;
+  const company = await companySettings(ctx);
+  const people = new Map();
+  for (const x of waiting) people.set(x.userId, [...(people.get(x.userId) || []), x]);
+  for (const [userId, logs] of people) {
+    const user = await ctx.store.get(COL.users, userId);
+    const items = [], seen = new Set();
+    for (const found of logs) {
+      const log = await claim(ctx, found.id);
+      if (!log) continue;
+      const entry = await ctx.store.get(COL.submissions, log.recordId);
+      if (!user?.active || !entry || entry.status !== log.entryStatus || seen.has(log.recordId)) await setLog(ctx, log, { status: 'superseded' });
+      else { items.push(log); seen.add(log.recordId); }
+    }
+    if (!items.length) continue;
+    const titles = new Map();
+    for (const x of items) titles.set(x.title, (titles.get(x.title) || 0) + 1);
+    const lines = items.slice(0, 100).map((x) => x.line);
+    if (items.length > lines.length) lines.push(`and ${items.length - lines.length} more in the application`);
+    const message = render(company, { name: user.name, intro: `Here are your ${items.length} new KPI update(s).`, list: lines,
+      action: 'Open the application to see these entries and act on those waiting for you.', link: ctx.config.appUrl });
+    const subject = `[ESG] ${[...titles].map(([t, n]) => `${n} ${t}`).join(', ')}`;
+    let status = 'sent', error = '';
+    try {
+      if (ctx.config.emailMode === 'off') status = 'suppressed';
+      else await ctx.mailer.send({ to: ctx.config.emailMode === 'redirect' ? ctx.config.redirectTo : user.email, subject, ...message, fromName: company.name });
+    } catch (e) { status = 'failed'; error = String(e.message).slice(0, 300); }
+    for (const x of items) {
+      // A failed send goes back in the queue, three times at most.
+      const attempts = (x.attempts || 0) + 1;
+      await setLog(ctx, x, { status: status === 'failed' && attempts < 3 ? 'pending' : status, error, attempts });
+    }
+    if (status === 'failed') out.failed++;
+    else { out.emails += status === 'sent' ? 1 : 0; out.entries += items.length; }
+  }
+  return out;
+}
+
+// The signed-in user's own entries whose email has not gone out yet.
+async function myPending(ctx) {
+  const waiting = await ctx.store.query(COL.notifications, { byUserId: ctx.user.id, status: 'pending' });
+  const current = new Set();
+  // Only updates that still apply are counted, as only those will be sent.
+  for (const x of waiting) if ((await ctx.store.get(COL.submissions, x.recordId))?.status === x.entryStatus) current.add(x.recordId);
+  return { count: current.size };
+}
+const sendMine = (ctx) => sendDigests(ctx, { byUserId: ctx.user.id });
 
 const submissionRows = (s, plant, kpi) => [
   ['Plant', plant?.name], ['KPI', `${kpi?.code} — ${kpi?.name}`], ['Reporting period', s.periodLabel],
   ['Current status', STATUS_LABEL[s.status]], ['Due date', s.dueDate],
 ];
 
-module.exports = { notify, retryFailed, submissionRows, render };
+module.exports = { notify, retryFailed, submissionRows, render, sendDigests, myPending, sendMine };

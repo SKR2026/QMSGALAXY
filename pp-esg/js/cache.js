@@ -6,7 +6,7 @@ const QUEUES = new Set(['rows.page', 'rows.work']);
 const KEEP = new Set(['rows.list', 'rows.page', 'rows.work', 'dashboard', 'factors.list', 'brsr.get', 'insights.flow', 'insights.netzero']);
 // Actions that change no figures, so the cache can stay.
 const HARMLESS = new Set(['session.start', 'bootstrap', 'users.list', 'rows.detail', 'audit.list', 'notifications.list', 'inbox.list', 'inbox.read',
-  'doc.download', 'import.template', 'import.history', 'report.export', 'brsr.export', 'backup.create', 'password.forgot', 'brand.get']);
+  'doc.download', 'import.template', 'import.history', 'report.export', 'brsr.export', 'backup.create', 'password.forgot', 'brand.get', 'mail.pending']);
 const store = new Map();
 
 export const clearCache = () => store.clear();
