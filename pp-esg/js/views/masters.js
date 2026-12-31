@@ -120,16 +120,31 @@ export async function assignView(el, reload) {
   const nameOf = (list, id) => list.find((x) => x.id === id)?.name || '—';
   const kpiOf = (id) => { const k = state.kpis.find((x) => x.id === id); return k ? `${k.code} ${k.name}` : id; };
   const rows = out.rows;
+  const removable = rows.filter((r) => r.status === 'NOT_STARTED');
   const people = (role, plantId) => liveOrDemo(users).filter((u) => u.active && u.roles.includes(role) && (!plantId || u.plantIds.includes(plantId))).map((u) => [u.id, u.name]);
   const plants = liveOrDemo(state.plants).filter((p) => p.active);
   el.innerHTML = String(html`
     <div class="actions" style="margin:0 0 12px"><button class="btn" id="new">Assign KPIs</button><button class="btn alt" id="move">Transfer KPIs by user ID</button><a class="btn alt" href="./" data-view="bulk" style="text-decoration:none">Bulk upload</a></div>
     <form class="filters">${select('year', 'Reporting year', yearOptions(), f.year)}${select('plantId', 'Plant', plants.map((p) => [p.id, p.name]), f.plantId, 'All plants')}</form>
         <details class="card"><summary><b>Recurring assignments (${schedules.length})</b></summary><p class="note">Each new period opens by itself on its first day. Stop ends future periods; entries already opened stay.</p>
-      ${table(['Plant', 'KPI', 'Frequency', 'Maker', 'Checker', 'Next period', ''], schedules.map((s) => [nameOf(state.plants, s.plantId), kpiOf(s.kpiId), FREQUENCY[s.frequency], nameOf(users, s.makerId), nameOf(users, s.checkerId),
+      ${schedules.length ? html`<div class="actions" style="margin:0 0 10px"><label class="checks"><span><input type="checkbox" id="stopAll">Select all ${schedules.length}</span></label>
+      <button type="button" class="btn danger sm" id="stopSelected" disabled>Delete selected</button></div>` : ''}${table(['', 'Plant', 'KPI', 'Frequency', 'Maker', 'Checker', 'Next period', ''], schedules.map((s) => [html`<input type="checkbox" data-sched="${s.id}" aria-label="Select recurring assignment">`, nameOf(state.plants, s.plantId), kpiOf(s.kpiId), FREQUENCY[s.frequency], nameOf(users, s.makerId), nameOf(users, s.checkerId),
         s.problem ? html`${s.nextLabel}<div class="errors">Waiting: ${s.problem}</div>` : s.nextLabel, html`<button class="btn alt sm" data-stop="${s.id}">Stop</button>`]), 'None yet. Use Assign KPIs.')}</details>
-    <div class="card">${table(['Plant', 'KPI', 'Period', 'Maker', 'Checker', 'Due', 'Target', 'Status', ''], rows.map((r) => [r.plantName, `${r.kpiCode} ${r.kpiName}`, r.periodLabel, r.makerName, r.checkerName, r.dueDate, show(r.target), statusPill(r),
+    <div class="card">${removable.length ? html`<div class="actions" style="margin:0 0 10px"><label class="checks"><span><input type="checkbox" id="pickAll">Select all ${removable.length} not started on this page</span></label>
+      <button type="button" class="btn danger sm" id="deleteSelected" disabled>Delete selected</button></div>` : ''}${table(['', 'Plant', 'KPI', 'Period', 'Maker', 'Checker', 'Due', 'Target', 'Status', ''], rows.map((r) => [r.status === 'NOT_STARTED' ? html`<input type="checkbox" data-pick="${r.id}" aria-label="Select ${r.kpiCode} ${r.periodLabel}">` : '', r.plantName, `${r.kpiCode} ${r.kpiName}`, r.periodLabel, r.makerName, r.checkerName, r.dueDate, show(r.target), statusPill(r),
       r.status === 'APPROVED' ? '' : html`<button class="btn alt sm" data-edit="${r.id}">Change</button>${r.status === 'NOT_STARTED' ? html` <button class="btn alt sm" data-del="${r.id}">Remove</button>` : ''}`]))}${pager(out)}</div>`);
+  if (removable.length) bindBulkDelete(el, 'assignments.bulkDelete', 'assignment(s)', reload);
+  const ticks = [...el.querySelectorAll('[data-sched]')], stopSelected = $('#stopSelected', el);
+  if (stopSelected) {
+    const update = () => { const n = ticks.filter((x) => x.checked).length; stopSelected.disabled = !n; stopSelected.textContent = n ? `Delete selected (${n})` : 'Delete selected'; };
+    $('#stopAll', el).onchange = (e) => { ticks.forEach((x) => { x.checked = e.target.checked; }); update(); };
+    ticks.forEach((x) => { x.onchange = update; });
+    stopSelected.onclick = async () => {
+      const ids = ticks.filter((x) => x.checked).map((x) => x.dataset.sched);
+      if (!confirm(`Delete ${ids.length} recurring assignment(s)? No new periods will open for them. Entries already opened stay.`)) return;
+      if (await run(stopSelected, async () => { for (const id of ids) await api('schedules.stop', { id }); }, `${ids.length} deleted.`)) reload();
+    };
+  }
   el.querySelectorAll('[data-stop]').forEach((b) => { b.onclick = async () => { if (confirm('Stop opening new periods for this KPI?') && await run(b, () => api('schedules.stop', { id: b.dataset.stop }), 'Stopped.')) reload(); }; });
   el.exportData = async () => [
     { name: 'Assignments', head: ['Plant', 'KPI code', 'KPI', 'Period', 'Maker', 'Checker', 'Due', 'Target', 'Status'],

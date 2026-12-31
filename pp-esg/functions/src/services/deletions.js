@@ -4,6 +4,8 @@ const { COL, ROLES, STATUS } = require('../core/constants');
 const u = require('../core/util');
 const c = require('./common');
 
+const { deleteAssignment } = require('./assignments');
+const { deleteFactor } = require('./factors');
 function checkRequest(ctx, d) {
   c.requireRole(ctx, ROLES.SUPER);
   const ids = [...new Set([].concat(d.ids || []).filter((x) => typeof x === 'string' && x && !x.includes('/')))];
@@ -93,4 +95,28 @@ async function deleteKpis(ctx, d) {
   return { deleted, failures };
 }
 
-module.exports = { deleteEntries, deleteKpis, deleteUsers };
+// Several assignments at once. As singly, only those with no data entered go; the rest are reported.
+async function deleteAssignments(ctx, d) {
+  const failures = [];
+  let deleted = 0;
+  for (const id of checkRequest(ctx, d)) {
+    const s = await ctx.store.get(COL.submissions, id);
+    if (!s) continue;
+    if (s.status !== STATUS.NOT_STARTED) { failures.push({ id, name: s.periodLabel, message: 'Data has been entered.' }); continue; }
+    await deleteAssignment(ctx, { id });
+    deleted++;
+  }
+  return { deleted, failures };
+}
+
+async function deleteFactors(ctx, d) {
+  let deleted = 0;
+  for (const id of checkRequest(ctx, d)) {
+    if (!(await ctx.store.get(COL.factors, id))) continue;
+    await deleteFactor(ctx, { id });
+    deleted++;
+  }
+  return { deleted, failures: [] };
+}
+
+module.exports = { deleteEntries, deleteKpis, deleteUsers, deleteAssignments, deleteFactors };

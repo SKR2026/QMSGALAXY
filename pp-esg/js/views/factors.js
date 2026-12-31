@@ -1,6 +1,6 @@
 // Conversion factors (Super Admin only; the server enforces this too).
 import { api } from '../backend.js';
-import { html, state, $, show, run, table, openDrawer, closeDrawer, formData, input, select, liveOrDemo } from '../ui.js';
+import { bindBulkDelete, html, state, $, show, run, table, openDrawer, closeDrawer, formData, input, select, liveOrDemo } from '../ui.js';
 
 const num = (v) => (v === null || v === undefined ? '—' : String(v));
 const SCOPE = { 0: 'None', 1: 'Scope 1', 2: 'Scope 2' };
@@ -14,7 +14,8 @@ export async function factorsView(el, reload) {
   const cells = (f) => [name(f.kpiId), f.unit, f.from, num(f.energy), num(f.ghg), num(f.mass), SCOPE[f.scope], f.renewable ? 'Yes' : 'No', f.source];
   const HEAD = ['Source KPI', 'Per 1', 'Applies from', 'GJ', 'tCO2e', 'Tonnes', 'Scope', 'Renewable', 'Source of figure'];
   el.innerHTML = String(html`<div class="actions" style="margin:0 0 12px"><button class="btn" id="add">Add factor</button></div>
-    <div class="card"><h2>Factors in use</h2>${table([...HEAD, ''], saved.map((f, i) => [...cells(f), html`<button class="btn alt sm" data-edit="${i}">Edit</button> <button class="btn danger sm" data-del="${f.id}">Delete</button>`]),
+    <div class="card"><h2>Factors in use</h2>${saved.length ? html`<div class="actions" style="margin:0 0 10px"><label class="checks"><span><input type="checkbox" id="pickAll">Select all ${saved.length}</span></label>
+      <button type="button" class="btn danger sm" id="deleteSelected" disabled>Delete selected</button></div>` : ''}${table(['', ...HEAD, ''], saved.map((f, i) => [html`<input type="checkbox" data-pick="${f.id}" aria-label="Select factor for ${kpis.get(f.kpiId).code} from ${f.from}">`, ...cells(f), html`<button class="btn alt sm" data-edit="${i}">Edit</button> <button class="btn danger sm" data-del="${f.id}">Delete</button>`]),
       'No factors yet, so energy (GJ) and GHG (tCO2e) are not calculated.')}
       <p class="note">A factor applies from its month until a later one for the same KPI. To record a new year's value, add a new factor rather than editing the old one, so past figures stay the same. Every change is in the audit trail.</p></div>
     ${pending.length ? html`<div class="card"><h2>Suggested factors, not in use until you save them</h2>${table([...HEAD, ''], pending.map((f, i) => [...cells(f), html`<button class="btn alt sm" data-use="${i}">Review and save</button>`]))}
@@ -34,6 +35,7 @@ export async function factorsView(el, reload) {
       if (await run(e.submitter, () => api('factors.save', formData(e.target)), 'Factor saved.')) { closeDrawer(); reload(); }
     };
   };
+  if (saved.length) bindBulkDelete(el, 'factors.bulkDelete', 'factor(s). Figures that used them will be recalculated', reload);
   $('#add', el).onclick = () => edit({}, 'Add factor');
   el.querySelectorAll('[data-edit]').forEach((b) => { b.onclick = () => edit(saved[b.dataset.edit], 'Edit factor'); });
   el.querySelectorAll('[data-use]').forEach((b) => { b.onclick = () => edit(pending[b.dataset.use], 'Review suggested factor'); });

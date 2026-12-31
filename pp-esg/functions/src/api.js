@@ -48,6 +48,7 @@ const ROUTES = {
   'plants.save': [[SUPER], m.savePlant],
   'users.list': [[SUPER, PLANT], m.listUsers], 'users.save': [[SUPER, PLANT], m.saveUser], 'users.reset': [[SUPER, PLANT], m.adminPasswordReset],
   'users.delete': [[SUPER], del.deleteUsers], 'entries.delete': [[SUPER], del.deleteEntries], 'kpis.delete': [[SUPER], del.deleteKpis],
+  'assignments.bulkDelete': [[SUPER], del.deleteAssignments], 'factors.bulkDelete': [[SUPER], del.deleteFactors],
   'schedules.create': [[SUPER], sch.createSchedules], 'schedules.list': [[SUPER], sch.listSchedules], 'schedules.stop': [[SUPER], sch.stopSchedule],
   'mail.pending': [[SUPER, ROLES.MAKER, ROLES.CHECKER], mailer.myPending], 'mail.send': [[SUPER, ROLES.MAKER, ROLES.CHECKER], mailer.sendMine],
   'kpis.save': [[SUPER], m.saveKpiFromForm], 'units.save': [[SUPER], m.saveUnits], 'kpis.library': [[SUPER], adm.loadLibrary],

@@ -427,3 +427,15 @@ test('a screen can be exported, and All Submissions can be searched by KPI', asy
   }
   await rejects(w.sa('table.export', { format: 'pdf', title: 'x', sections: [] }), /Nothing/);
 });
+
+test('assignments and factors can be deleted in bulk; entries with data stay', async () => {
+  const w = await world();
+  await w.move('2026-07', 'draft');
+  const out = await w.sa('assignments.bulkDelete', { ids: [w.id('2026-07'), w.id('2026-08'), w.id('2026-09')], confirm: 'DELETE' });
+  assert.equal(out.deleted, 2);
+  assert.equal(out.failures.length, 1);
+  await w.sa('factors.save', { kpiId: w.kpi, from: '2026-04', ghg: 2.5, energy: 35, scope: 1, source: 'test' });
+  const [f] = (await w.sa('factors.list')).factors;
+  await rejects(w.call(w.maker, 'factors.bulkDelete', { ids: [f.id], confirm: 'DELETE' }), /./);
+  assert.equal((await w.sa('factors.bulkDelete', { ids: [f.id], confirm: 'DELETE' })).deleted, 1);
+});
