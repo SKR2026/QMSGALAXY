@@ -34,7 +34,7 @@ async function bootstrap(ctx) {
     const mine = new Set((await Promise.all(own)).flat().filter((s) => c.canSee(ctx.user, s)).map((s) => s.kpiId));
     visible = kpis.filter((k) => mine.has(k.id));
   }
-  return { user: ctx.user, company, system, plants, kpis: visible, periods, demoExists, statusLabels: STATUS_LABEL, categories: CATEGORIES };
+  return { user: ctx.user, company, system, units: m.unitList(system.units, kpis), plants, kpis: visible, periods, demoExists, statusLabels: STATUS_LABEL, categories: CATEGORIES };
 }
 async function sessionStart(ctx) {
   await c.audit(ctx, 'LOGIN', { recordId: ctx.user.id });
@@ -45,8 +45,8 @@ const ROUTES = {
   'session.start': [ANY, sessionStart], bootstrap: [ANY, bootstrap],
   'plants.save': [[SUPER], m.savePlant],
   'users.list': [[SUPER, PLANT], m.listUsers], 'users.save': [[SUPER, PLANT], m.saveUser], 'users.reset': [[SUPER, PLANT], m.adminPasswordReset],
-  'users.delete': [[SUPER], del.deleteUsers], 'entries.delete': [[SUPER], del.deleteEntries],
-  'kpis.save': [[SUPER], m.saveKpi], 'kpis.library': [[SUPER], adm.loadLibrary],
+  'users.delete': [[SUPER], del.deleteUsers], 'entries.delete': [[SUPER], del.deleteEntries], 'kpis.delete': [[SUPER], del.deleteKpis],
+  'kpis.save': [[SUPER], m.saveKpiFromForm], 'units.save': [[SUPER], m.saveUnits], 'kpis.library': [[SUPER], adm.loadLibrary],
   'factors.list': [ANY, fac.listFactors], 'factors.save': [[SUPER], fac.saveFactor], 'factors.delete': [[SUPER], fac.deleteFactor],
   'brsr.get': [[SUPER, MGMT, PLANT], brsr.build], 'brsr.export': [[SUPER, MGMT, PLANT], brsr.exportBrsr], 'brsr.save': [[SUPER], brsr.save],
   'inbox.list': [ANY, inbox.list], 'inbox.read': [ANY, inbox.read],

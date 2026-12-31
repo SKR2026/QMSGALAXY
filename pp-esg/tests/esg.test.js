@@ -253,3 +253,36 @@ test('the sign-in page gets the company logo and name, and nothing else, without
   assert.equal(b.name, 'Acme');
   assert.equal(b.logo, logo);
 });
+
+test('the Super Admin bulk deletes KPIs that hold no data; one with data is kept', async () => {
+  const w = await world();
+  const spare = (await w.sa('kpis.save', { code: 'D2', name: 'Spare', category: 'E', subcategory: 'Energy Consumption', unit: 'KL' })).id;
+  await w.sa('assignments.create', { items: [{ plantId: w.P1, kpiId: spare, makerId: w.maker, checkerId: w.checker, periodKey: '2026-04', dueDate: '2026-05-10' }] });
+  await w.sa('assignments.create', { items: [{ plantId: w.P1, kpiId: w.kpi, makerId: w.maker, checkerId: w.checker, periodKey: '2026-04', dueDate: '2026-05-10' }] });
+  await w.call(w.maker, 'entry.save', { id: `${w.P1}_${w.kpi}_2026-04`, value: 5 });
+  await assert.rejects(w.call(w.maker, 'kpis.delete', { ids: [spare], confirm: 'DELETE' }));
+  await assert.rejects(w.sa('kpis.delete', { ids: [spare], confirm: 'no' }), /DELETE/);
+  const out = await w.sa('kpis.delete', { ids: [spare, w.kpi], confirm: 'DELETE' });
+  assert.equal(out.deleted, 1);
+  assert.match(out.failures[0].message, /1 entries with data/);
+  assert.equal(await w.deps.store.get('kpi_master', spare), null);
+  assert.ok(await w.deps.store.get('kpi_master', w.kpi));
+  assert.deepEqual(await w.deps.store.query('kpi_assignments', { kpiId: spare }), []);
+  assert.ok((await w.deps.store.query('kpi_assignments', { kpiId: w.kpi })).length > 0);
+});
+
+test('KPI units come from the Unit Master that only the Super Admin changes', async () => {
+  const w = await world();
+  const kpi = (unit, code) => w.sa('kpis.save', { code, name: code, category: 'E', subcategory: 'Water', unit });
+  await assert.rejects(kpi('litres', 'U1'), /not in the Unit Master/);
+  await assert.rejects(w.call(w.maker, 'units.save', { add: 'litres' }));
+  await w.sa('units.save', { add: 'm3' });
+  await assert.rejects(w.sa('units.save', { add: 'M3' }), /already/);
+  const id = (await kpi('M3', 'U2')).id;
+  assert.equal((await w.deps.store.get('kpi_master', id)).unit, 'm3');
+  await assert.rejects(w.sa('units.save', { remove: 'm3' }), /used by 1/);
+  await w.sa('units.save', { remove: 'SCM' });
+  await w.sa('system.save', { reminderDaysBefore: 3, overdueEveryDays: 3, maxFileMB: 5 });
+  const units = (await w.sa('bootstrap')).units;
+  assert.ok(units.includes('m3') && !units.includes('SCM'));
+});

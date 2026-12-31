@@ -79,7 +79,8 @@ function conversionCards(rows, factors, measure, top) {
 function groupCards(rows, kpis, factors) {
   return [...chartGroups(kpis)].flatMap(([name, members]) => {
     const part = new Map(members.map((m) => [m.kpi.id, m.part]));
-    const units = [...new Set(members.map((m) => m.kpi.unit))];
+    // "KL" and "kL" are one unit.
+    const units = [...new Map(members.map((m) => [String(m.kpi.unit).toLowerCase(), m.kpi.unit])).values()];
     let list = rows.filter((r) => r.status === 'APPROVED' && part.has(r.kpiId) && typeof r.value === 'number');
     let unit = units[0], note = '';
     if (units.length > 1) { // e.g. waste in kg and used oil in litres: compare in tonnes

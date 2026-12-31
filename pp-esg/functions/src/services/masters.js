@@ -148,6 +148,49 @@ async function forgotPassword(ctx, d) {
   return { ok: true };
 }
 
+/* ---------- Unit master ---------- */
+const DEFAULT_UNITS = ['%', 'Count', 'GJ', 'Headcount', 'Hours', 'INR', 'INR lakh', 'KL', 'L', 'MT', 'Man-hours', 'Nos', 'SCM', 'Text', 'Yes/No', 'kWh', 'kg', 'mg/m3', 'per million man-hours', 'tCO2e'];
+const sameUnit = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+// The saved list (or the standard one), plus any unit a KPI already uses. One spelling for each unit.
+function unitList(saved, kpis) {
+  const out = [];
+  for (const unit of [...(saved || DEFAULT_UNITS), ...kpis.map((k) => k.unit)]) if (unit && !out.some((x) => sameUnit(x, unit))) out.push(unit);
+  return out.sort((a, b) => a.localeCompare(b));
+}
+const currentUnits = async (ctx) => unitList((await c.systemSettings(ctx)).units, await ctx.store.query(COL.kpis));
+// A unit entered for a KPI must be one from the list; it is stored in the list's spelling.
+function pickUnit(units, value, current) {
+  if (current && value === current) return current;
+  const found = units.find((x) => sameUnit(x, String(value ?? '').trim()));
+  if (!found) throw u.bad(`Measurement unit "${value ?? ''}" is not in the Unit Master. The Super Admin can add it under Settings.`);
+  return found;
+}
+async function saveUnits(ctx, d) {
+  c.requireRole(ctx, ROLES.SUPER);
+  const prev = await c.systemSettings(ctx);
+  const kpis = await ctx.store.query(COL.kpis);
+  let units = unitList(prev.units, kpis);
+  if (d.add !== undefined) {
+    const unit = u.str(d.add, 'Unit', { max: 40 });
+    if (units.some((x) => sameUnit(x, unit))) throw u.bad(`${unit} is already in the list.`);
+    units.push(unit);
+  } else {
+    const unit = u.str(d.remove, 'Unit', { max: 40 });
+    const used = kpis.filter((k) => sameUnit(k.unit, unit)).length;
+    if (used) throw u.bad(`${unit} is used by ${used} KPI(s), so it cannot be removed.`);
+    units = units.filter((x) => x !== unit);
+  }
+  await ctx.store.set(COL.system, 'main', { ...prev, units });
+  await c.audit(ctx, 'SETTINGS_UPDATE', { previous: { units: prev.units || null }, next: { units } });
+  return { ok: true };
+}
+// The Add / Edit KPI window: as saveKpi, but the unit comes from the Unit Master.
+async function saveKpiFromForm(ctx, d) {
+  c.requireRole(ctx, ROLES.SUPER);
+  const existing = d.id ? await ctx.store.get(COL.kpis, d.id) : null;
+  return saveKpi(ctx, { ...d, unit: pickUnit(await currentUnits(ctx), d.unit, existing?.unit) });
+}
+
 /* ---------- KPI master ---------- */
 // Pie-chart grouping: [{group, part}]. At most 4 charts per KPI.
 const cleanCharts = (v) => [].concat(v || []).filter((x) => x && x.group && x.part).slice(0, 4)
@@ -252,6 +295,7 @@ async function saveSystem(ctx, d) {
   const prev = await c.systemSettings(ctx);
   const int = (v, l, min, max) => { const n = u.num(v, l); if (!Number.isInteger(n) || n < min || n > max) throw u.bad(`${l} must be between ${min} and ${max}.`); return n; };
   const next = {
+    ...(prev.units ? { units: prev.units } : {}),
     reminderDaysBefore: int(d.reminderDaysBefore, 'Reminder days before due date', 0, 30),
     overdueEveryDays: int(d.overdueEveryDays, 'Overdue reminder interval', 1, 30),
     maxFileMB: int(d.maxFileMB, 'Maximum file size (MB)', 1, 5),
@@ -261,4 +305,4 @@ async function saveSystem(ctx, d) {
   return { ok: true };
 }
 
-module.exports = { savePlant, listPlants, saveUser, listUsers, adminPasswordReset, forgotPassword, saveKpi, listKpis, cleanKpi, savePeriod, listPeriods, saveCompany, saveSystem };
+module.exports = { savePlant, listPlants, saveUser, listUsers, adminPasswordReset, forgotPassword, saveKpi, listKpis, cleanKpi, savePeriod, listPeriods, saveCompany, saveSystem, unitList, currentUnits, pickUnit, saveUnits, saveKpiFromForm };

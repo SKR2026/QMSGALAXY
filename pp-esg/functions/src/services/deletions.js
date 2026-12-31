@@ -1,5 +1,5 @@
 'use strict';
-// Super Admin deletion of entries and users. The audit trail is never deleted.
+// Super Admin deletion of entries, KPIs and users. The audit trail is never deleted.
 const { COL, ROLES, STATUS } = require('../core/constants');
 const u = require('../core/util');
 const c = require('./common');
@@ -66,4 +66,30 @@ async function deleteUsers(ctx, d) {
   return { deleted, failures };
 }
 
-module.exports = { deleteEntries, deleteUsers };
+// A KPI goes only while it holds no data, so that no figure is ever left without its KPI.
+// Its empty assignments and conversion factors go with it.
+async function deleteKpis(ctx, d) {
+  const ids = checkRequest(ctx, d);
+  const failures = [];
+  let deleted = 0;
+  for (const id of ids) {
+    const kpi = await ctx.store.get(COL.kpis, id);
+    if (!kpi) continue;
+    const subs = await ctx.store.query(COL.submissions, { kpiId: id });
+    const used = subs.filter((s) => s.status !== STATUS.NOT_STARTED || s.documentIds?.length);
+    if (used.length) {
+      failures.push({ id, name: kpi.code, message: `has ${used.length} entries with data. Delete them first under All Submissions.` });
+      continue;
+    }
+    for (const s of subs) await ctx.store.delete(COL.submissions, s.id);
+    for (const key of ['assignments', 'factors']) {
+      for (const x of await ctx.store.query(COL[key], { kpiId: id })) await ctx.store.delete(COL[key], x.id);
+    }
+    await ctx.store.delete(COL.kpis, id);
+    await c.audit(ctx, 'KPI_DELETE', { recordId: id, previous: kpi });
+    deleted++;
+  }
+  return { deleted, failures };
+}
+
+module.exports = { deleteEntries, deleteKpis, deleteUsers };

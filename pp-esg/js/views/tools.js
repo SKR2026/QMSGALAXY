@@ -83,6 +83,10 @@ export async function settingsView(el, reload) {
         <h2 style="margin-top:22px">Custom reporting periods</h2>${table(['Name', 'From', 'To'], state.periods.map((p) => [p.name, p.start, p.end]), 'None defined.')}
         <form class="form" id="period">${input('name', 'Name', '', 'required')}${input('start', 'Start month', '', 'type="month" required')}${input('end', 'End month', '', 'type="month" required')}<div class="actions"><button class="btn alt">Add period</button></div></form></div>
     </div>
+    <div class="card"><h2>Measurement units</h2><p class="note">KPIs take their unit from this list. A unit that a KPI uses cannot be removed.</p>
+      <div class="units">${state.units.map((unit) => { const used = state.kpis.filter((k) => String(k.unit).toLowerCase() === unit.toLowerCase()).length;
+        return html`<span class="pill">${unit}${used ? html` <small>${used} KPI${used > 1 ? 's' : ''}</small>` : html` <button type="button" data-unit="${unit}" aria-label="Remove ${unit}" title="Remove ${unit}">×</button>`}</span>`; })}</div>
+      <form class="actions" id="unit"><input name="add" placeholder="New unit, e.g. m3" aria-label="New unit" maxlength="40" required style="width:220px"><button class="btn alt">Add unit</button></form></div>
     <div class="card"><h2>Demonstration data</h2>
       <p class="note">${state.demoExists ? 'Demo data is present. Use the "Data" switch at the top to view it; it never mixes with live data. Reload replaces all demo records with a new set.' : 'Creates 3 DEMO plants, demo users and sample history for every KPI, with conversion factors, a net-zero target and BRSR answers.'} All figures are invented. No email is sent to demo users. It can take a few minutes.</p>
       <div class="actions"><button type="button" class="btn alt" id="addDemo">${state.demoExists ? 'Reload demo data' : 'Add demo data'}</button></div>
@@ -109,6 +113,8 @@ export async function settingsView(el, reload) {
     await api('company.save', v);
   }, 'Company settings saved.');
   submit('#system', (v) => api('system.save', v), 'Settings saved.');
+  submit('#unit', (v) => api('units.save', v), 'Unit added.');
+  el.querySelectorAll('[data-unit]').forEach((b) => { b.onclick = async () => { if (await run(b, () => api('units.save', { remove: b.dataset.unit }), 'Unit removed.')) reload(true); }; });
   submit('#period', (v) => api('periods.save', v), 'Period added.');
   const addDemo = $('#addDemo', el);
   if (addDemo) addDemo.onclick = async () => {

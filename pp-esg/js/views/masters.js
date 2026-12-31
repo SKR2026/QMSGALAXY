@@ -1,7 +1,7 @@
 // Plant, user, KPI and assignment management.
 import { api } from '../backend.js';
 import { MENUS, menuOf, menusFor } from '../esg.js';
-import { bindBulkDelete, html, state, $, has, show, run, table, openDrawer, closeDrawer, formData, input, select, checks, statusPill, liveOrDemo, yearOptions, fiscalYear, toast, pager, bindPager } from '../ui.js';
+import { bindBulkDelete, html, state, $, has, show, run, table, openDrawer, closeDrawer, formData, input, select, options, checks, statusPill, liveOrDemo, yearOptions, fiscalYear, toast, pager, bindPager } from '../ui.js';
 
 const ROLE_LABEL = { superadmin: 'Super Admin', maker: 'Maker', checker: 'Checker', management: 'Management', plantadmin: 'Plant Admin' };
 const yesNo = (v) => (v === false ? 'Inactive' : 'Active');
@@ -65,10 +65,12 @@ export async function kpisView(el, reload) {
   const kpis = liveOrDemo(state.kpis).filter((k) => !f.category || k.category === f.category);
   el.innerHTML = String(html`<div class="actions" style="margin:0 0 12px"><button class="btn" data-edit="">Add KPI</button>${state.demo ? '' : html`<button class="btn alt" id="library">Load standard KPI library</button><button class="btn alt" id="graphs">Load ESG graph-list KPIs</button>`}</div>
     <form class="filters">${select('category', 'ESG category', Object.entries(state.categories), f.category, 'All')}</form>
-    <div class="card">${table(['Code', 'KPI', 'Category', 'Sub-menu', 'Unit', 'Frequency', 'Target', 'Framework / BRSR', 'Status', ''],
-      kpis.map((k) => [k.code, k.name, state.categories[k.category], menuOf(k), k.unit, k.frequency, show(k.target), [k.framework, k.brsrRef].filter(Boolean).join(' · '), yesNo(k.active), html`<button class="btn alt sm" data-edit="${k.id}">Edit</button>`]),
+    <div class="card">${has('superadmin') && kpis.length ? html`<div class="actions" style="margin:0 0 10px"><label class="checks"><span><input type="checkbox" id="pickAll">Select all ${kpis.length}</span></label>
+      <button type="button" class="btn danger sm" id="deleteSelected" disabled>Delete selected</button></div>` : ''}${table([...(has('superadmin') ? [''] : []), 'Code', 'KPI', 'Category', 'Sub-menu', 'Unit', 'Frequency', 'Target', 'Framework / BRSR', 'Status', ''],
+      kpis.map((k) => [...(has('superadmin') ? [html`<input type="checkbox" data-pick="${k.id}" aria-label="Select ${k.code}">`] : []), k.code, k.name, state.categories[k.category], menuOf(k), k.unit, k.frequency, show(k.target), [k.framework, k.brsrRef].filter(Boolean).join(' · '), yesNo(k.active), html`<button class="btn alt sm" data-edit="${k.id}">Edit</button>${has('superadmin') ? html` <button class="btn danger sm" data-delete="${k.id}">Delete</button>` : ''}`]),
       'No KPIs yet. Load the standard library or add your own.')}</div>`);
   $('form', el).onchange = (e) => { state.filters.kpis = formData(e.currentTarget); reload(); };
+  if (has('superadmin') && kpis.length) bindBulkDelete(el, 'kpis.delete', 'KPI(s)', reload);
   const lib = $('#library', el);
   const load = (button, set) => { if (button) button.onclick = async () => { const r = await run(button, () => api('kpis.library', { set })); if (r) { toast(`${r.added} KPIs added.`); reload(true); } }; };
   load(lib, 'standard');
@@ -80,7 +82,7 @@ export async function kpisView(el, reload) {
       ${select('category', 'ESG category', Object.entries(state.categories), k.category)}${input('subcategory', 'Sub-menu (pick or type a new one)', k.subcategory, 'list="menus"')}<datalist id="menus"></datalist>
       ${input('charts', 'Pie chart (optional), e.g. Waste by type=Plastic', (k.charts || []).map((c) => `${c.group}=${c.part}`).join('; '))}
       <label class="span2">Description<textarea name="description" rows="1">${k.description}</textarea></label>
-      ${input('unit', 'Measurement unit', k.unit, 'required')}${select('valueType', 'Value type', list(['number', 'percent', 'boolean', 'text']), k.valueType)}
+      <label>Measurement unit<select name="unit" required>${options(state.units.map((x) => [x, x]), state.units.find((x) => x.toLowerCase() === String(k.unit || '').toLowerCase()), 'Choose a unit')}</select></label>${select('valueType', 'Value type', list(['number', 'percent', 'boolean', 'text']), k.valueType)}
       ${input('formula', 'Calculation formula (optional), e.g. recycled / generated * 100', k.formula)}
       ${input('inputLabels', 'Input names, e.g. recycled=Waste recycled; generated=Waste generated', (k.inputs || []).map((i) => `${i.key}=${i.label}`).join('; '))}
       ${select('frequency', 'Reporting frequency', list(['monthly', 'quarterly', 'halfyearly', 'annual', 'custom']), k.frequency)}

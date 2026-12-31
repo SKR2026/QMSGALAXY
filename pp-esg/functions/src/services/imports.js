@@ -126,6 +126,7 @@ async function parse(ctx, type, data, demo) {
         payload = { code: v[0], name: v[1], category: v[2].toUpperCase().charAt(0), subcategory: v[3], description: v[4], unit: v[5], valueType: v[6].toLowerCase() || 'number', formula: v[7],
           frequency: v[8].toLowerCase().replace(/[^a-z]/g, '') || 'monthly', target: v[9], direction: v[10].toLowerCase() || 'higher', aggregation: v[11].toLowerCase() || undefined,
           plantIds: plantIds(v[12]), mandatory: yes(v[13]), evidenceRequired: /^(yes|y|true)$/i.test(v[14]), active: yes(v[15]), framework: v[16] || 'Custom', brsrRef: v[17] };
+        payload.unit = masters.pickUnit(await masters.currentUnits(ctx), payload.unit);
         const clean = masters.cleanKpi(payload);
         unique(clean.code, row, 'KPI code');
         if (kpis.some((k) => k.code === clean.code)) throw u.bad(`KPI code ${clean.code} already exists.`);

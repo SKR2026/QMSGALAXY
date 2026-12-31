@@ -109,7 +109,7 @@ export function bindBulkDelete(el, action, what, reload) {
         deleted += out.deleted; failures.push(...(out.failures || []));
       }
     });
-    if (ok) toast(`${deleted} deleted.${failures.length ? ` Not deleted: ${failures.map((f) => `${f.name}: ${f.message}`).join(' ')}` : ''}`, !!failures.length);
+    if (ok) toast(`${deleted} deleted.${failures.length ? ` Not deleted: ${failures.slice(0, 3).map((f) => `${f.name}: ${f.message}`).join(' ')}${failures.length > 3 ? ` And ${failures.length - 3} more.` : ''}` : ''}`, !!failures.length);
     if (deleted) reload(true);
   };
   button.onclick = () => remove(button, chosen());
