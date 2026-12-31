@@ -203,3 +203,25 @@ test('the browser cache reuses reads and empties after a change', async () => {
   await cached('entry.save', {}, call);
   assert.equal(await cached('dashboard', {}, call), 4);
 });
+
+test('demo data fills every tab and can be reloaded without touching live records', async () => {
+  const w = await world();
+  const liveBefore = (await w.sa('rows.list', { demo: false })).length;
+  await w.sa('demo.generate', { password: 'Demo-only-9482' });
+  await rejects(w.sa('demo.generate', { password: 'Demo-only-9482' }), /already exists/);
+  const first = (await w.deps.store.query('esg_submissions', { isDemo: true })).length;
+  await w.sa('demo.generate', { password: 'Demo-only-9482', refresh: true });
+  assert.equal((await w.deps.store.query('esg_submissions', { isDemo: true })).length, first);
+  assert.equal((await w.sa('rows.list', { demo: false })).length, liveBefore);
+  for (const kind of ['energy', 'ghg', 'water', 'waste']) assert.ok((await w.sa('insights.flow', { demo: true, kind, year: 2026 })).links.length >= 2, kind);
+  const zero = await w.sa('insights.netzero', { demo: true });
+  assert.equal(zero.years.filter((y) => y.status === 'on' || y.status === 'off').length, 3);
+  const report = await w.sa('brsr.get', { demo: true, year: 2026 });
+  const empty = report.sections.flatMap((s) => s.items).filter((i) => !i.reported).map((i) => i.id);
+  assert.deepEqual(empty, []);
+  const { MENUS, menuOf } = await esg();
+  const rows = await w.sa('rows.list', { demo: true, year: 2026 });
+  const kpis = new Map((await w.sa('bootstrap')).kpis.map((k) => [k.id, k]));
+  const filled = new Set(rows.filter((r) => r.status === 'APPROVED').map((r) => `${r.category}:${menuOf(kpis.get(r.kpiId))}`));
+  for (const [cat, menus] of Object.entries(MENUS)) for (const m of menus.filter((x) => x !== 'Waste Targets')) assert.ok(filled.has(`${cat}:${m}`), `${cat} ${m}`);
+});

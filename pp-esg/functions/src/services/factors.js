@@ -72,4 +72,4 @@ async function deleteFactor(ctx, { id }) {
   return { ok: true };
 }
 
-module.exports = { listFactors, saveFactor, deleteFactor, SUGGESTED };
+module.exports = { SUGGESTED, listFactors, saveFactor, deleteFactor, SUGGESTED };

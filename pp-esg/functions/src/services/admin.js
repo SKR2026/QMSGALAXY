@@ -8,6 +8,7 @@ const c = require('./common');
 const masters = require('./masters');
 const { createAssignments } = require('./assignments');
 const workflow = require('./workflow');
+const { showcase, inChunks } = require('./demo-showcase');
 const { notify, retryFailed, submissionRows } = require('./notify');
 const catalogue = require('./catalogue');
 const esgCatalogue = require('./catalogue-esg');
@@ -35,7 +36,9 @@ async function generateDemo(ctx, d) {
   c.requireRole(ctx, ROLES.SUPER);
   const password = u.str(d.password, 'Demo user password', { max: 60 });
   if (password.length < 8) throw u.bad('Use a demo password of at least 8 characters.');
-  if ((await ctx.store.query(COL.plants, { isDemo: true })).length) throw u.bad('Demo data already exists. Clear it with Start Fresh first.');
+  // "refresh" replaces the demo records; genuine records are never touched.
+  if (d.refresh === true) await clearDemo(ctx);
+  else if ((await ctx.store.query(COL.plants, { isDemo: true })).length) throw u.bad('Demo data already exists. Use "Reload demo data", or clear it with Start Fresh.');
   const company = await c.companySettings(ctx);
   const plants = [];
   for (const [code, name, location] of [['DEMO-PUN', 'DEMO Pune Works', 'Pune'], ['DEMO-CHE', 'DEMO Chennai Unit', 'Chennai'], ['DEMO-VAD', 'DEMO Vadodara Plant', 'Vadodara']]) {
@@ -103,8 +106,13 @@ async function generateDemo(ctx, d) {
       await workflow.adminDecision(ctx, { id, rev: s.rev, decision: 'approve' });
     }
   }
-  await c.audit(ctx, 'DEMO_GENERATE', { next: { plants: plants.length, assignments: items.length } });
-  return { plants: plants.length, assignments: items.length, logins: ['maker-pun', 'checker-pun', 'mgmt', 'plantadmin'].map((x) => `${x}@demo.example.com`) };
+  // Sample entries are all made today, so date most of them before their due date for the "By due date" figure.
+  const sent = (await ctx.store.query(COL.submissions, { isDemo: true })).filter((x) => x.submittedAt);
+  await inChunks(sent.map((x, n) => ({ ...x, submittedAt: n % 6 === 0 ? x.submittedAt : `${x.dueDate}T05:00:00.000Z` })), (x) => ctx.store.set(COL.submissions, x.id, x));
+  const more = await showcase(ctx, { people, fyStart: fy, firstWorkflowMonth: months[0],
+    existing: await Promise.all(kpis.map(async (k) => ({ ...(await ctx.store.get(COL.kpis, k.id)), id: k.id, code: k.code }))) });
+  await c.audit(ctx, 'DEMO_GENERATE', { next: { plants: plants.length, assignments: items.length, ...more } });
+  return { plants: plants.length, assignments: items.length, ...more, logins: ['maker-pun', 'checker-pun', 'mgmt', 'plantadmin'].map((x) => `${x}@demo.example.com`) };
 }
 
 /* ---------- Backup and restore ---------- */
@@ -139,14 +147,20 @@ async function restore(ctx, backup) {
 /* ---------- Start Fresh ---------- */
 const PHRASE = { demo: 'CLEAR DEMO DATA', full: 'RESET ALL DATA' };
 
+// Deletes in parallel groups, so that large clean-ups finish within the time limit.
 async function wipe(ctx, key, match = () => true) {
-  let n = 0;
-  for (const d of await ctx.store.query(COL[key])) {
-    if (!match(d)) continue;
+  const found = (await ctx.store.query(COL[key])).filter(match);
+  await inChunks(found, async (d) => {
     if (key === 'documents') await ctx.files.delete(d.path);
-    await ctx.store.delete(COL[key], d.id); n++;
-  }
-  return n;
+    await ctx.store.delete(COL[key], d.id);
+  });
+  return found.length;
+}
+async function clearDemo(ctx) {
+  const demo = (x) => x.isDemo === true;
+  for (const key of ['submissions', 'versions', 'approvals', 'documents', 'assignments', 'brsr', 'targets', 'factors', 'plants', 'kpis']) await wipe(ctx, key, demo);
+  await wipe(ctx, 'notifications', (x) => x.demo === true);
+  await removeUsers(ctx, demo);
 }
 async function removeUsers(ctx, match) {
   for (const user of await ctx.store.query(COL.users)) {

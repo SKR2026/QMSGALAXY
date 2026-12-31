@@ -84,8 +84,8 @@ export async function settingsView(el, reload) {
         <form class="form" id="period">${input('name', 'Name', '', 'required')}${input('start', 'Start month', '', 'type="month" required')}${input('end', 'End month', '', 'type="month" required')}<div class="actions"><button class="btn alt">Add period</button></div></form></div>
     </div>
     <div class="card"><h2>Demonstration data</h2>
-      ${state.demoExists ? html`<p>Demo data is present. Use the "Data" switch at the top to view it. It never mixes with live data.</p>` : html`<p class="note">Creates 3 DEMO plants, demo users, 10 KPIs and four months of entries. No email is sent to demo users. It can take a few minutes.</p>
-      <div class="actions"><button type="button" class="btn alt" id="addDemo">Add demo data</button></div>`}
+      <p class="note">${state.demoExists ? 'Demo data is present. Use the "Data" switch at the top to view it; it never mixes with live data. Reload replaces all demo records with a new set.' : 'Creates 3 DEMO plants, demo users and sample history for every KPI, with conversion factors, a net-zero target and BRSR answers.'} All figures are invented. No email is sent to demo users. It can take a few minutes.</p>
+      <div class="actions"><button type="button" class="btn alt" id="addDemo">${state.demoExists ? 'Reload demo data' : 'Add demo data'}</button></div>
       ${demoPassword ? html`<p>Demo logins: maker-pun@demo.example.com, checker-pun@demo.example.com, mgmt@demo.example.com, plantadmin@demo.example.com<br>Password for all of them: <code>${demoPassword}</code><br><span class="note">Note it now. It is not saved and disappears when you refresh the page.</span></p>` : ''}</div>
     <div class="card" style="border-color:#f0b4ae"><h2>Start Fresh</h2>
       <div class="two"><form class="form" id="resetDemo"><div class="wide"><b>Option 1: Clear demo data</b><div class="note">Genuine users, plants, KPIs, settings and branding are kept.</div></div>
@@ -113,12 +113,15 @@ export async function settingsView(el, reload) {
   const addDemo = $('#addDemo', el);
   if (addDemo) addDemo.onclick = async () => {
     const password = `Demo-${[...crypto.getRandomValues(new Uint32Array(3))].map((n) => n.toString(36)).join('').slice(0, 12)}`;
+    const refresh = !!state.demoExists, label = addDemo.textContent;
+    if (refresh && !confirm('Replace all demo records, including anything you typed into them? Live data is not touched.')) return;
     addDemo.textContent = 'Adding demo data…';
-    if (await run(addDemo, () => api('demo.generate', { password }), 'Demo data added.')) {
+    if (await run(addDemo, () => api('demo.generate', { password, refresh }), 'Demo data added.')) {
+      state.filters = {};
       demoPassword = password;
       state.demo = true;
       reload(true);
-    } else addDemo.textContent = 'Add demo data';
+    } else addDemo.textContent = label;
   };
   let backupId = '';
   $('#backup', el).onclick = (e) => run(e.target, async () => {

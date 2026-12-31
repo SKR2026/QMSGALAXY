@@ -3,7 +3,8 @@ import { html, show } from './ui.js';
 
 const PALETTE = ['#2e7d5a', '#2563aa', '#d69e00', '#7048a8', '#c2410c', '#0f766e', '#be185d', '#4d7c0f', '#64748b', '#92400e'];
 
-export function layout(links, width, height, gap = 14) {
+// The gap leaves room for a two-line label beside even the thinnest box.
+export function layout(links, width, height, gap = 28) {
   const nodes = new Map();
   const node = (name) => nodes.get(name) || nodes.set(name, { name, in: [], out: [], level: 0 }).get(name);
   for (const l of links) { const link = { ...l, s: node(l.from), t: node(l.to) }; link.s.out.push(link); link.t.in.push(link); }

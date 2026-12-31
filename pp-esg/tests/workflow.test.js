@@ -196,7 +196,8 @@ test('demo data, Start Fresh safeguards, backup and restore', async () => {
   const live = await sa('dashboard', { year: 2026 });
   const dm = await sa('dashboard', { year: 2026, demo: true });
   assert.equal(live.counts.total, 1);
-  assert.equal(dm.counts.total, 120);
+  assert.ok(dm.counts.total > 120, 'workflow entries plus sample history');
+  assert.ok(demo.records > 5000);
   for (const k of ['approved', 'pendingChecker', 'pendingAdmin', 'pendingMaker']) assert.ok(dm.counts[k] > 0, k);
   assert.ok(dm.scores.overall > 0 && dm.scores.overall <= 100);
   await rejects(call(mgmt, 'reset.run', { mode: 'demo', confirm: 'CLEAR DEMO DATA' }), /permission/i);
