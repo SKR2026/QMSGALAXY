@@ -57,9 +57,9 @@ const ICONS = {
   settings: 'M4 6h10M18 6h2M4 12h2M10 12h10M4 18h8M16 18h4M16 4v4M8 10v4M14 16v4',
 };
 const icon = (d) => html`<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
-// [colour, name]; the light ones use dark lettering.
-const THEMES = { blue: ['#0b2545', 'Blue'], green: ['#14532d', 'Green'], sky: ['#e8f4fd', 'Light blue'], mint: ['#e9f6ec', 'Light green'] };
-const LIGHT = ['sky', 'mint'];
+// [colour, name]; the bright ones use pure white lettering.
+const THEMES = { blue: ['#0b2545', 'Blue'], green: ['#14532d', 'Green'], sky: ['#5271e2', 'Bright blue'], mint: ['#00a65a', 'Bright green'] };
+const BRIGHT = ['sky', 'mint'];
 
 // Look-and-feel choices are remembered in this browser only.
 const pref = {
@@ -71,7 +71,7 @@ const look = { mini: pref.get('mini') === '1', theme: pref.get('theme') };
 function applyLook() {
   const side = THEMES[look.theme]?.[0];
   if (side) document.documentElement.style.setProperty('--side', side);
-  $('aside').classList.toggle('light', LIGHT.includes(look.theme));
+  $('aside').classList.toggle('bright', BRIGHT.includes(look.theme));
   $('.shell').classList.toggle('mini', look.mini);
   $('aside').classList.toggle('mini', look.mini);
   const toggle = $('#collapse');
