@@ -28,7 +28,7 @@ const MAKER_EDITABLE = [STATUS.NOT_STARTED, STATUS.DRAFT, STATUS.RETURNED_BY_CHE
 const CATEGORIES = { E: 'Environment', S: 'Social', G: 'Governance' };
 
 const COL = {
-  plants: 'plants', users: 'users', kpis: 'kpi_master', assignments: 'kpi_assignments',
+  plants: 'plants', users: 'users', kpis: 'kpi_master', assignments: 'kpi_assignments', schedules: 'kpi_schedules',
   periods: 'reporting_periods', submissions: 'esg_submissions', versions: 'submission_versions',
   approvals: 'approval_history', documents: 'supporting_documents', notifications: 'notification_logs',
   audit: 'audit_logs', company: 'company_settings', system: 'system_settings',

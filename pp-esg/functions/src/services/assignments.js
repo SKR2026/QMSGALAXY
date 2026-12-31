@@ -129,6 +129,12 @@ async function updateAssignment(ctx, d) {
     return { before: a, after: next, status: s.status };
   });
   const { before, after } = result;
+  // A change of Maker, Checker or target also applies to the periods still to be opened.
+  const schedule = await ctx.store.get(COL.schedules, `${after.plantId}_${after.kpiId}`);
+  if (schedule) {
+    const changed = Object.fromEntries(['makerId', 'checkerId', 'target'].filter((k) => before[k] !== after[k]).map((k) => [k, after[k]]));
+    if (Object.keys(changed).length) await ctx.store.set(COL.schedules, schedule.id, { ...schedule, ...changed });
+  }
   for (const [role, label] of [['makerId', 'Maker'], ['checkerId', 'Checker']]) {
     if (before[role] !== after[role]) {
       await notify(ctx, {
@@ -174,7 +180,10 @@ async function transferUser(ctx, { fromId, toId, dryRun = false, deactivate = fa
 
   const held = await Promise.all(['makerId', 'checkerId'].map((key) => ctx.store.query(COL.submissions, { [key]: from.id })));
   const open = [...new Map(held.flat().map((s) => [s.id, s])).values()].filter((s) => s.status !== STATUS.APPROVED);
-  if (!open.length && !deactivate) throw u.bad(`${from.name} has no open KPIs to transfer.`);
+  // Recurring assignments move too, so that future periods go to the new person.
+  const schedules = (await ctx.store.query(COL.schedules)).filter((s) => s.makerId === from.id || s.checkerId === from.id)
+    .filter((s) => (s.makerId === from.id ? s.checkerId : s.makerId) !== to.id);
+  if (!open.length && !schedules.length && !deactivate) throw u.bad(`${from.name} has no open KPIs to transfer.`);
   const label = (s) => `${L.plants.get(s.plantId)?.name} | ${L.kpis.get(s.kpiId)?.code} ${L.kpis.get(s.kpiId)?.name} | ${s.periodLabel}`;
   const movable = [], skipped = [];
   for (const s of open) {
@@ -183,11 +192,11 @@ async function transferUser(ctx, { fromId, toId, dryRun = false, deactivate = fa
   }
   const asMaker = movable.filter((s) => s.makerId === from.id).length;
   const asChecker = movable.length - asMaker;
-  const addRoles = [asMaker && ROLES.MAKER, asChecker && ROLES.CHECKER].filter((r) => r && !to.roles.includes(r));
-  const addPlants = [...new Set(movable.map((s) => s.plantId))].filter((p) => !to.plantIds.includes(p));
+  const addRoles = [(asMaker || schedules.some((s) => s.makerId === from.id)) && ROLES.MAKER, (asChecker || schedules.some((s) => s.checkerId === from.id)) && ROLES.CHECKER].filter((r) => r && !to.roles.includes(r));
+  const addPlants = [...new Set([...movable, ...schedules].map((s) => s.plantId))].filter((p) => !to.plantIds.includes(p));
   const summary = {
     from: { name: from.name, employeeId: from.employeeId, active: from.active }, to: { name: to.name, employeeId: to.employeeId },
-    total: movable.length, asMaker, asChecker, addRoles, addPlants: addPlants.map((p) => L.plants.get(p)?.name), skipped,
+    total: movable.length, recurring: schedules.length, asMaker, asChecker, addRoles, addPlants: addPlants.map((p) => L.plants.get(p)?.name), skipped,
   };
   if (dryRun) return summary;
 
@@ -198,6 +207,7 @@ async function transferUser(ctx, { fromId, toId, dryRun = false, deactivate = fa
     if (addRoles.length) await ctx.auth.revoke(id);
     await c.audit(ctx, 'USER_UPDATE', { recordId: id, previous: { roles: to.roles, plantIds: to.plantIds }, next: { roles: next.roles, plantIds: next.plantIds }, remarks: `KPI transfer from ${from.employeeId}` });
   }
+  for (const s of schedules) await ctx.store.set(COL.schedules, s.id, { ...s, ...(s.makerId === from.id ? { makerId: to.id } : { checkerId: to.id }) });
   const moved = [];
   for (const { id } of movable) {
     const done = await ctx.store.transaction(async (tx) => {
@@ -242,4 +252,4 @@ async function deleteAssignment(ctx, { id }) {
   return { ok: true };
 }
 
-module.exports = { createAssignments, updateAssignment, transferUser, deleteAssignment };
+module.exports = { createAssignments, updateAssignment, transferUser, deleteAssignment, lookups, checkPeople };

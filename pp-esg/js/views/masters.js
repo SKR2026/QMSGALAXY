@@ -103,17 +103,26 @@ export async function kpisView(el, reload) {
   });
 }
 
+const FREQUENCY = { monthly: 'Monthly', quarterly: 'Quarterly', halfyearly: 'Half-yearly', annual: 'Yearly' };
+
 export async function assignView(el, reload) {
   const f = (state.filters.assign ||= { year: fiscalYear() });
-  const [users, out] = await Promise.all([api('users.list'), api('rows.page', { demo: state.demo, year: f.year, plantId: f.plantId, page: f.page })]);
+  const [users, out, schedules] = await Promise.all([api('users.list'), api('rows.page', { demo: state.demo, year: f.year, plantId: f.plantId, page: f.page }),
+    api('schedules.list', { demo: state.demo, plantId: f.plantId })]);
+  const nameOf = (list, id) => list.find((x) => x.id === id)?.name || '—';
+  const kpiOf = (id) => { const k = state.kpis.find((x) => x.id === id); return k ? `${k.code} ${k.name}` : id; };
   const rows = out.rows;
   const people = (role, plantId) => liveOrDemo(users).filter((u) => u.active && u.roles.includes(role) && (!plantId || u.plantIds.includes(plantId))).map((u) => [u.id, u.name]);
   const plants = liveOrDemo(state.plants).filter((p) => p.active);
   el.innerHTML = String(html`
     <div class="actions" style="margin:0 0 12px"><button class="btn" id="new">Assign KPIs</button><button class="btn alt" id="move">Transfer KPIs by user ID</button><a class="btn alt" href="./" data-view="bulk" style="text-decoration:none">Bulk upload</a></div>
     <form class="filters">${select('year', 'Reporting year', yearOptions(), f.year)}${select('plantId', 'Plant', plants.map((p) => [p.id, p.name]), f.plantId, 'All plants')}</form>
+        <details class="card"><summary><b>Recurring assignments (${schedules.length})</b></summary><p class="note">Each new period opens by itself on its first day. Stop ends future periods; entries already opened stay.</p>
+      ${table(['Plant', 'KPI', 'Frequency', 'Maker', 'Checker', 'Next period', ''], schedules.map((s) => [nameOf(state.plants, s.plantId), kpiOf(s.kpiId), FREQUENCY[s.frequency], nameOf(users, s.makerId), nameOf(users, s.checkerId),
+        s.problem ? html`${s.nextLabel}<div class="errors">Waiting: ${s.problem}</div>` : s.nextLabel, html`<button class="btn alt sm" data-stop="${s.id}">Stop</button>`]), 'None yet. Use Assign KPIs.')}</details>
     <div class="card">${table(['Plant', 'KPI', 'Period', 'Maker', 'Checker', 'Due', 'Target', 'Status', ''], rows.map((r) => [r.plantName, `${r.kpiCode} ${r.kpiName}`, r.periodLabel, r.makerName, r.checkerName, r.dueDate, show(r.target), statusPill(r),
       r.status === 'APPROVED' ? '' : html`<button class="btn alt sm" data-edit="${r.id}">Change</button>${r.status === 'NOT_STARTED' ? html` <button class="btn alt sm" data-del="${r.id}">Remove</button>` : ''}`]))}${pager(out)}</div>`);
+  el.querySelectorAll('[data-stop]').forEach((b) => { b.onclick = async () => { if (confirm('Stop opening new periods for this KPI?') && await run(b, () => api('schedules.stop', { id: b.dataset.stop }), 'Stopped.')) reload(); }; });
   $('form', el).onchange = (e) => { state.filters.assign = formData(e.currentTarget); reload(); };
   bindPager(el, f, reload);
   el.querySelectorAll('[data-del]').forEach((b) => { b.onclick = async () => { if (confirm('Remove this assignment?') && await run(b, () => api('assignments.delete', { id: b.dataset.del }), 'Removed.')) reload(); }; });
@@ -143,6 +152,7 @@ function transferDrawer(reload) {
     const grants = [...p.addRoles.map((r) => `${ROLE_LABEL[r]} role`), ...p.addPlants.map((n) => `access to ${n}`)];
     box.innerHTML = String(html`<div class="card" style="margin-top:14px"><p><b>${p.from.name}</b> (${p.from.employeeId}) → <b>${p.to.name}</b> (${p.to.employeeId})</p>
       <p>${p.total} open KPI record(s) will move: ${p.asMaker} as Maker, ${p.asChecker} as Checker.</p>
+      ${p.recurring ? html`<p>${p.recurring} recurring assignment(s) will also move, for all future periods.</p>` : ''}
       ${grants.length ? html`<p>${p.to.name} will also be given: <b>${grants.join(', ')}</b>.</p>` : ''}
       ${p.skipped.length ? html`<div class="errors"><b>${p.skipped.length} will stay with ${p.from.name}:</b>${p.skipped.slice(0, 10).map((s) => html`<div>${s}</div>`)}</div>` : ''}
       <p class="note">Finally approved records keep the name of the person who did the work.</p>
@@ -161,10 +171,9 @@ function newAssignment(plants, people, reload) {
     <div class="wide"><div class="note">KPIs (tick one or many)</div><div class="checks" id="kpis" style="max-height:220px;overflow:auto">Select a plant first.</div>
       <button type="button" class="link" id="all">Select all shown</button></div>
     <label>Maker<select name="makerId"></select></label><label>Checker<select name="checkerId"></select></label>
-    ${input('periodKey', 'Reporting period: 2026-04, FY2026-Q1, FY2026-H1 or FY2026', new Date().toISOString().slice(0, 7), 'required')}
-    ${state.periods.length ? select('custom', 'or a custom period', state.periods.map((p) => [p.id, p.name]), '', 'None') : ''}
-    ${input('repeat', 'Number of consecutive periods', 1, 'type="number" min="1" max="24"')}
-    ${input('dueDate', 'First due date', '', 'type="date" required')}
+    ${select('frequency', 'Frequency', Object.entries(FREQUENCY), 'monthly')}
+    ${input('startMonth', 'Start from', new Date().toISOString().slice(0, 7), 'type="month" required')}
+    ${input('dueDay', 'Due on this day of the month after the period', 10, 'type="number" min="1" max="28" required')}
     ${input('target', 'Target (blank = KPI default)', '', 'inputmode="decimal"')}
     <div class="wide actions"><button class="btn">Assign</button></div></form>`);
   const form = $('form', panel);
@@ -185,8 +194,8 @@ function newAssignment(plants, people, reload) {
   form.onsubmit = async (e) => {
     e.preventDefault();
     const v = formData(form);
-    const items = (v.kpiIds || []).map((kpiId) => ({ kpiId, plantId: v.plantId, makerId: v.makerId, checkerId: v.checkerId, periodKey: v.custom || v.periodKey, dueDate: v.dueDate, target: v.target }));
-    const out = await run(e.submitter, () => api('assignments.create', { items, repeat: v.repeat }));
-    if (out) { toast(`${out.count} assignment(s) created.`); closeDrawer(); reload(); }
+    const items = (v.kpiIds || []).map((kpiId) => ({ kpiId, plantId: v.plantId, makerId: v.makerId, checkerId: v.checkerId, target: v.target }));
+    const out = await run(e.submitter, () => api('schedules.create', { items, frequency: v.frequency, startMonth: v.startMonth, dueDay: v.dueDay }));
+    if (out) { toast(`${out.schedules} KPI(s) assigned. ${out.count ? `${out.count} entry(ies) opened now.` : 'The current period is already assigned, so the next one will open by itself.'}`); closeDrawer(); reload(); }
   };
 }

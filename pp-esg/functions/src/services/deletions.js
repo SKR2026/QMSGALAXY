@@ -82,7 +82,7 @@ async function deleteKpis(ctx, d) {
       continue;
     }
     for (const s of subs) await ctx.store.delete(COL.submissions, s.id);
-    for (const key of ['assignments', 'factors']) {
+    for (const key of ['assignments', 'schedules', 'factors']) {
       for (const x of await ctx.store.query(COL[key], { kpiId: id })) await ctx.store.delete(COL[key], x.id);
     }
     await ctx.store.delete(COL.kpis, id);

@@ -64,7 +64,8 @@ async function saveEntry(ctx, d) {
 }
 
 const STAGE_EVENTS = { submit: 'DATA_SUBMIT', resubmit: 'DATA_RESUBMIT', 'checker-approve': 'CHECKER_APPROVE', 'checker-return': 'CHECKER_RETURN',
-  'admin-approve': 'FINAL_APPROVE', 'admin-return': 'ADMIN_RETURN', reopen: 'CORRECTION_REOPEN' };
+  'admin-approve': 'FINAL_APPROVE', 'admin-return': 'ADMIN_RETURN', reopen: 'CORRECTION_REOPEN',
+  'unlock-request': 'UNLOCK_REQUEST', 'unlock-reject': 'UNLOCK_REJECT' };
 
 // Writes approval history (and audit) for a transition. Both are create-only.
 function record(ctx, tx, s, action, from, remarks) {
@@ -197,12 +198,49 @@ async function reopen(ctx, d) {
     const s = await load(ctx, tx, d.id);
     if (s.status !== STATUS.APPROVED) throw u.conflict('Only a finally approved record can be reopened.');
     if (!s.makerId || !s.checkerId) throw u.conflict('This past record has no Maker or Checker. Correct it with another Past data upload.');
-    const next = { ...s, status: STATUS.RETURNED_BY_ADMIN, returnRemarks: remarks, rev: s.rev + 1, approvedAt: null, approvedBy: null, checkedAt: null, checkedBy: null, updatedAt: ctx.now().toISOString() };
+    const next = { ...s, status: STATUS.RETURNED_BY_ADMIN, returnRemarks: remarks, unlockPending: false, unlockRequest: null, rev: s.rev + 1, approvedAt: null, approvedBy: null, checkedAt: null, checkedBy: null, updatedAt: ctx.now().toISOString() };
     tx.set(COL.submissions, s.id, next);
     record(ctx, tx, next, 'reopen', s.status, remarks);
     return next;
   });
   await mail(ctx, s, 'maker', 'Reopened for correction', 'An approved record has been reopened for correction.', 'Enter the corrected data and submit.', remarks);
+  return { rev: s.rev };
+}
+
+// A finally approved record stays locked. Its Maker may ask; only the Super Admin unlocks.
+async function requestUnlock(ctx, d) {
+  const reason = u.str(d.remarks, 'Reason for unlocking', { max: 1000 });
+  const s = await ctx.store.transaction(async (tx) => {
+    const s = await load(ctx, tx, d.id);
+    if (!c.has(ctx.user, ROLES.MAKER) || s.makerId !== ctx.user.id) throw u.denied('Only the assigned Maker can ask to unlock this entry.');
+    if (s.status !== STATUS.APPROVED) throw u.conflict('Only a finally approved entry is locked.');
+    if (s.unlockPending) throw u.conflict('An unlock request is already waiting for the Super Admin.');
+    const now = ctx.now().toISOString();
+    const next = { ...s, unlockPending: true, unlockRequest: { by: ctx.user.id, byName: ctx.user.name, reason, at: now }, rev: s.rev + 1, updatedAt: now };
+    tx.set(COL.submissions, s.id, next);
+    record(ctx, tx, next, 'unlock-request', s.status, reason);
+    return next;
+  });
+  await mail(ctx, s, 'admins', 'Unlock requested', `${ctx.user.name} asks to unlock an approved entry for correction.`, 'Open Super Admin Approvals, then unlock or reject it.', reason);
+  return { rev: s.rev };
+}
+
+async function decideUnlock(ctx, d) {
+  c.requireRole(ctx, ROLES.SUPER);
+  if (d.decision !== 'approve' && d.decision !== 'reject') throw u.bad('Choose unlock or reject.');
+  const current = await ctx.store.get(COL.submissions, d.id);
+  if (!current?.unlockPending) throw u.conflict('There is no unlock request waiting for this entry.');
+  if (d.decision === 'approve') return reopen(ctx, { id: d.id, remarks: d.remarks || current.unlockRequest.reason });
+  const remarks = u.str(d.remarks, 'Reason for rejecting', { max: 1000 });
+  const s = await ctx.store.transaction(async (tx) => {
+    const s = await load(ctx, tx, d.id);
+    if (!s.unlockPending) throw u.conflict('There is no unlock request waiting for this entry.');
+    const next = { ...s, unlockPending: false, unlockRequest: null, rev: s.rev + 1, updatedAt: ctx.now().toISOString() };
+    tx.set(COL.submissions, s.id, next);
+    record(ctx, tx, next, 'unlock-reject', s.status, remarks);
+    return next;
+  });
+  await mail(ctx, s, 'maker', 'Unlock request rejected', 'The entry stays locked.', 'None.', remarks);
   return { rev: s.rev };
 }
 
@@ -258,4 +296,4 @@ async function downloadDocument(ctx, { documentId }) {
   return { name: doc.name, mime: doc.mime, base64: (await ctx.files.read(doc.path)).toString('base64') };
 }
 
-module.exports = { saveEntry, submit, checkerDecision, adminDecision, adminBulkApprove, reopen, uploadDocument, removeDocument, downloadDocument, computeValue };
+module.exports = { saveEntry, submit, checkerDecision, adminDecision, adminBulkApprove, reopen, requestUnlock, decideUnlock, uploadDocument, removeDocument, downloadDocument, computeValue };

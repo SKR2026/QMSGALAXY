@@ -54,7 +54,9 @@ export const table = (head, rows, empty = 'Nothing to show yet.') => rows.length
   ? html`<div class="scroll"><table><thead><tr>${head.map((h) => html`<th>${h}</th>`)}</tr></thead><tbody>${rows.map((r) => html`<tr>${r.map((c) => html`<td>${c}</td>`)}</tr>`)}</tbody></table></div>`
   : html`<div class="empty">${empty}</div>`;
 
-export const statusPill = (r) => html`<span class="pill ${r.status}">${r.statusLabel}</span>${r.overdue ? html` <span class="pill late">Overdue</span>` : ''}`;
+const LOCK = html`<svg class="lock" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`;
+// Finally approved entries carry a lock: they change only after the Super Admin unlocks them.
+export const statusPill = (r) => html`<span class="pill ${r.status}" title="${r.status === 'APPROVED' ? 'Locked' : ''}">${r.status === 'APPROVED' ? LOCK : ''}${r.statusLabel}</span>${r.unlockPending ? html` <span class="pill DRAFT">Unlock requested</span>` : ''}${r.overdue ? html` <span class="pill late">Overdue</span>` : ''}`;
 
 export function openDrawer(content) {
   const d = $('#drawer');

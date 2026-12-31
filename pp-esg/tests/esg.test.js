@@ -348,3 +348,52 @@ test('the server records the log date, and the Maker is offered the open months'
   assert.ok(ids.every((id) => d.periods.some((p) => p.id === id)));
   assert.equal(d.row.loggedAt, first);
 });
+
+test('a recurring assignment opens each period as it starts, with no count or end', async () => {
+  const { runSchedules, keyFor } = require('../functions/src/services/schedules');
+  assert.equal(keyFor('quarterly', '2026-12', 4), 'FY2026-Q3');
+  assert.equal(keyFor('halfyearly', '2027-02', 4), 'FY2026-H2');
+  assert.equal(keyFor('annual', '2027-03', 4), 'FY2026');
+  const w = await world();
+  const item = { plantId: w.P1, kpiId: w.kpi, makerId: w.maker, checkerId: w.checker };
+  const nowMonth = w.deps.now().toISOString().slice(0, 7);
+  const out = await w.sa('schedules.create', { items: [item], frequency: 'monthly', startMonth: nowMonth, dueDay: 10 });
+  assert.deepEqual(out, { schedules: 1, count: 1 });
+  const all = () => w.deps.store.query('kpi_assignments', { kpiId: w.kpi });
+  const later = (days) => ({ ...w.deps, user: null, now: () => new Date(w.deps.now().getTime() + days * 86400e3) });
+  assert.equal(await runSchedules(later(0)), 0, 'nothing twice');
+  const { monthDiff } = require('../functions/src/core/periods');
+  const due = monthDiff(nowMonth, later(95).now().toISOString().slice(0, 7));
+  assert.equal(await runSchedules(later(95)), due, 'catches up, one per month');
+  const opened = await runSchedules(later(800));
+  assert.ok(opened > 20);
+  assert.ok((await all()).length > 24, 'no cap');
+  // Deleted entry: assigning again from the same month brings back only what is missing.
+  const id = `${w.P1}_${w.kpi}_${nowMonth}`;
+  await w.sa('entries.delete', { ids: [id], confirm: 'DELETE' });
+  assert.equal((await w.sa('schedules.create', { items: [item], frequency: 'monthly', startMonth: nowMonth, dueDay: 10 })).count, 1);
+  await w.sa('schedules.stop', { id: `${w.P1}_${w.kpi}` });
+  assert.equal(await runSchedules(later(1200)), 0);
+});
+
+test('an approved entry is locked until the Super Admin accepts the Maker unlock request', async () => {
+  const w = await world();
+  await w.move('2026-07', 'approved');
+  const id = w.id('2026-07');
+  const list = async () => (await w.sa('rows.page', { scope: 'unlock' })).rows;
+  await rejects(w.call(w.maker, 'entry.save', { id, value: 11 }), /Locked/);
+  await rejects(w.call(w.checker, 'unlock.request', { id, remarks: 'x' }), /./);
+  await rejects(w.call(w.maker, 'unlock.request', { id, remarks: '' }), /Reason/);
+  await w.call(w.maker, 'unlock.request', { id, remarks: 'Wrong meter reading' });
+  await rejects(w.call(w.maker, 'unlock.request', { id, remarks: 'again' }), /already/);
+  await rejects(w.call(w.maker, 'unlock.decide', { id, decision: 'approve' }), /./);
+  assert.equal((await list()).length, 1);
+  await w.sa('unlock.decide', { id, decision: 'reject', remarks: 'Figure is right' });
+  assert.equal((await list()).length, 0);
+  assert.equal((await w.get('2026-07')).status, 'APPROVED');
+  await w.call(w.maker, 'unlock.request', { id, remarks: 'Invoice received' });
+  await w.sa('unlock.decide', { id, decision: 'approve' });
+  assert.equal((await list()).length, 0);
+  await w.call(w.maker, 'entry.save', { id, value: 11 });
+  assert.equal((await w.get('2026-07')).value, 11);
+});

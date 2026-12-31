@@ -7,6 +7,7 @@ const logger = require('firebase-functions/logger');
 const { handle } = require('./src/api');
 const { daily } = require('./src/services/admin');
 const { sendDigests } = require('./src/services/notify');
+const { runSchedules } = require('./src/services/schedules');
 const fb = require('./src/adapters/firebase');
 
 initializeApp();
@@ -44,7 +45,11 @@ exports.api = onCall({ region: REGION, secrets: [GMAIL_APP_PASSWORD], memory: '1
 });
 
 exports.dailyReminders = onSchedule({ schedule: '0 8 * * *', timeZone: 'Asia/Kolkata', region: REGION, secrets: [GMAIL_APP_PASSWORD], timeoutSeconds: 540 },
-  async () => { logger.info('reminders', await daily({ ...deps(), user: null })); });
+  async () => {
+    // New periods are opened first, so that today's reminders include them.
+    logger.info('schedules', { opened: await runSchedules({ ...deps(), user: null }) });
+    logger.info('reminders', await daily({ ...deps(), user: null }));
+  });
 
 // New KPI updates that nobody has sent with the button go out together every 2 hours.
 exports.entryDigest = onSchedule({ schedule: '0 */2 * * *', timeZone: 'Asia/Kolkata', region: REGION, secrets: [GMAIL_APP_PASSWORD], timeoutSeconds: 540 },

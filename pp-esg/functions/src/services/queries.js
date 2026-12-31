@@ -17,6 +17,7 @@ async function rows(ctx, f = {}) {
   if (f.makerId) where.makerId = f.makerId;
   if (f.checkerId) where.checkerId = f.checkerId;
   if (f.kpiId) where.kpiId = f.kpiId;
+  if (f.unlockPending) where.unlockPending = true;
   if (f.status && f.status !== 'OVERDUE') where.status = f.status;
   const [subs, plants, users, kpis, company] = await Promise.all([ctx.store.query(COL.submissions, where),
     ctx.store.query(COL.plants), ctx.store.query(COL.users), ctx.store.query(COL.kpis), c.companySettings(ctx)]);
@@ -75,7 +76,10 @@ async function page(ctx, d = {}) {
   if (scope === 'entry') list = await merge(ctx, OPEN.map((status) => ({ ...base, makerId: me, status })));
   else if (scope === 'checking') list = await rows(ctx, { ...base, checkerId: me, status: STATUS.SUBMITTED });
   else if (scope === 'final') list = await rows(ctx, { ...base, status: STATUS.PENDING_ADMIN });
-  else if (scope === 'assignments' || scope === 'submissions') list = await rows(ctx, { ...base, makerId: me, status: exact });
+  else if (scope === 'unlock') {
+    c.requireRole(ctx, ROLES.SUPER);
+    list = await rows(ctx, { ...base, unlockPending: true });
+  } else if (scope === 'assignments' || scope === 'submissions') list = await rows(ctx, { ...base, makerId: me, status: exact });
   else list = await rows(ctx, { ...base, year: base.year || await currentYear(ctx), status: exact });
   if (scope === 'submissions') list = list.filter((r) => r.version > 0);
   if (d.status) list = list.filter((r) => (d.status === 'OVERDUE' ? r.overdue : r.status === d.status));

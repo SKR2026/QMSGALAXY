@@ -12,6 +12,7 @@ const imp = require('./services/imports');
 const rep = require('./services/reports');
 const adm = require('./services/admin');
 const mailer = require('./services/notify');
+const sch = require('./services/schedules');
 const del = require('./services/deletions');
 const fac = require('./services/factors');
 const brsr = require('./services/brsr');
@@ -47,6 +48,7 @@ const ROUTES = {
   'plants.save': [[SUPER], m.savePlant],
   'users.list': [[SUPER, PLANT], m.listUsers], 'users.save': [[SUPER, PLANT], m.saveUser], 'users.reset': [[SUPER, PLANT], m.adminPasswordReset],
   'users.delete': [[SUPER], del.deleteUsers], 'entries.delete': [[SUPER], del.deleteEntries], 'kpis.delete': [[SUPER], del.deleteKpis],
+  'schedules.create': [[SUPER], sch.createSchedules], 'schedules.list': [[SUPER], sch.listSchedules], 'schedules.stop': [[SUPER], sch.stopSchedule],
   'mail.pending': [[SUPER, ROLES.MAKER, ROLES.CHECKER], mailer.myPending], 'mail.send': [[SUPER, ROLES.MAKER, ROLES.CHECKER], mailer.sendMine],
   'kpis.save': [[SUPER], m.saveKpiFromForm], 'units.save': [[SUPER], m.saveUnits], 'kpis.library': [[SUPER], adm.loadLibrary],
   'factors.list': [ANY, fac.listFactors], 'factors.save': [[SUPER], fac.saveFactor], 'factors.delete': [[SUPER], fac.deleteFactor],
@@ -58,6 +60,7 @@ const ROUTES = {
   'entry.save': [[MAKER], w.saveEntry], 'entry.submit': [[MAKER], w.submit],
   'doc.upload': [[MAKER], w.uploadDocument], 'doc.remove': [[MAKER], w.removeDocument], 'doc.download': [ANY, w.downloadDocument],
   'check.decide': [[CHECKER], w.checkerDecision], 'final.decide': [[SUPER], w.adminDecision], 'final.bulk': [[SUPER], w.adminBulkApprove], 'final.reopen': [[SUPER], w.reopen],
+  'unlock.request': [[MAKER], w.requestUnlock], 'unlock.decide': [[SUPER], w.decideUnlock],
   'rows.list': [ANY, q.rows], 'rows.page': [ANY, q.page], 'rows.work': [ANY, q.work],
   'insights.flow': [[SUPER, MGMT, PLANT], ins.flow], 'insights.netzero': [[SUPER, MGMT, PLANT], ins.netZero], 'insights.target': [[SUPER], ins.saveTarget], 'rows.detail': [ANY, q.detail], dashboard: [ANY, q.dashboard],
   'audit.list': [[SUPER], q.auditTrail], 'notifications.list': [[SUPER], q.notificationLog],

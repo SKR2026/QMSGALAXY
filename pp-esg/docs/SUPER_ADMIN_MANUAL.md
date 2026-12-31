@@ -5,7 +5,7 @@
 2. **Plant Management**: add each plant. Deactivate rather than delete.
 3. **ESG KPI Master**: *Load standard KPI library*, then edit targets, evidence requirement and applicable plants; add your own.
 4. **User Management** (or **Bulk Upload**): create users, choose roles and plants.
-5. **KPI Assignment**: plant → tick KPIs → Maker → Checker → period → number of periods → first due date.
+5. **KPI Assignment**: plant → tick KPIs → Maker → Checker → frequency → start month → due day. This is done once; new periods open by themselves.
 6. **Settings → Workflow and reminders**.
 
 ## KPI formulas
@@ -36,6 +36,8 @@ Only the Super Admin can add, change or delete them (**Conversion Factors**). En
 - Nothing is applied until you save it. Check the suggested figures against your bills and reporting standard; fuel densities are assumptions and fuel emissions are CO2 only.
 - For a new year, add a new factor with its starting month. Do not overwrite the old one.
 - Do not give a factor to two KPIs that record the same energy (for example *Electricity consumption* and *Electricity purchased*), or it is counted twice.
+- **KPI Assignment**: choose plant, KPIs, Maker, Checker, a frequency (monthly, quarterly, half-yearly or yearly), a start month and the due day. New periods then open by themselves until you press **Stop**.
+- **Locked entries**: finally approved entries show a lock. The Maker opens one (My Submissions) and presses **Request unlock** with a reason. You see it under Super Admin Approvals → **Unlock requests**: unlock or reject. An unlocked entry goes through Checker and Super Admin again.
 - **Super Admin Approvals**: open an entry to approve or return it, or tick several and press **Approve selected**.
 - Calculated GJ and tCO2e appear on the dashboard only; they are not in the PDF/Excel reports and do not affect scores.
 

@@ -39,7 +39,11 @@ export async function recordsView(el, key, reload) {
   const ready = key === 'final' && has('superadmin') ? rows.filter((r) => r.status === 'PENDING_ADMIN') : [];
   const canMail = ['entry', 'submissions', 'checking', 'final'].includes(key);
   const pending = canMail ? (await api('mail.pending')).count : 0;
+  const unlocks = key === 'final' && has('superadmin') ? (await api('rows.page', { scope: 'unlock', demo: state.demo })).rows : [];
   el.innerHTML = String(html`
+    ${unlocks.length ? html`<div class="card" style="margin-bottom:12px"><h2>Unlock requests (${unlocks.length})</h2>
+      ${table(['Plant', 'KPI', 'Period', 'Requested by', 'Reason', ''], unlocks.map((r) => [r.plantName, html`<b>${r.kpiCode}</b> ${r.kpiName}`, r.periodLabel,
+        `${r.unlockRequest.byName}, ${logDate(r.unlockRequest.at)}`, r.unlockRequest.reason, html`<button class="btn sm" data-open="${r.id}">Review</button>`]))}</div>` : ''}
     <form class="filters">
       ${select('year', 'Reporting year', yearOptions(), f.year, key === 'all' ? undefined : 'All years')}
       ${select('plantId', 'Plant', state.plants.filter((p) => !!p.isDemo === state.demo).map((p) => [p.id, p.name]), f.plantId, 'All plants')}
@@ -76,7 +80,9 @@ export async function openRecord(id, reload) {
   const canEdit = has('maker') && r.makerId === state.user.id && EDITABLE.includes(r.status);
   const canCheck = has('checker') && r.checkerId === state.user.id && r.status === 'SUBMITTED';
   const canFinal = has('superadmin') && r.status === 'PENDING_ADMIN';
-  const canReopen = has('superadmin') && r.status === 'APPROVED';
+  const canDecideUnlock = has('superadmin') && r.status === 'APPROVED' && r.unlockPending;
+  const canReopen = has('superadmin') && r.status === 'APPROVED' && !r.unlockPending;
+  const myLocked = has('maker') && r.makerId === state.user.id && r.status === 'APPROVED';
 
   const field = () => {
     if (kpi.formula) return html`${kpi.inputs.map((i) => html`<label>${i.label}<input name="in_${i.key}" inputmode="decimal" value="${r.inputs[i.key] ?? ''}"></label>`)}
@@ -104,8 +110,14 @@ export async function openRecord(id, reload) {
       <p class="note">After you submit, the entry is locked. You can edit it again only if it is returned.</p>` : ''}
     ${canCheck || canFinal ? html`<div class="form"><label class="wide">Remarks (required to return)<textarea id="remarks" rows="3"></textarea></label></div>
       <div class="actions"><button class="btn ok" data-do="approve">${canFinal ? 'Give final approval' : 'Approve'}</button><button class="btn danger" data-do="return">Return for correction</button></div>` : ''}
+    ${myLocked ? (r.unlockPending ? html`<p class="note">Unlock requested on ${logDate(r.unlockRequest.at)}: ${r.unlockRequest.reason}. Waiting for the Super Admin.</p>`
+      : html`<div class="form"><label class="wide">To correct this locked entry, give the reason<textarea id="why" rows="2"></textarea></label></div>
+      <div class="actions"><button class="btn" data-do="ask">Request unlock</button></div>`) : ''}
+    ${canDecideUnlock ? html`<div class="errors"><b>${r.unlockRequest.byName} asks to unlock:</b> ${r.unlockRequest.reason}</div>
+      <div class="form"><label class="wide">Your remarks (required to reject)<textarea id="remarks" rows="2"></textarea></label></div>
+      <div class="actions"><button class="btn ok" data-do="unlock">Unlock for editing</button><button class="btn danger" data-do="refuse">Reject request</button></div>` : ''}
     ${canReopen ? html`<div class="form"><label class="wide">Reason for correction<textarea id="remarks" rows="2"></textarea></label></div>
-      <div class="actions"><button class="btn danger" data-do="reopen">Reopen for correction</button></div>
+      <div class="actions"><button class="btn danger" data-do="reopen">Unlock for correction</button></div>
       <p class="note">The approved version is kept. The correction goes through Maker, Checker and Super Admin again.</p>` : ''}
     <h2 style="margin-top:20px">Approval history</h2>
     ${table(['When', 'Who', 'Action', 'Remarks'], d.history.map((h) => [new Date(h.timestamp).toLocaleString('en-IN'), h.userName, h.action.replace('-', ' '), h.remarks]), 'Not submitted yet.')}
@@ -134,8 +146,11 @@ export async function openRecord(id, reload) {
     approve: async () => { await api(canFinal ? 'final.decide' : 'check.decide', { id, rev, decision: 'approve', remarks: $('#remarks', panel).value }); done(); },
     return: async () => { await api(canFinal ? 'final.decide' : 'check.decide', { id, rev, decision: 'return', remarks: $('#remarks', panel).value }); done(); },
     reopen: async () => { await api('final.reopen', { id, remarks: $('#remarks', panel).value }); done(); },
+    ask: async () => { await api('unlock.request', { id, remarks: $('#why', panel).value }); done(); },
+    unlock: async () => { await api('unlock.decide', { id, decision: 'approve', remarks: $('#remarks', panel).value }); done(); },
+    refuse: async () => { await api('unlock.decide', { id, decision: 'reject', remarks: $('#remarks', panel).value }); done(); },
   };
-  const message = { save: 'Draft saved.', submit: 'Submitted to Checker.', approve: 'Approved.', return: 'Returned for correction.', reopen: 'Reopened.' };
+  const message = { save: 'Draft saved.', submit: 'Submitted to Checker.', approve: 'Approved.', return: 'Returned for correction.', reopen: 'Unlocked.', ask: 'Unlock request sent.', unlock: 'Unlocked. The Maker can now edit it.', refuse: 'Request rejected.' };
   panel.querySelectorAll('[data-do]').forEach((b) => { b.onclick = () => run(b, actions[b.dataset.do], message[b.dataset.do]); });
   panel.querySelectorAll('[data-get]').forEach((b) => { b.onclick = () => run(b, async () => download(await api('doc.download', { documentId: b.dataset.get }))); });
   panel.querySelectorAll('[data-remove]').forEach((b) => { b.onclick = () => run(b, async () => { await api('doc.remove', { id, documentId: b.dataset.remove }); await openRecord(id, reload); }); });

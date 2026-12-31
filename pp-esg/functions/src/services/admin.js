@@ -117,7 +117,7 @@ async function generateDemo(ctx, d) {
 }
 
 /* ---------- Backup and restore ---------- */
-const BACKUP_COLS = ['plants', 'users', 'kpis', 'assignments', 'periods', 'submissions', 'versions', 'approvals', 'documents', 'audit', 'company', 'system', 'imports', 'notifications', 'factors', 'brsr', 'targets'];
+const BACKUP_COLS = ['plants', 'users', 'kpis', 'assignments', 'schedules', 'periods', 'submissions', 'versions', 'approvals', 'documents', 'audit', 'company', 'system', 'imports', 'notifications', 'factors', 'brsr', 'targets'];
 
 async function createBackup(ctx) {
   c.requireRole(ctx, ROLES.SUPER);
@@ -160,7 +160,7 @@ async function wipe(ctx, key, match = () => true) {
 }
 async function clearDemo(ctx) {
   const demo = (x) => x.isDemo === true;
-  for (const key of ['submissions', 'versions', 'approvals', 'documents', 'assignments', 'brsr', 'targets', 'factors', 'plants', 'kpis']) await wipe(ctx, key, demo);
+  for (const key of ['submissions', 'versions', 'approvals', 'documents', 'assignments', 'schedules', 'brsr', 'targets', 'factors', 'plants', 'kpis']) await wipe(ctx, key, demo);
   await wipe(ctx, 'notifications', (x) => x.demo === true);
   await removeUsers(ctx, demo);
 }
@@ -187,7 +187,7 @@ async function startFresh(ctx, d) {
     removed.brsr = await wipe(ctx, 'brsr', demo);
     removed.targets = await wipe(ctx, 'targets', demo);
     // Assignments whose entries are gone either get a fresh blank record or are removed.
-    if (opt.assignments !== false) removed.assignments = await wipe(ctx, 'assignments', demo);
+    if (opt.assignments !== false) { removed.assignments = await wipe(ctx, 'assignments', demo); await wipe(ctx, 'schedules', demo); }
     else for (const a of await ctx.store.query(COL.assignments, { isDemo: true })) {
       await ctx.store.set(COL.submissions, a.id, { ...a, status: STATUS.NOT_STARTED, value: null, inputs: {}, remarks: '', documentIds: [], version: 0, rev: 0, updatedAt: ctx.now().toISOString() });
     }
@@ -203,7 +203,7 @@ async function startFresh(ctx, d) {
     if (!backup || ctx.now() - new Date(backup.createdAt) > 15 * 60e3) throw u.conflict('Take a fresh backup (less than 15 minutes old) before a complete reset.');
     if ((opt.plants || opt.kpis || opt.users) && !opt.assignments) throw u.bad('Removing plants, users or KPIs also requires removing assignments.');
     for (const key of ['submissions', 'versions', 'approvals', 'documents', 'notifications', 'imports', 'brsr', 'targets']) removed[key] = await wipe(ctx, key);
-    if (opt.assignments) removed.assignments = await wipe(ctx, 'assignments');
+    if (opt.assignments) { removed.assignments = await wipe(ctx, 'assignments'); await wipe(ctx, 'schedules'); }
     else for (const a of await ctx.store.query(COL.assignments)) {
       await ctx.store.set(COL.submissions, a.id, { ...a, status: STATUS.NOT_STARTED, value: null, inputs: {}, remarks: '', documentIds: [], version: 0, rev: 0, updatedAt: ctx.now().toISOString() });
     }
