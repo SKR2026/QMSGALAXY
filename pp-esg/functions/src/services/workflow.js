@@ -166,6 +166,24 @@ async function adminDecision(ctx, d) {
   return { rev: s.rev };
 }
 
+// Final approval of many entries at once. Each one goes through adminDecision, so every rule,
+// history line and notification is the same as approving it singly. Returns are always one at a time.
+async function adminBulkApprove(ctx, d) {
+  c.requireRole(ctx, ROLES.SUPER);
+  const items = [].concat(d.items || []).filter((x) => x && typeof x.id === 'string' && x.id && !x.id.includes('/'));
+  if (!items.length) throw u.bad('Select at least one entry.');
+  if (items.length > 100) throw u.bad('Approve at most 100 entries at a time.');
+  const failures = [];
+  let approved = 0;
+  for (const { id, rev } of items) {
+    try { await adminDecision(ctx, { id, rev, decision: 'approve' }); approved++; } catch (e) {
+      if (!e.code) throw e;
+      failures.push({ id, message: e.message });
+    }
+  }
+  return { approved, failures };
+}
+
 // Correction of a finally approved record: a new revision through the full workflow.
 // The approved version stays untouched in submission_versions.
 async function reopen(ctx, d) {
@@ -236,4 +254,4 @@ async function downloadDocument(ctx, { documentId }) {
   return { name: doc.name, mime: doc.mime, base64: (await ctx.files.read(doc.path)).toString('base64') };
 }
 
-module.exports = { saveEntry, submit, checkerDecision, adminDecision, reopen, uploadDocument, removeDocument, downloadDocument, computeValue };
+module.exports = { saveEntry, submit, checkerDecision, adminDecision, adminBulkApprove, reopen, uploadDocument, removeDocument, downloadDocument, computeValue };

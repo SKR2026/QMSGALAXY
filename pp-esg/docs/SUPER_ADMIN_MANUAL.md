@@ -36,6 +36,7 @@ Only the Super Admin can add, change or delete them (**Conversion Factors**). En
 - Nothing is applied until you save it. Check the suggested figures against your bills and reporting standard; fuel densities are assumptions and fuel emissions are CO2 only.
 - For a new year, add a new factor with its starting month. Do not overwrite the old one.
 - Do not give a factor to two KPIs that record the same energy (for example *Electricity consumption* and *Electricity purchased*), or it is counted twice.
+- **Super Admin Approvals**: open an entry to approve or return it, or tick several and press **Approve selected**.
 - Calculated GJ and tCO2e appear on the dashboard only; they are not in the PDF/Excel reports and do not affect scores.
 
 ## Reports, audit, mail

@@ -57,7 +57,7 @@ const ROUTES = {
   'assignments.transfer': [[SUPER], a.transferUser], 'assignments.delete': [[SUPER], a.deleteAssignment],
   'entry.save': [[MAKER], w.saveEntry], 'entry.submit': [[MAKER], w.submit],
   'doc.upload': [[MAKER], w.uploadDocument], 'doc.remove': [[MAKER], w.removeDocument], 'doc.download': [ANY, w.downloadDocument],
-  'check.decide': [[CHECKER], w.checkerDecision], 'final.decide': [[SUPER], w.adminDecision], 'final.reopen': [[SUPER], w.reopen],
+  'check.decide': [[CHECKER], w.checkerDecision], 'final.decide': [[SUPER], w.adminDecision], 'final.bulk': [[SUPER], w.adminBulkApprove], 'final.reopen': [[SUPER], w.reopen],
   'rows.list': [ANY, q.rows], 'rows.page': [ANY, q.page], 'rows.work': [ANY, q.work],
   'insights.flow': [[SUPER, MGMT, PLANT], ins.flow], 'insights.netzero': [[SUPER, MGMT, PLANT], ins.netZero], 'insights.target': [[SUPER], ins.saveTarget], 'rows.detail': [ANY, q.detail], dashboard: [ANY, q.dashboard],
   'audit.list': [[SUPER], q.auditTrail], 'notifications.list': [[SUPER], q.notificationLog],

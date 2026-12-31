@@ -54,7 +54,10 @@ async function workDashboard(el, reload) {
 }
 
 const TABS = [['', 'Overview'], ['E', 'Environment'], ['S', 'Social'], ['G', 'Governance'], ['users', 'Submission status']];
-const tabBar = (current) => html`<div class="tabs" role="tablist">${TABS.map(([k, label]) => html`<button type="button" role="tab" aria-selected="${k === current}" class="${k === current ? 'on' : ''}" data-tab="${k}">${label}</button>`)}</div>`;
+// Makers and Checkers see the same dashboard, built from their own KPIs only (the server limits the rows),
+// with their to-do list as one more tab.
+const isWorker = () => !has('superadmin', 'management', 'plantadmin');
+const tabBar = (current) => html`<div class="tabs" role="tablist">${(isWorker() ? [...TABS, ['actions', 'My actions']] : TABS).map(([k, label]) => html`<button type="button" role="tab" aria-selected="${k === current}" class="${k === current ? 'on' : ''}" data-tab="${k}">${label}</button>`)}</div>`;
 const bindTabs = (el, reload) => el.querySelectorAll('[data-tab]').forEach((b) => { b.onclick = () => { state.filters.dashboardTab = b.dataset.tab; reload(); }; });
 
 // One-tap Plant / Year / Month filters.
@@ -77,9 +80,14 @@ const bindPills = (el, f, reload) => el.querySelectorAll('[data-f]').forEach((b)
 });
 
 export async function dashboardView(el, reload) {
-  if (!has('superadmin', 'management', 'plantadmin')) return workDashboard(el, reload);
   const f = (state.filters.dashboard ||= { year: fiscalYear() });
   const tab = state.filters.dashboardTab || '';
+  if (tab === 'actions' && isWorker()) {
+    el.innerHTML = String(html`${tabBar(tab)}<div id="work"></div>`);
+    bindTabs(el, reload);
+    await workDashboard($('#work', el), reload);
+    return;
+  }
   if (tab === 'users') {
     let rows = await api('rows.list', { demo: state.demo, year: f.year, plantId: f.plantId, slim: 'people' });
     // Here a month means the entries of that reporting month only.

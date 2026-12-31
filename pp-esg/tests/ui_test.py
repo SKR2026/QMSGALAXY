@@ -51,6 +51,8 @@ with sync_playwright() as p:
 
     # Maker enters and submits; Checker approves; Super Admin gives final approval.
     login("maker-pun@demo.example.com", demo_pw)
+    go("dashboard"); page.wait_for_selector("text=Plant ranking")
+    page.click("[data-tab=actions]"); page.wait_for_selector("text=Your next actions")
     go("entry"); page.locator("[data-open]").first.click(); page.wait_for_selector("#entry")
     title = page.inner_text("#drawer h2 >> nth=0")
     if page.locator("#entry [name=value]").count():

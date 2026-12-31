@@ -308,3 +308,31 @@ test('entry updates are emailed together, once, and only if they still apply', a
   assert.deepEqual(await run(), { emails: 1, entries: 1, failed: 0 });
   assert.equal(w.deps._test.sent.at(-1).to, (await w.deps.store.get('users', w.checker)).email);
 });
+
+test('a Maker or Checker dashboard holds only their own assigned KPIs', async () => {
+  const w = await world();
+  const other = (await w.sa('kpis.save', { code: 'X9', name: 'Not mine', category: 'E', subcategory: 'Water', unit: 'KL' })).id;
+  const someone = (await w.sa('users.save', { name: 'Other Maker', email: 'other@co.com', employeeId: 'E99', roles: ['maker'], plantIds: [w.P1], active: true, password: 'Password-123456' })).id;
+  const item = (kpiId, makerId) => ({ plantId: w.P1, kpiId, makerId, checkerId: w.checker, periodKey: '2026-05', dueDate: '2026-12-31' });
+  await w.sa('assignments.create', { items: [item(w.kpi, w.maker), item(other, someone)] });
+  const mine = await w.call(w.maker, 'rows.list', { year: 2026 });
+  assert.ok(mine.length && mine.every((r) => r.kpiId === w.kpi));
+  assert.ok((await w.call(w.maker, 'dashboard', { year: 2026 })).kpis.every((k) => !JSON.stringify(k).includes('Not mine')));
+  assert.ok((await w.call(w.checker, 'rows.list', { year: 2026 })).some((r) => r.kpiId === other));
+});
+
+test('the Super Admin approves several Checker-approved entries at once', async () => {
+  const w = await world();
+  const ids = ['2026-04', '2026-05'].map((p) => `${w.P1}_${w.kpi}_${p}`);
+  await w.sa('assignments.create', { items: ['2026-04', '2026-05'].map((periodKey) => ({ plantId: w.P1, kpiId: w.kpi, makerId: w.maker, checkerId: w.checker, periodKey, dueDate: '2026-12-31' })) });
+  const get = (id) => w.deps.store.get('esg_submissions', id);
+  for (const id of ids) { await w.call(w.maker, 'entry.save', { id, value: 5 }); await w.call(w.maker, 'entry.submit', { id }); }
+  await w.call(w.checker, 'check.decide', { id: ids[0], decision: 'approve', rev: (await get(ids[0])).rev });
+  const items = await Promise.all(ids.map(async (id) => ({ id, rev: (await get(id)).rev })));
+  await assert.rejects(w.call(w.checker, 'final.bulk', { items }));
+  const out = await w.sa('final.bulk', { items });
+  assert.equal(out.approved, 1);
+  assert.equal(out.failures.length, 1, 'one not yet checked is refused');
+  assert.equal((await get(ids[0])).status, 'APPROVED');
+  assert.equal((await get(ids[1])).status, 'SUBMITTED');
+});

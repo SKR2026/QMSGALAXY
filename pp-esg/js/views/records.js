@@ -13,12 +13,30 @@ const VIEWS = {
   all: { title: 'All Submissions' },
 };
 
+function bindBulkApprove(el, ready, reload) {
+  const boxes = [...el.querySelectorAll('[data-approve]')];
+  const button = $('#approveSelected', el);
+  const chosen = () => boxes.filter((x) => x.checked).map((x) => ready.find((r) => r.id === x.dataset.approve));
+  const update = () => { const n = chosen().length; button.disabled = !n; button.textContent = n ? `Approve selected (${n})` : 'Approve selected'; };
+  $('#approveAll', el).onchange = (e) => { boxes.forEach((x) => { x.checked = e.target.checked; }); update(); };
+  boxes.forEach((x) => { x.onchange = update; });
+  button.onclick = async () => {
+    const items = chosen().map(({ id, rev }) => ({ id, rev }));
+    if (!window.confirm(`Give final approval to ${items.length} entry(ies)? Approved entries are locked.`)) return;
+    let out;
+    if (!await run(button, async () => { out = await api('final.bulk', { items }); })) return;
+    toast(`${out.approved} approved.${out.failures.length ? ` ${out.failures.length} not approved: ${out.failures[0].message}` : ''}`, !!out.failures.length);
+    reload(true);
+  };
+}
+
 export async function recordsView(el, key, reload) {
   const view = VIEWS[key];
   const f = (state.filters[key] ||= { year: ['all', 'assignments', 'submissions'].includes(key) ? fiscalYear() : '' });
   const out = await api('rows.page', { scope: key, demo: state.demo, year: f.year || undefined, plantId: f.plantId, status: f.status, page: f.page });
   const rows = out.rows;
   const canDelete = key === 'all' && has('superadmin') && rows.length > 0;
+  const ready = key === 'final' && has('superadmin') ? rows.filter((r) => r.status === 'PENDING_ADMIN') : [];
   const canMail = ['entry', 'submissions', 'checking', 'final'].includes(key);
   const pending = canMail ? (await api('mail.pending')).count : 0;
   el.innerHTML = String(html`
@@ -30,11 +48,13 @@ export async function recordsView(el, key, reload) {
     ${canMail ? html`<div class="actions" style="margin:0 0 10px"><button type="button" class="btn" id="sendMail" ${pending ? '' : 'disabled'}>Send email notification${pending ? ` (${pending})` : ''}</button>
       <span class="note">${pending ? 'One consolidated email to the next level. If you do not press it, it goes within 2 hours.' : 'No new entries waiting to be emailed.'}</span></div>` : ''}
     <div class="card">${canDelete ? html`<div class="actions" style="margin:0 0 10px"><label class="checks"><span><input type="checkbox" id="pickAll">Select all ${rows.length} on this page</span></label>
-      <button type="button" class="btn danger sm" id="deleteSelected" disabled>Delete selected</button></div>` : ''}${table([...(canDelete ? [''] : []), 'Plant', 'KPI', 'Period', 'Due', 'Value', 'Target', 'Status', ''],
-    rows.map((r) => [...(canDelete ? [html`<input type="checkbox" data-pick="${r.id}" aria-label="Select ${r.kpiCode} ${r.periodLabel}">`] : []), r.plantName, html`<b>${r.kpiCode}</b> ${r.kpiName}`, r.periodLabel, r.dueDate, `${show(r.value)}${r.value === null ? '' : ` ${r.unit}`}`, show(r.target), statusPill(r),
+      <button type="button" class="btn danger sm" id="deleteSelected" disabled>Delete selected</button></div>` : ''}${ready.length ? html`<div class="actions" style="margin:0 0 10px"><label class="checks"><span><input type="checkbox" id="approveAll">Select all ${ready.length} on this page</span></label>
+      <button type="button" class="btn sm" id="approveSelected" disabled>Approve selected</button></div>` : ''}${table([...(canDelete || ready.length ? [''] : []), 'Plant', 'KPI', 'Period', 'Due', 'Value', 'Target', 'Status', ''],
+    rows.map((r) => [...(canDelete ? [html`<input type="checkbox" data-pick="${r.id}" aria-label="Select ${r.kpiCode} ${r.periodLabel}">`] : []), ...(ready.length ? [r.status === 'PENDING_ADMIN' ? html`<input type="checkbox" data-approve="${r.id}" aria-label="Select ${r.kpiCode} ${r.periodLabel}">` : ''] : []), r.plantName, html`<b>${r.kpiCode}</b> ${r.kpiName}`, r.periodLabel, r.dueDate, `${show(r.value)}${r.value === null ? '' : ` ${r.unit}`}`, show(r.target), statusPill(r),
       html`<button class="btn alt sm" data-open="${r.id}">${view.action || 'View'}</button>`]))}${pager(out)}</div>`);
   $('form', el).onchange = (e) => { Object.assign(f, formData(e.currentTarget), { page: 1 }); reload(); };
   bindPager(el, f, reload);
+  if (ready.length) bindBulkApprove(el, ready, reload);
   const send = $('#sendMail', el);
   if (send) send.onclick = async () => {
     let out;
