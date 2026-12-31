@@ -46,14 +46,14 @@ async function deliver(ctx, log, message) {
   return status;
 }
 
-// msg: { eventKey, user, subject, intro, rows, list, action, link?, button?, demo?, secret? }
+// msg: { eventKey, user, subject, intro, rows, list, action, link?, button?, demo?, secret?, recordId?, view? }
 async function notify(ctx, msg) {
   if (!msg.user) return;
   const company = await companySettings(ctx);
   const id = crypto.createHash('sha256').update(`${msg.eventKey}|${msg.user.id}`).digest('hex').slice(0, 32);
   const content = { name: msg.user.name, intro: msg.intro, rows: msg.rows, list: msg.list, action: msg.action, link: msg.link || ctx.config.appUrl, button: msg.button };
   const log = {
-    id, eventKey: msg.eventKey, userId: msg.user.id, to: msg.user.email, subject: `[ESG] ${msg.subject}`, fromName: company.name,
+    id, eventKey: msg.eventKey, recordId: msg.recordId || null, view: msg.view || null, userId: msg.user.id, to: msg.user.email, subject: `[ESG] ${msg.subject}`, fromName: company.name,
     demo: !!(msg.demo || msg.user.isDemo), status: 'queued', createdAt: ctx.now().toISOString(), attempts: 0,
     // Password links are credentials: never stored in the log, so those mails are not retried.
     content: msg.secret ? null : content,

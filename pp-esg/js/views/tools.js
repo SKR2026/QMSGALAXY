@@ -55,9 +55,9 @@ export async function auditView(el, reload) {
   const { rows, total } = await api('audit.list', f);
   const users = new Map((await api('users.list')).map((u) => [u.id, u.name]));
   const brief = (v) => (v === null || v === undefined ? '' : JSON.stringify(v).slice(0, 220));
-  const actions = ['LOGIN', 'DATA_CREATE', 'DATA_UPDATE', 'DATA_SUBMIT', 'DATA_RESUBMIT', 'CHECKER_APPROVE', 'CHECKER_RETURN', 'FINAL_APPROVE', 'ADMIN_RETURN', 'CORRECTION_REOPEN', 'KPI_ASSIGN', 'KPI_REASSIGN', 'USER_CREATE', 'USER_UPDATE', 'USER_DELETE', 'DATA_DELETE', 'HISTORY_UPLOAD', 'DATA_IMPORT', 'DATA_EXPORT', 'RESET_START', 'RESET_COMPLETE'];
+  const actions = ['LOGIN', 'DATA_CREATE', 'DATA_UPDATE', 'DATA_SUBMIT', 'DATA_RESUBMIT', 'CHECKER_APPROVE', 'CHECKER_RETURN', 'FINAL_APPROVE', 'ADMIN_RETURN', 'CORRECTION_REOPEN', 'KPI_ASSIGN', 'KPI_REASSIGN', 'USER_CREATE', 'USER_UPDATE', 'USER_DELETE', 'DATA_DELETE', 'FACTOR_CREATE', 'FACTOR_UPDATE', 'FACTOR_DELETE', 'BRSR_UPDATE', 'NETZERO_UPDATE', 'HISTORY_UPLOAD', 'DATA_IMPORT', 'DATA_EXPORT', 'RESET_START', 'RESET_COMPLETE'];
   el.innerHTML = String(html`<form class="filters">${select('action', 'Action', actions.map((a) => [a, a]), f.action, 'All actions')}${select('userId', 'User', [...users], f.userId, 'All users')}</form>
-    <div class="card"><p class="note">${total} record(s); newest 500 shown. Records cannot be edited or deleted from the application.</p>
+    <div class="card"><p class="note">Showing the newest ${total} record(s), up to 500. Records cannot be edited or deleted from the application.</p>
     ${table(['When', 'User', 'Role', 'Plant', 'Action', 'Record', 'Previous', 'New', 'Remarks'], rows.map((r) => [new Date(r.timestamp).toLocaleString('en-IN'), r.userName, r.role, state.plants.find((p) => p.id === r.plantId)?.name || '', r.action, r.recordId, brief(r.previous), brief(r.next), r.remarks]))}</div>`);
   $('form', el).onchange = (e) => { state.filters.audit = formData(e.currentTarget); reload(); };
 }

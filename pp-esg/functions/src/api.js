@@ -11,6 +11,12 @@ const imp = require('./services/imports');
 const rep = require('./services/reports');
 const adm = require('./services/admin');
 const del = require('./services/deletions');
+const fac = require('./services/factors');
+const brsr = require('./services/brsr');
+const inbox = require('./services/inbox');
+const ins = require('./services/insights');
+const u = require('./core/util');
+const calendar = require('./core/periods');
 
 const { SUPER, MAKER, CHECKER, MGMT, PLANT } = ROLES;
 const ANY = [SUPER, MAKER, CHECKER, MGMT, PLANT];
@@ -21,8 +27,10 @@ async function bootstrap(ctx) {
   // Makers and Checkers are sent only the KPIs assigned to them.
   let visible = kpis;
   if (!c.has(ctx.user, SUPER, MGMT, PLANT)) {
-    const subs = await ctx.store.query(COL.submissions);
-    const mine = new Set(subs.filter((s) => c.canSee(ctx.user, s)).map((s) => s.kpiId));
+    // Their own records for last year, this year and next year are enough to know their KPIs.
+    const year = calendar.fiscalYearOf(u.todayIST(ctx.now()).slice(0, 7), company.fiscalYearStart);
+    const own = [year - 1, year, year + 1].flatMap((fiscalYear) => ['makerId', 'checkerId'].map((key) => ctx.store.query(COL.submissions, { [key]: ctx.user.id, fiscalYear })));
+    const mine = new Set((await Promise.all(own)).flat().filter((s) => c.canSee(ctx.user, s)).map((s) => s.kpiId));
     visible = kpis.filter((k) => mine.has(k.id));
   }
   return { user: ctx.user, company, system, plants, kpis: visible, periods, demoExists, statusLabels: STATUS_LABEL, categories: CATEGORIES };
@@ -38,13 +46,17 @@ const ROUTES = {
   'users.list': [[SUPER, PLANT], m.listUsers], 'users.save': [[SUPER, PLANT], m.saveUser], 'users.reset': [[SUPER, PLANT], m.adminPasswordReset],
   'users.delete': [[SUPER], del.deleteUsers], 'entries.delete': [[SUPER], del.deleteEntries],
   'kpis.save': [[SUPER], m.saveKpi], 'kpis.library': [[SUPER], adm.loadLibrary],
+  'factors.list': [ANY, fac.listFactors], 'factors.save': [[SUPER], fac.saveFactor], 'factors.delete': [[SUPER], fac.deleteFactor],
+  'brsr.get': [[SUPER, MGMT, PLANT], brsr.build], 'brsr.export': [[SUPER, MGMT, PLANT], brsr.exportBrsr], 'brsr.save': [[SUPER], brsr.save],
+  'inbox.list': [ANY, inbox.list], 'inbox.read': [ANY, inbox.read],
   'periods.save': [[SUPER], m.savePeriod], 'company.save': [[SUPER], m.saveCompany], 'system.save': [[SUPER], m.saveSystem],
   'assignments.create': [[SUPER], a.createAssignments], 'assignments.update': [[SUPER], a.updateAssignment],
-  'assignments.reassign': [[SUPER], a.reassignUser], 'assignments.delete': [[SUPER], a.deleteAssignment],
+  'assignments.transfer': [[SUPER], a.transferUser], 'assignments.delete': [[SUPER], a.deleteAssignment],
   'entry.save': [[MAKER], w.saveEntry], 'entry.submit': [[MAKER], w.submit],
   'doc.upload': [[MAKER], w.uploadDocument], 'doc.remove': [[MAKER], w.removeDocument], 'doc.download': [ANY, w.downloadDocument],
   'check.decide': [[CHECKER], w.checkerDecision], 'final.decide': [[SUPER], w.adminDecision], 'final.reopen': [[SUPER], w.reopen],
-  'rows.list': [ANY, q.rows], 'rows.detail': [ANY, q.detail], dashboard: [ANY, q.dashboard],
+  'rows.list': [ANY, q.rows], 'rows.page': [ANY, q.page], 'rows.work': [ANY, q.work],
+  'insights.flow': [[SUPER, MGMT, PLANT], ins.flow], 'insights.netzero': [[SUPER, MGMT, PLANT], ins.netZero], 'insights.target': [[SUPER], ins.saveTarget], 'rows.detail': [ANY, q.detail], dashboard: [ANY, q.dashboard],
   'audit.list': [[SUPER], q.auditTrail], 'notifications.list': [[SUPER], q.notificationLog],
   'import.template': [[SUPER, MAKER], imp.template], 'import.preview': [[SUPER, MAKER], imp.preview],
   'import.commit': [[SUPER, MAKER], imp.commit], 'import.history': [[SUPER, MAKER], imp.history],

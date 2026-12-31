@@ -32,7 +32,8 @@ with sync_playwright() as p:
     page.wait_for_selector("#dataset"); page.select_option("#dataset", "1")
     go("dashboard"); page.wait_for_selector("text=Plant ranking"); page.screenshot(path=shots / "dashboard.png", full_page=True)
     for k in ["E", "S", "G"]:
-        page.click(f"[data-tab={k}]"); page.wait_for_selector(".card.kpi svg")
+        page.click(f"[data-tab={k}]"); page.wait_for_selector(".submenu")
+        page.click(".submenu button:text-is('%s')" % {"E": "Water", "S": "Health & Safety", "G": "Compliance"}[k]); page.wait_for_selector(".card.kpi")
         page.screenshot(path=shots / f"tab-{k}.png", full_page=True)
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth - innerWidth") <= 1, "tab overflows on mobile"
@@ -69,7 +70,7 @@ with sync_playwright() as p:
 
     login("mgmt@demo.example.com", demo_pw)
     nav = page.locator("aside a").all_inner_texts()
-    assert nav == ["Dashboard", "All Submissions", "Reports"], nav
+    assert nav == ["Dashboard", "Sankey Flow", "Net-Zero Tracker", "All Submissions", "Reports", "BRSR Report"], nav
     go("dashboard"); page.set_viewport_size({"width": 390, "height": 844}); page.wait_for_selector("text=Plant ranking")
     overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
     assert overflow <= 1, f"mobile horizontal overflow {overflow}px"

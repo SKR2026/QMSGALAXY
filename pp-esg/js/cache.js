@@ -1,0 +1,28 @@
+// Short browser-side cache, so moving between tabs does not fetch the same figures again.
+// Any change made from this browser empties it; other people's changes appear within a minute.
+const TTL = 60e3;
+const KEEP = new Set(['rows.list', 'rows.page', 'rows.work', 'dashboard', 'factors.list', 'brsr.get', 'insights.flow', 'insights.netzero']);
+// Actions that change no figures, so the cache can stay.
+const HARMLESS = new Set(['session.start', 'bootstrap', 'users.list', 'rows.detail', 'audit.list', 'notifications.list', 'inbox.list', 'inbox.read',
+  'doc.download', 'import.template', 'import.history', 'report.export', 'brsr.export', 'backup.create', 'password.forgot']);
+const store = new Map();
+
+export const clearCache = () => store.clear();
+
+export async function cached(action, data, call) {
+  if (!KEEP.has(action)) {
+    if (HARMLESS.has(action) || data?.dryRun) return call();
+    store.clear();
+    try { return await call(); } finally { store.clear(); }
+  }
+  const key = `${action} ${JSON.stringify(data)}`;
+  let hit = store.get(key);
+  if (!hit || Date.now() - hit.at > TTL) {
+    hit = { at: Date.now(), value: call() };
+    store.set(key, hit);
+    // A failed request is not remembered.
+    hit.value.catch(() => { if (store.get(key) === hit) store.delete(key); });
+    if (store.size > 30) store.delete(store.keys().next().value);
+  }
+  return structuredClone(await hit.value);
+}

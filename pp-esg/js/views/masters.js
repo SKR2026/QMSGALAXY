@@ -1,6 +1,7 @@
 // Plant, user, KPI and assignment management.
 import { api } from '../backend.js';
-import { bindBulkDelete, html, state, $, has, show, run, table, openDrawer, closeDrawer, formData, input, select, checks, statusPill, liveOrDemo, yearOptions, fiscalYear, toast } from '../ui.js';
+import { MENUS, menuOf, menusFor } from '../esg.js';
+import { bindBulkDelete, html, state, $, has, show, run, table, openDrawer, closeDrawer, formData, input, select, checks, statusPill, liveOrDemo, yearOptions, fiscalYear, toast, pager, bindPager } from '../ui.js';
 
 const ROLE_LABEL = { superadmin: 'Super Admin', maker: 'Maker', checker: 'Checker', management: 'Management', plantadmin: 'Plant Admin' };
 const yesNo = (v) => (v === false ? 'Inactive' : 'Active');
@@ -36,12 +37,15 @@ export async function plantsView(el, reload) {
 export async function usersView(el, reload) {
   const users = (await api('users.list')).filter((u) => u.roles.includes('superadmin') || !!u.isDemo === state.demo);
   const roleList = Object.entries(ROLE_LABEL).filter(([r]) => has('superadmin') || ['maker', 'checker'].includes(r));
-  el.innerHTML = String(html`${header('Add user')}<div class="card">${has('superadmin') ? html`<div class="actions" style="margin:0 0 10px"><label class="checks"><span><input type="checkbox" id="pickAll">Select all</span></label>
+  el.innerHTML = String(html`<div class="actions" style="margin:0 0 12px"><button class="btn" data-edit="">Add user</button>${has('superadmin') ? html`<button type="button" class="btn alt" id="transfer">Transfer KPIs by user ID</button>` : ''}</div><div class="card">${has('superadmin') ? html`<div class="actions" style="margin:0 0 10px"><label class="checks"><span><input type="checkbox" id="pickAll">Select all</span></label>
       <button type="button" class="btn danger sm" id="deleteSelected" disabled>Delete selected</button></div>` : ''}${table([...(has('superadmin') ? [''] : []), 'Employee ID', 'Name', 'Email', 'Roles', 'Plants', 'Status', ''],
     users.map((u) => [...(has('superadmin') ? [u.id === state.user.id ? '' : html`<input type="checkbox" data-pick="${u.id}" aria-label="Select ${u.name}">`] : []), u.employeeId, u.name, u.email, u.roles.map((r) => ROLE_LABEL[r]).join(', '), u.plantIds.map(plantName).join(', '), yesNo(u.active),
       has('superadmin') || u.roles.every((r) => ['maker', 'checker'].includes(r))
         ? html`<button class="btn alt sm" data-edit="${u.id}">Edit</button> <button class="btn alt sm" data-reset="${u.id}">Reset password</button> ${has('superadmin') && u.id !== state.user.id ? html`<button class="btn danger sm" data-delete="${u.id}">Delete</button>` : ''}` : '']))}</div>`);
-  if (has('superadmin')) bindBulkDelete(el, 'users.delete', 'user(s)', reload);
+  if (has('superadmin')) {
+    bindBulkDelete(el, 'users.delete', 'user(s)', reload);
+    $('#transfer', el).onclick = () => transferDrawer(reload);
+  }
   el.querySelectorAll('[data-reset]').forEach((b) => { b.onclick = () => run(b, () => api('users.reset', { id: b.dataset.reset }), 'Password reset email sent.'); });
   bind(el, (id) => {
     const u = users.find((x) => x.id === id) || { active: true, roles: [], plantIds: [] };
@@ -57,19 +61,22 @@ export async function usersView(el, reload) {
 export async function kpisView(el, reload) {
   const f = (state.filters.kpis ||= {});
   const kpis = liveOrDemo(state.kpis).filter((k) => !f.category || k.category === f.category);
-  el.innerHTML = String(html`<div class="actions" style="margin:0 0 12px"><button class="btn" data-edit="">Add KPI</button>${state.demo ? '' : html`<button class="btn alt" id="library">Load standard KPI library</button>`}</div>
+  el.innerHTML = String(html`<div class="actions" style="margin:0 0 12px"><button class="btn" data-edit="">Add KPI</button>${state.demo ? '' : html`<button class="btn alt" id="library">Load standard KPI library</button><button class="btn alt" id="graphs">Load ESG graph-list KPIs</button>`}</div>
     <form class="filters">${select('category', 'ESG category', Object.entries(state.categories), f.category, 'All')}</form>
-    <div class="card">${table(['Code', 'KPI', 'Category', 'Unit', 'Frequency', 'Target', 'Framework / BRSR', 'Status', ''],
-      kpis.map((k) => [k.code, k.name, state.categories[k.category], k.unit, k.frequency, show(k.target), [k.framework, k.brsrRef].filter(Boolean).join(' · '), yesNo(k.active), html`<button class="btn alt sm" data-edit="${k.id}">Edit</button>`]),
+    <div class="card">${table(['Code', 'KPI', 'Category', 'Sub-menu', 'Unit', 'Frequency', 'Target', 'Framework / BRSR', 'Status', ''],
+      kpis.map((k) => [k.code, k.name, state.categories[k.category], menuOf(k), k.unit, k.frequency, show(k.target), [k.framework, k.brsrRef].filter(Boolean).join(' · '), yesNo(k.active), html`<button class="btn alt sm" data-edit="${k.id}">Edit</button>`]),
       'No KPIs yet. Load the standard library or add your own.')}</div>`);
   $('form', el).onchange = (e) => { state.filters.kpis = formData(e.currentTarget); reload(); };
   const lib = $('#library', el);
-  if (lib) lib.onclick = async () => { const r = await run(lib, () => api('kpis.library')); if (r) { toast(`${r.added} KPIs added.`); reload(true); } };
+  const load = (button, set) => { if (button) button.onclick = async () => { const r = await run(button, () => api('kpis.library', { set })); if (r) { toast(`${r.added} KPIs added.`); reload(true); } }; };
+  load(lib, 'standard');
+  load($('#graphs', el), 'graphs');
   bind(el, (id) => {
     const k = state.kpis.find((x) => x.id === id) || { active: true, mandatory: true, plantIds: [], inputs: [], category: 'E' };
     const list = (a) => a.map((v) => [v, v]);
-    editor(id ? 'Edit KPI' : 'Add KPI', html`${input('code', 'KPI code', k.code, 'required')}${input('name', 'KPI name', k.name, 'required')}
-      ${select('category', 'ESG category', Object.entries(state.categories), k.category)}${input('subcategory', 'Subcategory', k.subcategory)}
+    const panel = editor(id ? 'Edit KPI' : 'Add KPI', html`${input('code', 'KPI code', k.code, 'required')}${input('name', 'KPI name', k.name, 'required')}
+      ${select('category', 'ESG category', Object.entries(state.categories), k.category)}${input('subcategory', 'Sub-menu (pick or type a new one)', k.subcategory, 'list="menus"')}<datalist id="menus"></datalist>
+      ${input('charts', 'Pie chart (optional), e.g. Waste by type=Plastic', (k.charts || []).map((c) => `${c.group}=${c.part}`).join('; '))}
       <label class="wide">Description<textarea name="description" rows="2">${k.description}</textarea></label>
       ${input('unit', 'Measurement unit', k.unit, 'required')}${select('valueType', 'Value type', list(['number', 'percent', 'boolean', 'text']), k.valueType)}
       ${input('formula', 'Calculation formula (optional), e.g. recycled / generated * 100', k.formula)}
@@ -77,25 +84,34 @@ export async function kpisView(el, reload) {
       ${select('frequency', 'Reporting frequency', list(['monthly', 'quarterly', 'halfyearly', 'annual', 'custom']), k.frequency)}
       ${input('target', 'Default target', k.target, 'inputmode="decimal"')}
       ${select('direction', 'Better when', [['higher', 'Higher is better'], ['lower', 'Lower is better']], k.direction)}
-      ${select('aggregation', 'Consolidation across periods / plants', [['sum', 'Add up'], ['average', 'Average'], ['last', 'Latest value'], ['formula', 'Recalculate from inputs'], ['none', 'Do not consolidate']], k.aggregation, 'Automatic')}
+      ${select('aggregation', 'Consolidation across periods / plants', [['sum', 'Add up'], ['average', 'Average'], ['first', 'Earliest value'], ['last', 'Latest value'], ['formula', 'Recalculate from inputs'], ['none', 'Do not consolidate']], k.aggregation, 'Automatic')}
       ${input('framework', 'Framework (Custom, BRSR, …)', k.framework || 'Custom')}${input('brsrRef', 'BRSR reference (mapping)', k.brsrRef)}${input('otherRefs', 'Other framework references', k.otherRefs)}
       ${checks('plantIds', 'Applicable plants (none ticked = all)', liveOrDemo(state.plants).map((p) => [p.id, p.name]), k.plantIds)}
       ${flag('mandatory', 'Mandatory', k.mandatory !== false)}${flag('evidenceRequired', 'Supporting document required', k.evidenceRequired)}${flag('active', 'Active', k.active !== false)}`,
-      (v) => api('kpis.save', { ...v, id: id || undefined, inputs: v.inputLabels.split(';').map((p) => p.split('=')).filter((p) => p.length === 2).map(([key, label]) => ({ key: key.trim(), label: label.trim() })) }), reload);
+      (v) => {
+        const pairs = (text) => text.split(';').map((p) => p.split('=').map((x) => x.trim())).filter((p) => p.length === 2);
+        return api('kpis.save', { ...v, id: id || undefined, inputs: pairs(v.inputLabels).map(([key, label]) => ({ key, label })), charts: pairs(v.charts).map(([group, part]) => ({ group, part })) });
+      }, reload);
+    const category = $('[name=category]', panel);
+    const suggest = () => { $('#menus', panel).innerHTML = String(html`${(MENUS[category.value] ? menusFor(category.value, liveOrDemo(state.kpis)) : []).map((m) => html`<option value="${m}"></option>`)}`); };
+    category.onchange = suggest;
+    suggest();
   });
 }
 
 export async function assignView(el, reload) {
   const f = (state.filters.assign ||= { year: fiscalYear() });
-  const [users, rows] = await Promise.all([api('users.list'), api('rows.list', { demo: state.demo, year: f.year, plantId: f.plantId })]);
+  const [users, out] = await Promise.all([api('users.list'), api('rows.page', { demo: state.demo, year: f.year, plantId: f.plantId, page: f.page })]);
+  const rows = out.rows;
   const people = (role, plantId) => liveOrDemo(users).filter((u) => u.active && u.roles.includes(role) && (!plantId || u.plantIds.includes(plantId))).map((u) => [u.id, u.name]);
   const plants = liveOrDemo(state.plants).filter((p) => p.active);
   el.innerHTML = String(html`
-    <div class="actions" style="margin:0 0 12px"><button class="btn" id="new">Assign KPIs</button><button class="btn alt" id="move">Reassign a user's open work</button><a class="btn alt" href="./" data-view="bulk" style="text-decoration:none">Bulk upload</a></div>
+    <div class="actions" style="margin:0 0 12px"><button class="btn" id="new">Assign KPIs</button><button class="btn alt" id="move">Transfer KPIs by user ID</button><a class="btn alt" href="./" data-view="bulk" style="text-decoration:none">Bulk upload</a></div>
     <form class="filters">${select('year', 'Reporting year', yearOptions(), f.year)}${select('plantId', 'Plant', plants.map((p) => [p.id, p.name]), f.plantId, 'All plants')}</form>
     <div class="card">${table(['Plant', 'KPI', 'Period', 'Maker', 'Checker', 'Due', 'Target', 'Status', ''], rows.map((r) => [r.plantName, `${r.kpiCode} ${r.kpiName}`, r.periodLabel, r.makerName, r.checkerName, r.dueDate, show(r.target), statusPill(r),
-      r.status === 'APPROVED' ? '' : html`<button class="btn alt sm" data-edit="${r.id}">Change</button>${r.status === 'NOT_STARTED' ? html` <button class="btn alt sm" data-del="${r.id}">Remove</button>` : ''}`]))}</div>`);
+      r.status === 'APPROVED' ? '' : html`<button class="btn alt sm" data-edit="${r.id}">Change</button>${r.status === 'NOT_STARTED' ? html` <button class="btn alt sm" data-del="${r.id}">Remove</button>` : ''}`]))}${pager(out)}</div>`);
   $('form', el).onchange = (e) => { state.filters.assign = formData(e.currentTarget); reload(); };
+  bindPager(el, f, reload);
   el.querySelectorAll('[data-del]').forEach((b) => { b.onclick = async () => { if (confirm('Remove this assignment?') && await run(b, () => api('assignments.delete', { id: b.dataset.del }), 'Removed.')) reload(); }; });
   bind(el, (id) => {
     const r = rows.find((x) => x.id === id);
@@ -103,18 +119,41 @@ export async function assignView(el, reload) {
       ${input('dueDate', 'Due date', r.dueDate, 'type="date"')}${input('target', 'Target', r.target, 'inputmode="decimal"')}${input('remarks', 'Reason for change', '')}`,
       (v) => api('assignments.update', { ...v, id }), reload);
   });
-  $('#move', el).onclick = () => {
-    const all = liveOrDemo(users).map((u) => [u.id, `${u.name} (${u.roles.join(', ')})${u.active ? '' : ' — inactive'}`]);
-    editor('Reassign open work', html`${select('fromUserId', 'From', all, '', 'Select')}${select('toUserId', 'To', all.filter((x) => !x[1].endsWith('inactive')), '', 'Select')}<div class="wide note">Approved records are not changed.</div>`,
-      async (v) => { const out = await api('assignments.reassign', v); return { warning: out.skipped.length ? `${out.moved} moved, ${out.skipped.length} skipped. ${out.skipped[0]}` : '' }; }, reload);
-  };
+  $('#move', el).onclick = () => transferDrawer(reload);
   $('#new', el).onclick = () => newAssignment(plants, people, reload);
+}
+
+// Staff replacement: type the old and new user ID, check, then confirm.
+function transferDrawer(reload) {
+  const panel = openDrawer(html`<h2>Transfer KPIs to another user</h2><form class="form">
+    ${input('fromId', 'Old user ID (Employee ID)', '', 'required autocomplete="off"')}${input('toId', 'New user ID (Employee ID)', '', 'required autocomplete="off"')}
+    <label class="checks wide"><span><input type="checkbox" name="deactivate" data-bool>Also deactivate the old user's login</span></label>
+    <div class="wide actions"><button class="btn">Check</button></div></form><div id="preview"></div>`);
+  const form = $('form', panel), box = $('#preview', panel);
+  form.oninput = () => { box.innerHTML = ''; };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const v = formData(form);
+    const p = await run(e.submitter, () => api('assignments.transfer', { ...v, dryRun: true }));
+    if (!p) return;
+    const grants = [...p.addRoles.map((r) => `${ROLE_LABEL[r]} role`), ...p.addPlants.map((n) => `access to ${n}`)];
+    box.innerHTML = String(html`<div class="card" style="margin-top:14px"><p><b>${p.from.name}</b> (${p.from.employeeId}) → <b>${p.to.name}</b> (${p.to.employeeId})</p>
+      <p>${p.total} open KPI record(s) will move: ${p.asMaker} as Maker, ${p.asChecker} as Checker.</p>
+      ${grants.length ? html`<p>${p.to.name} will also be given: <b>${grants.join(', ')}</b>.</p>` : ''}
+      ${p.skipped.length ? html`<div class="errors"><b>${p.skipped.length} will stay with ${p.from.name}:</b>${p.skipped.slice(0, 10).map((s) => html`<div>${s}</div>`)}</div>` : ''}
+      <p class="note">Finally approved records keep the name of the person who did the work.</p>
+      <div class="actions"><button type="button" class="btn ok" id="confirm">Confirm transfer</button></div></div>`);
+    $('#confirm', box).onclick = async (ev) => {
+      const out = await run(ev.target, () => api('assignments.transfer', v));
+      if (out) { toast(`${out.moved} KPI record(s) transferred to ${out.to.name}.`); closeDrawer(); await reload(true); }
+    };
+  };
 }
 
 function newAssignment(plants, people, reload) {
   const panel = openDrawer(html`<h2>Assign KPIs</h2><form class="form">
     ${select('plantId', 'Plant', plants.map((p) => [p.id, p.name]), '', 'Select')}
-    ${select('category', 'ESG category', Object.entries(state.categories), '', 'All')}
+    ${select('category', 'ESG category', Object.entries(state.categories), '', 'All')}<label>Sub-menu<select name="menu"></select></label>
     <div class="wide"><div class="note">KPIs (tick one or many)</div><div class="checks" id="kpis" style="max-height:220px;overflow:auto">Select a plant first.</div>
       <button type="button" class="link" id="all">Select all shown</button></div>
     <label>Maker<select name="makerId"></select></label><label>Checker<select name="checkerId"></select></label>
@@ -126,13 +165,18 @@ function newAssignment(plants, people, reload) {
     <div class="wide actions"><button class="btn">Assign</button></div></form>`);
   const form = $('form', panel);
   const refresh = () => {
-    const { plantId, category } = form.elements;
-    const kpis = liveOrDemo(state.kpis).filter((k) => k.active && (!category.value || k.category === category.value) && (!k.plantIds.length || k.plantIds.includes(plantId.value)));
+    const { plantId, category, menu } = form.elements;
+    const usable = liveOrDemo(state.kpis).filter((k) => k.active && (!category.value || k.category === category.value) && (!k.plantIds.length || k.plantIds.includes(plantId.value)));
+    const menus = [...new Set(usable.map(menuOf))].sort(), chosen = menus.includes(menu.value) ? menu.value : '';
+    menu.innerHTML = String(html`<option value="">All</option>${menus.map((m) => html`<option value="${m}" ${m === chosen ? 'selected' : ''}>${m}</option>`)}`);
+    const kpis = usable.filter((k) => !chosen || menuOf(k) === chosen);
     $('#kpis', panel).innerHTML = String(html`${plantId.value ? kpis.map((k) => html`<label style="width:100%"><input type="checkbox" name="kpiIds" value="${k.id}">${k.code} ${k.name}</label>`) : 'Select a plant first.'}`);
     for (const role of ['maker', 'checker']) form.elements[`${role}Id`].innerHTML = String(html`<option value="">Select</option>${people(role, plantId.value).map(([v, l]) => html`<option value="${v}">${l}</option>`)}`);
   };
   form.elements.plantId.onchange = refresh;
   form.elements.category.onchange = refresh;
+  form.elements.menu.onchange = refresh;
+  refresh();
   $('#all', panel).onclick = () => panel.querySelectorAll('[name=kpiIds]').forEach((c) => { c.checked = true; });
   form.onsubmit = async (e) => {
     e.preventDefault();

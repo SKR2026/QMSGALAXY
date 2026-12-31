@@ -6,14 +6,14 @@ const CACHE = `clms:config:${CLMS_APP_ID}`;
 
 // Actions that only view or export. Everything else is refused while the license is not active.
 const READ_ONLY_OK = new Set(['session.start', 'bootstrap', 'users.list', 'rows.list', 'rows.detail', 'dashboard', 'audit.list', 'notifications.list',
-  'doc.download', 'import.template', 'import.history', 'report.export', 'backup.create', 'password.forgot']);
+  'doc.download', 'import.template', 'import.history', 'report.export', 'backup.create', 'password.forgot', 'factors.list', 'brsr.get', 'brsr.export', 'inbox.list', 'inbox.read', 'rows.page', 'rows.work', 'insights.flow', 'insights.netzero']);
 export function assertLicensed(action) {
   const blocked = ['read_only', 'restricted', 'full_lock'].includes(document.documentElement.dataset.clmsMode);
   if (blocked && !READ_ONLY_OK.has(action)) throw new Error('The license is not active. Changes cannot be saved.');
 }
 
 // Controls that only view, and must keep working in Read-only.
-const VIEW = '.filters select,#reportForm select,[data-format],[data-open],[data-get],#tpl,#dataset,.menu,#logout,[data-tab],[data-f],[data-user]';
+const VIEW = '.filters select,#reportForm select,[data-format],[data-open],[data-get],#tpl,#dataset,.menu,#logout,[data-tab],[data-f],[data-user],[data-menu],[data-chart],#bell,[data-note],#readAll,[data-page]';
 let status = null;
 
 function paint() {

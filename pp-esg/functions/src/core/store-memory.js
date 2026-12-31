@@ -7,8 +7,13 @@ function memoryDeps({ now } = {}) {
   const data = new Map(); // collection -> Map(id -> doc)
   const col = (c) => data.get(c) || data.set(c, new Map()).get(c);
   const get = async (c, id) => clone(col(c).get(id)) || null;
-  const query = async (c, where = {}) =>
-    [...col(c).values()].filter((d) => Object.entries(where).every(([k, v]) => d[k] === v)).map(clone);
+  // opts: { orderBy, limit } returns the newest first, as the Firestore adapter does.
+  const query = async (c, where = {}, opts = {}) => {
+    let out = [...col(c).values()].filter((d) => Object.entries(where).every(([k, v]) => d[k] === v));
+    if (opts.orderBy) out = out.sort((a, b) => String(b[opts.orderBy]).localeCompare(String(a[opts.orderBy])));
+    if (opts.limit) out = out.slice(0, opts.limit);
+    return out.map(clone);
+  };
   const write = {
     set: (c, id, doc) => col(c).set(id, clone({ ...doc, id })),
     create: (c, id, doc) => {

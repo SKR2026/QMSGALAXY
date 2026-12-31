@@ -81,7 +81,7 @@ async function mail(ctx, s, to, subject, intro, action, remarks) {
   const p = await parties(ctx, s);
   const targets = to === 'admins' ? p.admins : [p[to]];
   for (const user of targets) {
-    await notify(ctx, { eventKey: `wf:${s.id}:${s.rev}:${subject}`, user, demo: s.isDemo, subject: `${subject}: ${p.kpi.code} ${s.periodLabel}`, intro, action,
+    await notify(ctx, { eventKey: `wf:${s.id}:${s.rev}:${subject}`, recordId: s.id, user, demo: s.isDemo, subject: `${subject}: ${p.kpi.code} ${s.periodLabel}`, intro, action,
       rows: [...submissionRows(s, p.plant, p.kpi), ['Remarks', remarks]] });
   }
 }

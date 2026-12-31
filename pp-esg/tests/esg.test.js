@@ -1,0 +1,205 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('path');
+const { pathToFileURL } = require('url');
+const fn = (p) => require(path.join(__dirname, '../functions', p));
+const { memoryDeps } = fn('src/core/store-memory');
+const { handle } = fn('src/api');
+const esg = () => import(pathToFileURL(path.join(__dirname, '../js/esg.js')));
+
+async function world() {
+  const deps = memoryDeps({ now: () => new Date('2026-12-30T12:00:00Z') });
+  await deps.store.set('users', 'root', { name: 'Root', email: 'root@co.com', employeeId: 'A1', roles: ['superadmin'], plantIds: [], active: true });
+  const call = (uid, action, data) => handle(deps, { action, data }, { uid, authTime: deps.now() / 1000 });
+  const sa = (a, d) => call('root', a, d);
+  const P1 = (await sa('plants.save', { code: 'P1', name: 'Plant One', location: 'Pune' })).id;
+  const P2 = (await sa('plants.save', { code: 'P2', name: 'Plant Two', location: 'Surat' })).id;
+  const mk = async (n, roles, plantIds) => (await sa('users.save', { employeeId: n, name: n, email: `${n}@co.com`, roles, plantIds })).id;
+  const maker = await mk('M1', ['maker'], [P1]), checker = await mk('C1', ['checker'], [P1]);
+  const newbie = await mk('N1', ['maker'], [P2]), admin2 = await mk('PA', ['plantadmin'], [P1]);
+  const kpi = (await sa('kpis.save', { code: 'D1', name: 'Diesel', category: 'E', subcategory: 'Energy Consumption', unit: 'KL' })).id;
+  const assign = (periodKey) => sa('assignments.create', { items: [{ plantId: P1, kpiId: kpi, makerId: maker, checkerId: checker, periodKey, dueDate: '2026-12-10' }] });
+  for (const m of ['2026-07', '2026-08', '2026-09', '2026-10']) await assign(m);
+  const id = (m) => `${P1}_${kpi}_${m}`;
+  const get = (m) => deps.store.get('esg_submissions', id(m));
+  const move = async (m, to) => {
+    await call(maker, 'entry.save', { id: id(m), value: 10 });
+    if (to === 'draft') return;
+    await call(maker, 'entry.submit', { id: id(m) });
+    if (to === 'submitted') return;
+    await call(checker, 'check.decide', { id: id(m), decision: 'approve', rev: (await get(m)).rev });
+    if (to === 'approved') await sa('final.decide', { id: id(m), decision: 'approve', rev: (await get(m)).rev });
+  };
+  return { deps, call, sa, P1, P2, maker, checker, newbie, admin2, kpi, id, get, move };
+}
+const rejects = (p, re) => assert.rejects(p, (e) => { assert.match(e.message, re); return true; });
+
+test('only the Super Admin changes conversion factors, and a new month does not rewrite the past', async () => {
+  const w = await world();
+  const f = { kpiId: w.kpi, from: '2026-04', ghg: 2.5, energy: 35, scope: 1, source: 'test' };
+  for (const who of [w.maker, w.checker, w.admin2]) {
+    await rejects(w.call(who, 'factors.save', f), /permission/i);
+    await rejects(w.call(who, 'factors.delete', { id: 'x' }), /permission/i);
+  }
+  await w.sa('factors.save', f);
+  await w.sa('factors.save', { ...f, from: '2026-09', energy: 36 });
+  await rejects(w.sa('factors.save', { ...f, ghg: -1 }), /negative/);
+  await rejects(w.sa('factors.save', { ...f, scope: 0 }), /Scope/);
+  await rejects(w.sa('factors.save', { ...f, source: '' }), /Source/);
+  await w.move('2026-07', 'approved'); await w.move('2026-09', 'approved'); await w.move('2026-10', 'submitted');
+  const { factors, suggestions } = await w.call(w.maker, 'factors.list');
+  assert.equal(factors.length, 2);
+  assert.equal(suggestions.length, 0, 'suggestions are for the Super Admin');
+  const { converted, sumAmount } = await esg();
+  const rows = await w.sa('rows.list', { demo: false });
+  const { items } = converted(rows, factors, 'energy');
+  assert.deepEqual(items.map((r) => [r.periodEnd, r.amount]), [['2026-07', 350], ['2026-09', 360]]);
+  assert.equal(sumAmount(items), 710);
+  assert.ok((await w.sa('audit.list', { action: 'FACTOR_CREATE' })).total === 2);
+});
+
+test('transfer by user ID moves open records at every stage and grants what the new user lacks', async () => {
+  const w = await world();
+  await w.move('2026-07', 'approved'); await w.move('2026-08', 'pending'); await w.move('2026-09', 'submitted');
+  for (const who of [w.maker, w.admin2]) await rejects(w.call(who, 'assignments.transfer', { fromId: 'M1', toId: 'N1' }), /permission/i);
+  await rejects(w.sa('assignments.transfer', { fromId: 'nobody', toId: 'N1' }), /no user/);
+  const preview = await w.sa('assignments.transfer', { fromId: 'm1', toId: 'n1', dryRun: true });
+  assert.deepEqual([preview.total, preview.asMaker, preview.addRoles, preview.addPlants], [3, 3, [], ['Plant One']]);
+  assert.equal((await w.get('2026-10')).makerId, w.maker, 'a check changes nothing');
+  const out = await w.sa('assignments.transfer', { fromId: 'M1', toId: 'N1', deactivate: true });
+  assert.equal(out.moved, 3);
+  for (const m of ['2026-08', '2026-09', '2026-10']) assert.equal((await w.get(m)).makerId, w.newbie);
+  assert.equal((await w.get('2026-07')).makerId, w.maker, 'approved history keeps its owner');
+  assert.equal((await w.deps.store.get('users', w.maker)).active, false);
+  // The new Maker can carry on where the old one stopped.
+  await w.call(w.newbie, 'entry.save', { id: w.id('2026-10'), value: 4 });
+  await w.call(w.newbie, 'entry.submit', { id: w.id('2026-10') });
+});
+
+test('transfer never makes one person both Maker and Checker', async () => {
+  const w = await world();
+  await rejects(w.sa('assignments.transfer', { fromId: 'M1', toId: 'M1' }), /same/);
+  const out = await w.sa('assignments.transfer', { fromId: 'C1', toId: 'M1' });
+  assert.equal(out.moved, 0);
+  assert.equal(out.skipped.length, 4);
+  assert.deepEqual((await w.deps.store.get('users', w.maker)).roles, ['maker']);
+});
+
+test('graph-list library loads once, keeps charts, and every KPI lands in a sub-menu', async () => {
+  const w = await world();
+  const first = await w.sa('kpis.library', { set: 'graphs' });
+  assert.equal(first.added, 136);
+  assert.equal((await w.sa('kpis.library', { set: 'graphs' })).added, 0);
+  await w.sa('kpis.library');
+  const { kpis } = await w.sa('bootstrap');
+  const { menuOf, MENUS, chartGroups, rateTable, RATES } = await esg();
+  const fixed = kpis.filter((k) => fn('src/services/catalogue-esg').some((x) => x.code === k.code));
+  for (const k of fixed) assert.ok(MENUS[k.category].includes(menuOf(k)), `${k.code} ${menuOf(k)}`);
+  assert.equal(chartGroups(kpis).get('Employees by gender').length, 4);
+  const byCode = (c) => kpis.find((k) => k.code === c).id;
+  const row = (code, value) => ({ kpiId: byCode(code), value, status: 'APPROVED', periodEnd: '2026-04', fiscalYear: 2026, plantId: 'p', plantName: 'P', aggregation: kpis.find((k) => k.code === code).aggregation });
+  const [rate] = rateTable([row('WFO-EPM', 90), row('WFC-EPM', 110), row('HIR-EPM', 5)], kpis, 'year', 4, RATES[0]);
+  assert.deepEqual([rate.all, rate.male, rate.female], [5, 5, null]);
+});
+
+test('bell shows only your own notifications and remembers what you read', async () => {
+  const w = await world();
+  await w.move('2026-07', 'submitted');
+  const box = await w.call(w.checker, 'inbox.list');
+  assert.ok(box.unread >= 2, 'assignment and submission');
+  assert.ok(box.items.some((n) => n.recordId === w.id('2026-07')));
+  // Someone else cannot mark them read.
+  await w.call(w.newbie, 'inbox.read', { id: box.items[0].id });
+  assert.equal((await w.call(w.checker, 'inbox.list')).unread, box.unread);
+  assert.equal((await w.call(w.newbie, 'inbox.list')).items.length, 0);
+  await w.call(w.checker, 'inbox.read', { id: box.items[0].id });
+  assert.equal((await w.call(w.checker, 'inbox.list')).unread, box.unread - 1);
+  await w.call(w.checker, 'inbox.read', { all: true });
+  assert.equal((await w.call(w.checker, 'inbox.list')).unread, 0);
+});
+
+test('BRSR takes approved figures, keeps typed responses and marks gaps; only the Super Admin edits', async () => {
+  const w = await world();
+  await w.sa('kpis.library', { set: 'graphs' });
+  const dsl = (await w.sa('bootstrap')).kpis.find((k) => k.code === 'ENG-DSL').id;
+  await w.sa('factors.save', { kpiId: dsl, from: '2026-04', energy: 35, ghg: 2.5, scope: 1, source: 'test' });
+  await w.sa('assignments.create', { items: [{ plantId: w.P1, kpiId: dsl, makerId: w.maker, checkerId: w.checker, periodKey: '2026-05', dueDate: '2026-12-10' }] });
+  const id = `${w.P1}_${dsl}_2026-05`, rev = async () => (await w.deps.store.get('esg_submissions', id)).rev;
+  await w.call(w.maker, 'entry.save', { id, value: 4 });
+  await w.call(w.maker, 'entry.submit', { id });
+  await w.call(w.checker, 'check.decide', { id, decision: 'approve', rev: await rev() });
+  await w.sa('final.decide', { id, decision: 'approve', rev: await rev() });
+  await rejects(w.call(w.maker, 'brsr.get', {}), /permission/i);
+  await rejects(w.call(w.admin2, 'brsr.save', { year: 2026, responses: {} }), /permission/i);
+  await rejects(w.sa('brsr.save', { year: 2026, responses: { nope: 'x' } }), /Unknown/);
+  await w.sa('brsr.save', { year: 2026, responses: { P1E4: 'Policy adopted.' }, turnover: 100 });
+  const r = await w.sa('brsr.get', { year: 2026 });
+  const items = new Map(r.sections.flatMap((s) => s.items).map((i) => [i.id, i]));
+  const line = (item, label) => items.get(item).lines.find((l) => l.label === label).current;
+  assert.equal(line('P6E1', 'Fuel, non-renewable'), 140);
+  assert.equal(line('P6E1', 'Energy intensity'), 1.4);
+  assert.equal(line('P6E7', 'Scope 1 from source figures'), 10);
+  assert.equal(line('P6E7', 'Scope 2 from source figures'), null);
+  assert.deepEqual([items.get('P1E4').response, items.get('P1E4').reported, items.get('P4E1').reported], ['Policy adopted.', true, false]);
+  // A single plant gets no company-turnover intensity.
+  const one = await w.sa('brsr.get', { year: 2026, plantId: w.P1 });
+  assert.equal(one.sections.flatMap((s) => s.items).find((i) => i.id === 'P6E1').lines.at(-1).current, null);
+  for (const format of ['pdf', 'xlsx']) assert.ok((await w.sa('brsr.export', { year: 2026, format })).base64.length > 1000);
+});
+
+test('yearly turnover uses the first opening head count', async () => {
+  const { rateTable, RATES } = await esg();
+  const kpis = [['o', 'Opening employees by gender'], ['c', 'Employees by gender'], ['x', 'Employee turnover by gender']].map(([id, group]) => ({ id, charts: [{ group, part: 'Male' }] }));
+  const row = (kpiId, month, value, aggregation) => ({ kpiId, value, aggregation, status: 'APPROVED', periodEnd: month, fiscalYear: 2026, plantId: 'p', plantName: 'P' });
+  const [rate] = rateTable([row('o', '2026-04', 100, 'last'), row('o', '2026-05', 150, 'last'), row('c', '2026-05', 100, 'last'), row('x', '2026-05', 10, 'sum')], kpis, 'year', 4, RATES[2]);
+  assert.equal(rate.all, 10);
+});
+
+test('paged lists show each user only their own queue, 100 at a time', async () => {
+  const w = await world();
+  await w.move('2026-07', 'submitted'); await w.move('2026-08', 'pending');
+  const queue = await w.call(w.checker, 'rows.page', { scope: 'checking' });
+  assert.deepEqual(queue.rows.map((r) => r.periodEnd), ['2026-07']);
+  assert.equal((await w.sa('rows.page', { scope: 'final' })).total, 1);
+  assert.equal((await w.call(w.newbie, 'rows.page', { scope: 'all' })).total, 0);
+  const entry = await w.call(w.maker, 'rows.page', { scope: 'entry' });
+  assert.ok(entry.total >= 1 && entry.rows.every((r) => !['SUBMITTED', 'PENDING_ADMIN', 'APPROVED'].includes(r.status)));
+  // 250 extra records make three pages.
+  const one = await w.get('2026-07');
+  for (let i = 0; i < 250; i++) await w.deps.store.set('esg_submissions', `x${i}`, { ...one, id: `x${i}`, status: 'APPROVED' });
+  const last = await w.sa('rows.page', { scope: 'all', year: 2026, page: 99 });
+  assert.equal(last.page, last.pages);
+  assert.equal(last.pages, 3);
+  assert.equal((await w.sa('rows.page', { scope: 'all', year: 2026 })).rows.length, 100);
+});
+
+test('net-zero tracker and flows use approved figures; only the Super Admin sets the target', async () => {
+  const w = await world();
+  await w.sa('factors.save', { kpiId: w.kpi, from: '2025-04', ghg: 2, energy: 10, scope: 1, source: 'test' });
+  await w.move('2026-07', 'approved'); await w.move('2026-08', 'submitted');
+  await rejects(w.call(w.admin2, 'insights.target', { baseYear: 2026, targetYear: 2030, reductionPct: 50 }), /permission/i);
+  await rejects(w.call(w.maker, 'insights.netzero', {}), /permission/i);
+  await rejects(w.sa('insights.target', { baseYear: 2030, targetYear: 2026, reductionPct: 50 }), /after/);
+  await w.sa('insights.target', { baseYear: 2026, targetYear: 2030, reductionPct: 40 });
+  const approved = (await w.get('2026-07')).value;
+  const d = await w.sa('insights.netzero', {});
+  assert.equal(d.base, approved * 2, 'the submitted entry is left out');
+  assert.equal(d.years.at(-1).goal, approved * 2 * 0.6);
+  assert.equal(d.years.find((y) => y.year === 2026).status, 'progress');
+  const flow = await w.sa('insights.flow', { kind: 'energy', year: 2026 });
+  assert.deepEqual(flow.links.map((l) => l.value), [approved * 10, approved * 10]);
+});
+
+test('the browser cache reuses reads and empties after a change', async () => {
+  const { cached, clearCache } = await import(pathToFileURL(path.join(__dirname, '../js/cache.js')));
+  clearCache();
+  let calls = 0;
+  const call = async () => ++calls;
+  assert.equal(await cached('dashboard', {}, call), 1);
+  assert.equal(await cached('dashboard', {}, call), 1);
+  await cached('rows.detail', {}, call);
+  assert.equal(await cached('dashboard', {}, call), 1);
+  await cached('entry.save', {}, call);
+  assert.equal(await cached('dashboard', {}, call), 4);
+});

@@ -18,11 +18,16 @@ Browsers have no direct access.
 | supporting_documents | random | submissionId, plantId, name, mime, size, path (Storage), uploadedBy |
 | notification_logs | hash(event,user) | to, subject, status, attempts |
 | audit_logs | time-ordered | userId, role, plantId, action, recordId, previous, next, remarks, timestamp |
+| conversion_factors | kpiId_YYYY-MM | kpiId, from, unit, energy, ghg, mass, scope, renewable, source |
+| brsr_reports | year | responses, turnover, updatedBy |
+| netzero_targets | live / demo | baseYear, targetYear, reductionPct |
 | import_history, backups | random | import results; backup metadata |
 
 Roles and ESG categories are fixed in `functions/src/core/constants.js`, because access rules depend on them.
 
 Relationships: plant 1—n assignment n—1 KPI; user 1—n assignment (as Maker or Checker); assignment 1—1 submission 1—n versions, history, documents.
 
-Indexes: queries use equality filters only, which Firestore serves with automatic single-field indexes.
+Indexes: record lists use equality filters only (automatic single-field indexes). The audit trail and notification bell
+read only the newest entries and need the composite indexes in `firestore.indexes.json`; deploy them with the functions
+(`--only firestore`) and allow a few minutes for them to build.
 Storage paths: `evidence/{plantId}/{submissionId}/{docId}.ext`, `backups/{id}.json`.

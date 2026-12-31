@@ -13,6 +13,11 @@ async function rows(ctx, f = {}) {
   const where = { isDemo: !!f.demo };
   if (f.year) where.fiscalYear = Number(f.year);
   if (f.plantId) where.plantId = f.plantId;
+  // Narrow in the database where possible, so that old records are not read needlessly.
+  if (f.makerId) where.makerId = f.makerId;
+  if (f.checkerId) where.checkerId = f.checkerId;
+  if (f.kpiId) where.kpiId = f.kpiId;
+  if (f.status && f.status !== 'OVERDUE') where.status = f.status;
   const [subs, plants, users, kpis, company] = await Promise.all([ctx.store.query(COL.submissions, where),
     ctx.store.query(COL.plants), ctx.store.query(COL.users), ctx.store.query(COL.kpis), c.companySettings(ctx)]);
   const P = c.byId(plants), U = c.byId(users), K = c.byId(kpis);
@@ -30,13 +35,62 @@ async function rows(ctx, f = {}) {
   });
   // Management sees values only once finally approved; in-progress rows show status but no figures.
   out = out.map((r) => (c.restricted(ctx.user, r) ? { ...r, value: null, inputs: {}, remarks: '', returnRemarks: '', documentIds: [] } : r));
+  out = narrow(out, f, company.fiscalYearStart);
+  if (f.slim) out = out.map((r) => Object.fromEntries((SLIM[f.slim] || SLIM.figures).map((k) => [k, r[k]])));
+  return out.sort((a, b) => (a.periodStart || a.periodEnd).localeCompare(b.periodStart || b.periodEnd) || a.plantName.localeCompare(b.plantName) || a.kpiCode.localeCompare(b.kpiCode));
+}
+
+// Screens that total many records ask only for the fields they use.
+const FIGURES = ['id', 'kpiId', 'kpiCode', 'kpiName', 'unit', 'valueType', 'category', 'direction', 'aggregation', 'formula', 'value', 'target', 'inputs',
+  'status', 'plantId', 'plantName', 'periodStart', 'periodEnd', 'fiscalYear'];
+const SLIM = {
+  figures: FIGURES,
+  people: ['id', 'kpiCode', 'kpiName', 'plantName', 'periodStart', 'periodEnd', 'periodLabel', 'status', 'statusLabel', 'overdue', 'dueDate', 'target',
+    'makerId', 'makerName', 'checkerId', 'checkerName', 'submittedAt', 'historical'],
+};
+
+function narrow(list, f, fyStart) {
+  let out = list;
   if (f.category) out = out.filter((r) => r.category === f.category);
   if (f.kpiId) out = out.filter((r) => r.kpiId === f.kpiId);
   if (f.status) out = out.filter((r) => (f.status === 'OVERDUE' ? r.overdue : r.status === f.status));
-  const fy = company.fiscalYearStart;
-  const range = periodRange(f, fy);
+  const range = periodRange(f, fyStart);
   if (range) out = out.filter((r) => r.periodStart >= range.start && r.periodEnd <= range.end);
-  return out.sort((a, b) => a.periodStart.localeCompare(b.periodStart) || a.plantName.localeCompare(b.plantName) || a.kpiCode.localeCompare(b.kpiCode));
+  return out;
+}
+
+const OPEN = [STATUS.NOT_STARTED, STATUS.DRAFT, STATUS.RETURNED_BY_CHECKER, STATUS.RETURNED_BY_ADMIN];
+const currentYear = async (ctx) => periods.fiscalYearOf(u.todayIST(ctx.now()).slice(0, 7), (await c.companySettings(ctx)).fiscalYearStart);
+const merge = async (ctx, filters) => (await Promise.all(filters.map((x) => rows(ctx, x)))).flat()
+  .sort((a, b) => a.periodStart.localeCompare(b.periodStart) || a.plantName.localeCompare(b.plantName) || a.kpiCode.localeCompare(b.kpiCode));
+
+// One page of a submission list. Work queues read only the records in that queue.
+const PAGE = 100;
+async function page(ctx, d = {}) {
+  const me = ctx.user.id, scope = d.scope || 'all';
+  const base = { demo: !!d.demo, year: d.year || undefined, plantId: d.plantId || undefined };
+  const exact = d.status && d.status !== 'OVERDUE' ? d.status : undefined;
+  let list;
+  if (scope === 'entry') list = await merge(ctx, OPEN.map((status) => ({ ...base, makerId: me, status })));
+  else if (scope === 'checking') list = await rows(ctx, { ...base, checkerId: me, status: STATUS.SUBMITTED });
+  else if (scope === 'final') list = await rows(ctx, { ...base, status: STATUS.PENDING_ADMIN });
+  else if (scope === 'assignments' || scope === 'submissions') list = await rows(ctx, { ...base, makerId: me, status: exact });
+  else list = await rows(ctx, { ...base, year: base.year || await currentYear(ctx), status: exact });
+  if (scope === 'submissions') list = list.filter((r) => r.version > 0);
+  if (d.status) list = list.filter((r) => (d.status === 'OVERDUE' ? r.overdue : r.status === d.status));
+  const pages = Math.max(1, Math.ceil(list.length / PAGE));
+  const at = Math.min(pages, Math.max(1, Math.floor(Number(d.page)) || 1));
+  return { total: list.length, page: at, pages, rows: list.slice((at - 1) * PAGE, at * PAGE) };
+}
+
+// The Maker and Checker home screen: open work, plus this year's approvals.
+async function work(ctx, d = {}) {
+  const me = ctx.user.id, demo = !!d.demo, filters = [];
+  if (c.has(ctx.user, ROLES.MAKER)) filters.push(...[...OPEN, STATUS.SUBMITTED, STATUS.PENDING_ADMIN].map((status) => ({ demo, makerId: me, status })));
+  if (c.has(ctx.user, ROLES.CHECKER)) filters.push({ demo, checkerId: me, status: STATUS.SUBMITTED });
+  const list = await merge(ctx, filters);
+  const approved = c.has(ctx.user, ROLES.MAKER) ? (await rows(ctx, { demo, makerId: me, status: STATUS.APPROVED, year: await currentYear(ctx) })).length : 0;
+  return { rows: [...new Map(list.map((r) => [r.id, r])).values()], approved };
 }
 
 function periodRange(f, fyStart) {
@@ -62,7 +116,8 @@ function consolidate(list) {
   const sum = (arr) => arr.reduce((a, b) => a + b, 0);
   const avg = (arr) => (arr.length ? sum(arr) / arr.length : null);
   // Latest approved record of each plant, for "closing value" KPIs such as headcount.
-  const latest = [...new Map(ok.map((r) => [r.plantId, r])).values()];
+  // For 'first' the list is read backwards, so the earliest record of each plant wins.
+  const latest = [...new Map((r0.aggregation === 'first' ? [...ok].reverse() : ok).map((r) => [r.plantId, r])).values()];
   const targets = nums(ok.map((r) => r.target));
   let actual = null, target = null;
   switch (r0.aggregation) {
@@ -73,6 +128,7 @@ function consolidate(list) {
       ok.forEach((r) => Object.entries(r.inputs).forEach(([k, v]) => { totals[k] = (totals[k] || 0) + v; }));
       actual = compile(r0.formula).evaluate(totals); target = avg(targets); break;
     }
+    case 'first':
     case 'last':
       if (r0.valueType === 'number') {
         actual = sum(nums(latest.map((r) => r.value)));
@@ -135,18 +191,22 @@ async function dashboard(ctx, f = {}) {
   const fy = company.fiscalYearStart;
   const now = ctx.now();
   const year = Number(f.year) || periods.fiscalYearOf(u.todayIST(now).slice(0, 7), fy);
-  const list = await rows(ctx, { ...f, year, status: '' });
+  // Each year is read once and then narrowed in memory.
+  const loaded = new Map();
+  const load = (y) => loaded.get(y) || loaded.set(y, rows(ctx, { demo: f.demo, year: y, plantId: f.plantId })).get(y);
+  const pick = async (x) => narrow(await load(Number(x.year)), x, fy);
+  const list = await pick({ ...f, year, status: '' });
   const shown = f.status ? list.filter((r) => (f.status === 'OVERDUE' ? r.overdue : r.status === f.status)) : list;
 
   // Previous period of the same length: previous month / quarter / half, else previous year.
   let prevFilter = { ...f, year: year - 1, status: '' };
   if (f.month) prevFilter = Number(f.month) === fy ? { ...prevFilter, month: ((fy + 10) % 12) + 1 } : { ...f, year, status: '', month: ((Number(f.month) + 10) % 12) + 1 };
   else if (f.quarter) prevFilter = Number(f.quarter) === 1 ? { ...prevFilter, quarter: 4 } : { ...f, year, status: '', quarter: Number(f.quarter) - 1 };
-  const prev = await rows(ctx, prevFilter);
+  const prev = await pick(prevFilter);
 
   const start = periods.parsePeriod(`FY${year}`, fy).start;
   const trend = [];
-  const all = await rows(ctx, { demo: f.demo, year, plantId: f.plantId, category: f.category, kpiId: f.kpiId });
+  const all = await pick({ year, category: f.category, kpiId: f.kpiId });
   for (let i = 0; i < 12; i++) {
     const month = periods.addMonths(start, i);
     const set = all.filter((r) => r.periodEnd === month);
@@ -179,13 +239,13 @@ async function auditTrail(ctx, f = {}) {
   if (f.action) where.action = f.action;
   if (f.userId) where.userId = f.userId;
   if (f.recordId) where.recordId = f.recordId;
-  const all = (await ctx.store.query(COL.audit, where)).sort((a, b) => b.id.localeCompare(a.id));
-  return { total: all.length, rows: all.slice(0, 500) };
+  const newest = await ctx.store.query(COL.audit, where, { orderBy: 'id', limit: 500 });
+  return { total: newest.length, rows: newest };
 }
 
 async function notificationLog(ctx) {
   c.requireRole(ctx, ROLES.SUPER);
-  return (await ctx.store.query(COL.notifications)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 300).map(({ content, ...n }) => n);
+  return (await ctx.store.query(COL.notifications, {}, { orderBy: 'createdAt', limit: 300 })).map(({ content, ...n }) => n);
 }
 
-module.exports = { rows, dashboard, detail, auditTrail, notificationLog, consolidate, achievement, scores, kpiTable, counts };
+module.exports = { rows, page, work, dashboard, detail, auditTrail, notificationLog, consolidate, achievement, scores, kpiTable, counts };

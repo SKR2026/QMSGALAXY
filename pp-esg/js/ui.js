@@ -115,3 +115,9 @@ export function bindBulkDelete(el, action, what, reload) {
   button.onclick = () => remove(button, chosen());
   el.querySelectorAll('[data-delete]').forEach((b) => { b.onclick = () => remove(b, [b.dataset.delete]); });
 }
+
+// Previous / Next under a long list.
+export const pager = (out) => (out.pages > 1 ? html`<div class="pager"><button type="button" class="btn alt sm" data-page="${out.page - 1}" ${out.page <= 1 ? 'disabled' : ''}>Previous</button>
+  <span>Page ${out.page} of ${out.pages} · ${out.total.toLocaleString('en-IN')} records</span>
+  <button type="button" class="btn alt sm" data-page="${out.page + 1}" ${out.page >= out.pages ? 'disabled' : ''}>Next</button></div>` : '');
+export const bindPager = (el, f, reload) => el.querySelectorAll('[data-page]').forEach((b) => { b.onclick = () => { f.page = Number(b.dataset.page); reload(); }; });

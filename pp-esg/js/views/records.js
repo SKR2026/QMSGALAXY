@@ -1,35 +1,36 @@
 // Lists of submissions and the record panel used by Maker, Checker and Super Admin.
 import { api } from '../backend.js';
-import { html, state, $, has, show, run, table, statusPill, openDrawer, closeDrawer, download, readBase64, formData, toast, bindBulkDelete, select, yearOptions, fiscalYear } from '../ui.js';
+import { html, state, $, has, show, run, table, statusPill, openDrawer, closeDrawer, download, readBase64, formData, toast, bindBulkDelete, select, yearOptions, fiscalYear, pager, bindPager } from '../ui.js';
 
 const EDITABLE = ['NOT_STARTED', 'DRAFT', 'RETURNED_BY_CHECKER', 'RETURNED_BY_ADMIN'];
 
 const VIEWS = {
-  assignments: { title: 'My KPI Assignments', filter: (r) => r.makerId === state.user.id },
-  entry: { title: 'Data Entry', filter: (r) => r.makerId === state.user.id && EDITABLE.includes(r.status), action: 'Enter data' },
-  submissions: { title: 'My Submissions', filter: (r) => r.makerId === state.user.id && r.version > 0 },
-  checking: { title: 'Checker Approvals', filter: (r) => r.checkerId === state.user.id && r.status === 'SUBMITTED', action: 'Review' },
-  final: { title: 'Super Admin Approvals', filter: (r) => r.status === 'PENDING_ADMIN', action: 'Review' },
-  all: { title: 'All Submissions', filter: () => true },
+  assignments: { title: 'My KPI Assignments' },
+  entry: { title: 'Data Entry', action: 'Enter data' },
+  submissions: { title: 'My Submissions' },
+  checking: { title: 'Checker Approvals', action: 'Review' },
+  final: { title: 'Super Admin Approvals', action: 'Review' },
+  all: { title: 'All Submissions' },
 };
 
 export async function recordsView(el, key, reload) {
   const view = VIEWS[key];
   const f = (state.filters[key] ||= { year: ['all', 'assignments', 'submissions'].includes(key) ? fiscalYear() : '' });
-  const rows = (await api('rows.list', { demo: state.demo, year: f.year || undefined, plantId: f.plantId })).filter(view.filter)
-    .filter((r) => !f.status || (f.status === 'OVERDUE' ? r.overdue : r.status === f.status));
+  const out = await api('rows.page', { scope: key, demo: state.demo, year: f.year || undefined, plantId: f.plantId, status: f.status, page: f.page });
+  const rows = out.rows;
   const canDelete = key === 'all' && has('superadmin') && rows.length > 0;
   el.innerHTML = String(html`
     <form class="filters">
-      ${select('year', 'Reporting year', yearOptions(), f.year, 'All years')}
+      ${select('year', 'Reporting year', yearOptions(), f.year, key === 'all' ? undefined : 'All years')}
       ${select('plantId', 'Plant', state.plants.filter((p) => !!p.isDemo === state.demo).map((p) => [p.id, p.name]), f.plantId, 'All plants')}
       ${select('status', 'Status', [...Object.entries(state.statusLabels), ['OVERDUE', 'Overdue']], f.status, 'All statuses')}
     </form>
-    <div class="card">${canDelete ? html`<div class="actions" style="margin:0 0 10px"><label class="checks"><span><input type="checkbox" id="pickAll">Select all ${rows.length}</span></label>
+    <div class="card">${canDelete ? html`<div class="actions" style="margin:0 0 10px"><label class="checks"><span><input type="checkbox" id="pickAll">Select all ${rows.length} on this page</span></label>
       <button type="button" class="btn danger sm" id="deleteSelected" disabled>Delete selected</button></div>` : ''}${table([...(canDelete ? [''] : []), 'Plant', 'KPI', 'Period', 'Due', 'Value', 'Target', 'Status', ''],
     rows.map((r) => [...(canDelete ? [html`<input type="checkbox" data-pick="${r.id}" aria-label="Select ${r.kpiCode} ${r.periodLabel}">`] : []), r.plantName, html`<b>${r.kpiCode}</b> ${r.kpiName}`, r.periodLabel, r.dueDate, `${show(r.value)}${r.value === null ? '' : ` ${r.unit}`}`, show(r.target), statusPill(r),
-      html`<button class="btn alt sm" data-open="${r.id}">${view.action || 'View'}</button>`]))}</div>`);
-  $('form', el).onchange = (e) => { Object.assign(f, formData(e.currentTarget)); reload(); };
+      html`<button class="btn alt sm" data-open="${r.id}">${view.action || 'View'}</button>`]))}${pager(out)}</div>`);
+  $('form', el).onchange = (e) => { Object.assign(f, formData(e.currentTarget), { page: 1 }); reload(); };
+  bindPager(el, f, reload);
   if (canDelete) bindBulkDelete(el, 'entries.delete', 'entry(ies) with their history and documents', reload);
   el.querySelectorAll('[data-open]').forEach((b) => { b.onclick = () => openRecord(b.dataset.open, reload); });
 }

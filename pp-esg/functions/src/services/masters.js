@@ -149,6 +149,9 @@ async function forgotPassword(ctx, d) {
 }
 
 /* ---------- KPI master ---------- */
+// Pie-chart grouping: [{group, part}]. At most 4 charts per KPI.
+const cleanCharts = (v) => [].concat(v || []).filter((x) => x && x.group && x.part).slice(0, 4)
+  .map((x) => ({ group: u.str(x.group, 'Chart name', { max: 80 }), part: u.str(x.part, 'Slice name', { max: 60 }) }));
 function cleanKpi(d) {
   const valueType = u.oneOf(d.valueType || 'number', ['number', 'percent', 'boolean', 'text'], 'Value type');
   const formula = u.str(d.formula, 'Formula', { required: false, max: 300 });
@@ -159,10 +162,11 @@ function cleanKpi(d) {
     inputs = vars.map((k) => ({ key: k, label: inputs.find((i) => i.key === k)?.label || k }));
   } else inputs = [];
   let aggregation = u.oneOf(d.aggregation || (formula ? 'formula' : valueType === 'number' ? 'sum' : valueType === 'percent' ? 'average' : 'last'),
-    ['sum', 'average', 'last', 'formula', 'none'], 'Consolidation method');
+    ['sum', 'average', 'first', 'last', 'formula', 'none'], 'Consolidation method');
   if (aggregation === 'formula' && !formula) throw u.bad('Consolidation by formula needs a formula.');
   if (['boolean', 'text'].includes(valueType) && !['last', 'none'].includes(aggregation)) aggregation = 'last';
   return {
+    charts: cleanCharts(d.charts),
     code: u.slug(u.str(d.code, 'KPI code', { max: 30 })), name: u.str(d.name, 'KPI name'),
     category: u.oneOf(d.category, Object.keys(CATEGORIES), 'ESG category'),
     subcategory: u.str(d.subcategory, 'Subcategory', { required: false }),

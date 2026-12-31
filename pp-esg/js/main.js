@@ -3,10 +3,17 @@ import { html, state, $, has, run, formData, closeDrawer, toast } from './ui.js'
 import { dashboardView } from './views/dashboard.js';
 import { recordsView } from './views/records.js';
 import { plantsView, usersView, kpisView, assignView } from './views/masters.js';
+import { factorsView } from './views/factors.js';
+import { brsrView } from './views/brsr.js';
+import { flowView, netZeroView } from './views/insights.js';
+import { clearCache } from './cache.js';
+import { refreshBell, bindBell, resetBell } from './views/bell.js';
 import { bulkView, reportsView, auditView, settingsView } from './views/tools.js';
 
 const NAV = [
   ['dashboard', 'Dashboard', null, dashboardView],
+  ['flow', 'Sankey Flow', ['superadmin', 'management', 'plantadmin'], flowView],
+  ['netzero', 'Net-Zero Tracker', ['superadmin', 'management', 'plantadmin'], netZeroView],
   ['assignments', 'My KPI Assignments', ['maker']],
   ['entry', 'Data Entry', ['maker']],
   ['submissions', 'My Submissions', ['maker']],
@@ -17,8 +24,10 @@ const NAV = [
   ['users', 'User Management', ['superadmin', 'plantadmin'], usersView],
   ['plants', 'Plant Management', ['superadmin'], plantsView],
   ['assign', 'KPI Assignment', ['superadmin'], assignView],
+  ['factors', 'Conversion Factors', ['superadmin'], factorsView],
   ['bulk', 'Bulk Upload', ['superadmin', 'maker'], bulkView],
   ['reports', 'Reports', null, reportsView],
+  ['brsr', 'BRSR Report', ['superadmin', 'management', 'plantadmin'], brsrView],
   ['audit', 'Audit Trail', ['superadmin'], auditView],
   ['settings', 'Settings', ['superadmin'], settingsView],
 ];
@@ -28,6 +37,8 @@ const app = $('#app');
 // Sidebar icons (24x24 line drawings).
 const ICONS = {
   dashboard: 'M3 3h8v10H3zM13 3h8v6h-8zM13 11h8v10h-8zM3 15h8v6H3z',
+  flow: 'M3 6h13M3 12h15M3 18h13M13 3l4 3-4 3M15 9l4 3-4 3M13 15l4 3-4 3',
+  netzero: 'M12 4a8 8 0 100 16 8 8 0 000-16z',
   assignments: 'M9 4h6v3H9zM9 5H5v16h14V5h-4M8 12h8M8 16h5',
   entry: 'M4 20l4-1L19 8l-3-3L5 16zM14 7l3 3',
   submissions: 'M21 3L10 14M21 3l-7 18-4-7-7-4z',
@@ -38,6 +49,8 @@ const ICONS = {
   users: 'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21c0-4 3-6 7-6s7 2 7 6M16 4a4 4 0 010 7M18 15c2.5.7 4 2.800 4 6',
   plants: 'M3 21V10l6 4v-4l6 4V5h6v16zM7 17h2M13 17h2',
   assign: 'M10 13a5 5 0 007 0l3-3a5 5 0 00-7-7l-1 1M14 11a5 5 0 00-7 0l-3 3a5 5 0 007 7l1-1',
+  brsr: 'M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h7',
+  factors: 'M4 8h14l-4-4M20 16H6l4 4',
   bulk: 'M12 16V4M7 9l5-5 5 5M4 16v4h16v-4',
   reports: 'M4 20V10M10 20V4M16 20v-7M21 20H3',
   audit: 'M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l4 2',
@@ -100,6 +113,7 @@ async function render(refresh) {
   document.querySelectorAll('aside a').forEach((a) => a.classList.toggle('on', a.dataset.view === id));
   $('aside').classList.remove('open');
   const seq = ++renderSeq;
+  refreshBell();
   const holder = document.createElement('div');
   if (!$('#view').children.length) $('#view').innerHTML = '<div class="loading">Loading…</div>';
   const ok = await run(null, async () => { await (view ? view(holder, render) : recordsView(holder, id, render)); });
@@ -115,12 +129,14 @@ function shell() {
         ${Object.entries(THEMES).map(([name, colour]) => html`<button type="button" data-theme="${name}" style="background:${colour}" title="${name === 'blue' ? 'Blue' : 'Green'} sidebar" aria-label="${name} sidebar"></button>`)}</div>
         <span class="label">${state.user.name}</span></div></aside>
     <main><div class="top"><div><button class="btn alt sm menu" aria-label="Menu">☰ Menu</button> <h1 id="title"></h1></div>
-      <span id="clmsStatus" class="pill" style="display:none;margin-left:auto"></span>
       <div class="tools">${state.demoExists && !state.user.isDemo ? html`<label class="note">Data <select id="dataset" style="width:auto"><option value="">Live</option><option value="1" ${state.demo ? 'selected' : ''}>Demo</option></select></label>` : ''}
+        <span id="clmsStatus" class="pill" style="display:none"></span>
+        <div class="bell"><button type="button" id="bell" title="Notifications" aria-label="Notifications" aria-expanded="false">${icon('M6 9a6 6 0 1112 0c0 6 2 7 2 8H4c0-1 2-2 2-8M10 20a2 2 0 004 0')}</button><span id="bellCount" hidden></span><div id="bellPanel" hidden></div></div>
         <button type="button" id="logout" title="Sign out" aria-label="Sign out">${icon('M12 3v9M7 6.5a8 8 0 1010 0')}</button></div></div>
       ${state.demo ? html`<div class="demo-banner">DEMO DATA — for demonstration only. Not real company figures.</div>` : ''}
       <div id="view"></div></main></div>`);
   $('#logout').onclick = () => backend.signOut();
+  bindBell((view) => { history.pushState({ view }, '', location.pathname); render(); }, render);
   $('#collapse').onclick = () => { look.mini = !look.mini; pref.set('mini', look.mini ? '1' : ''); applyLook(); };
   document.querySelectorAll('[data-theme]').forEach((b) => { b.onclick = () => { look.theme = b.dataset.theme; pref.set('theme', look.theme); applyLook(); }; });
   applyLook();
@@ -147,7 +163,8 @@ const touch = () => { clearTimeout(idle); idle = setTimeout(() => { if (state.us
 
 backend.init(async (user) => {
   closeDrawer();
-  if (!user) { history.replaceState(null, '', location.pathname); state.user = null; state.filters = {}; state.demo = false; return loginView(); }
+  clearCache();
+  if (!user) { resetBell(); history.replaceState(null, '', location.pathname); state.user = null; state.filters = {}; state.demo = false; return loginView(); }
   const ok = await run(null, async () => {
     await backend.api('session.start');
     await refreshBootstrap();

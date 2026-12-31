@@ -10,12 +10,21 @@ const { createAssignments } = require('./assignments');
 const workflow = require('./workflow');
 const { notify, retryFailed, submissionRows } = require('./notify');
 const catalogue = require('./catalogue');
+const esgCatalogue = require('./catalogue-esg');
 
-async function loadLibrary(ctx) {
+// set: 'standard' (starter library) or 'graphs' (data KPIs behind the E, S and G graph list).
+async function loadLibrary(ctx, { set = 'standard' } = {}) {
   c.requireRole(ctx, ROLES.SUPER);
-  const have = new Set((await ctx.store.query(COL.kpis)).map((k) => k.code));
+  const graphs = u.oneOf(set, ['standard', 'graphs'], 'Library') === 'graphs';
+  const existing = await ctx.store.query(COL.kpis);
+  const have = new Set(existing.map((k) => k.code));
   let added = 0;
-  for (const k of catalogue) if (!have.has(k.code)) { await masters.saveKpi(ctx, k); added++; }
+  for (const k of graphs ? esgCatalogue : catalogue) if (!have.has(k.code)) { await masters.saveKpi(ctx, k); added++; }
+  // Put earlier hazardous / non-hazardous waste KPIs into their pie chart; nothing else is changed.
+  for (const k of await ctx.store.query(COL.kpis)) {
+    const charts = esgCatalogue.EXISTING_CHARTS[k.code];
+    if (graphs && charts && !(k.charts || []).length) await ctx.store.set(COL.kpis, k.id, { ...k, charts });
+  }
   return { added };
 }
 
@@ -99,7 +108,7 @@ async function generateDemo(ctx, d) {
 }
 
 /* ---------- Backup and restore ---------- */
-const BACKUP_COLS = ['plants', 'users', 'kpis', 'assignments', 'periods', 'submissions', 'versions', 'approvals', 'documents', 'audit', 'company', 'system', 'imports', 'notifications'];
+const BACKUP_COLS = ['plants', 'users', 'kpis', 'assignments', 'periods', 'submissions', 'versions', 'approvals', 'documents', 'audit', 'company', 'system', 'imports', 'notifications', 'factors', 'brsr', 'targets'];
 
 async function createBackup(ctx) {
   c.requireRole(ctx, ROLES.SUPER);
@@ -159,6 +168,8 @@ async function startFresh(ctx, d) {
     const demo = (x) => x.isDemo === true;
     for (const key of ['submissions', 'versions', 'approvals', 'documents']) removed[key] = await wipe(ctx, key, demo);
     removed.notifications = await wipe(ctx, 'notifications', (x) => x.demo === true);
+    removed.brsr = await wipe(ctx, 'brsr', demo);
+    removed.targets = await wipe(ctx, 'targets', demo);
     // Assignments whose entries are gone either get a fresh blank record or are removed.
     if (opt.assignments !== false) removed.assignments = await wipe(ctx, 'assignments', demo);
     else for (const a of await ctx.store.query(COL.assignments, { isDemo: true })) {
@@ -169,12 +180,13 @@ async function startFresh(ctx, d) {
       await removeUsers(ctx, demo);
       removed.plants = await wipe(ctx, 'plants', demo);
       removed.kpis = await wipe(ctx, 'kpis', demo);
+      removed.factors = await wipe(ctx, 'factors', demo);
     }
   } else {
     const [backup] = d.backupId ? [await ctx.store.get(COL.backups, d.backupId)] : [null];
     if (!backup || ctx.now() - new Date(backup.createdAt) > 15 * 60e3) throw u.conflict('Take a fresh backup (less than 15 minutes old) before a complete reset.');
     if ((opt.plants || opt.kpis || opt.users) && !opt.assignments) throw u.bad('Removing plants, users or KPIs also requires removing assignments.');
-    for (const key of ['submissions', 'versions', 'approvals', 'documents', 'notifications', 'imports']) removed[key] = await wipe(ctx, key);
+    for (const key of ['submissions', 'versions', 'approvals', 'documents', 'notifications', 'imports', 'brsr', 'targets']) removed[key] = await wipe(ctx, key);
     if (opt.assignments) removed.assignments = await wipe(ctx, 'assignments');
     else for (const a of await ctx.store.query(COL.assignments)) {
       await ctx.store.set(COL.submissions, a.id, { ...a, status: STATUS.NOT_STARTED, value: null, inputs: {}, remarks: '', documentIds: [], version: 0, rev: 0, updatedAt: ctx.now().toISOString() });
@@ -184,7 +196,7 @@ async function startFresh(ctx, d) {
       removed.plants = await wipe(ctx, 'plants');
       for (const x of await ctx.store.query(COL.users)) await ctx.store.set(COL.users, x.id, { ...x, plantIds: [] });
     }
-    if (opt.kpis) removed.kpis = await wipe(ctx, 'kpis');
+    if (opt.kpis) { removed.kpis = await wipe(ctx, 'kpis'); removed.factors = await wipe(ctx, 'factors'); }
     if (opt.periods) removed.periods = await wipe(ctx, 'periods');
     if (opt.company) removed.company = await wipe(ctx, 'company');
   }
@@ -197,16 +209,19 @@ async function daily(ctx) {
   const sys = await c.systemSettings(ctx);
   const today = u.todayIST(ctx.now());
   const soon = u.todayIST(new Date(ctx.now().getTime() + sys.reminderDaysBefore * 86400e3));
-  const [subs, plants, kpis, users] = await Promise.all([ctx.store.query(COL.submissions, { isDemo: false }), ctx.store.query(COL.plants), ctx.store.query(COL.kpis), ctx.store.query(COL.users)]);
+  // Only records still waiting for the Maker are read.
+  const waiting = async () => (await Promise.all([STATUS.NOT_STARTED, STATUS.DRAFT, STATUS.RETURNED_BY_CHECKER, STATUS.RETURNED_BY_ADMIN]
+    .map((status) => ctx.store.query(COL.submissions, { isDemo: false, status })))).flat();
+  const [subs, plants, kpis, users] = await Promise.all([waiting(), ctx.store.query(COL.plants), ctx.store.query(COL.kpis), ctx.store.query(COL.users)]);
   const P = c.byId(plants), K = c.byId(kpis), U = c.byId(users);
   let sent = 0;
   for (const s of subs) {
-    if (![STATUS.NOT_STARTED, STATUS.DRAFT, STATUS.RETURNED_BY_CHECKER, STATUS.RETURNED_BY_ADMIN].includes(s.status) || !U.get(s.makerId)?.active) continue;
+    if (!U.get(s.makerId)?.active) continue;
     const late = s.dueDate < today;
     if (!late && s.dueDate > soon) continue;
     const bucket = late ? `overdue:${Math.floor((Date.parse(today) - Date.parse(s.dueDate) - 1) / 86400e3 / sys.overdueEveryDays)}` : 'upcoming';
     await notify(ctx, {
-      eventKey: `${bucket}:${s.id}:${s.dueDate}`, user: U.get(s.makerId), subject: late ? 'Overdue submission' : 'Submission due soon',
+      eventKey: `${bucket}:${s.id}:${s.dueDate}`, recordId: s.id, user: U.get(s.makerId), subject: late ? 'Overdue submission' : 'Submission due soon',
       intro: late ? 'This KPI submission is past its due date.' : 'This KPI submission is due soon.',
       rows: submissionRows(s, P.get(s.plantId), K.get(s.kpiId)), action: 'Enter and submit the data.',
     });

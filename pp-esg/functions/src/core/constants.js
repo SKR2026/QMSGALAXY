@@ -32,7 +32,7 @@ const COL = {
   periods: 'reporting_periods', submissions: 'esg_submissions', versions: 'submission_versions',
   approvals: 'approval_history', documents: 'supporting_documents', notifications: 'notification_logs',
   audit: 'audit_logs', company: 'company_settings', system: 'system_settings',
-  imports: 'import_history', backups: 'backups',
+  imports: 'import_history', backups: 'backups', factors: 'conversion_factors', brsr: 'brsr_reports', targets: 'netzero_targets',
 };
 
 module.exports = { ROLES, STATUS, STATUS_LABEL, MAKER_EDITABLE, CATEGORIES, COL };

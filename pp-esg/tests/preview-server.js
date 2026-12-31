@@ -12,11 +12,12 @@ const deps = memoryDeps();
 const PASSWORD = process.env.PREVIEW_PASSWORD || 'local-preview-only';
 const STUB = `
 import { assertLicensed } from './clms.js';
+import { cached } from './cache.js';
 let notify;
 export async function init(onUser){ notify = onUser; onUser(JSON.parse(sessionStorage.getItem('u')||'null')); }
 export async function signIn(email,password){ const u = await post('/login',{email,password}); sessionStorage.setItem('u',JSON.stringify(u)); notify(u); }
 export async function signOut(){ sessionStorage.removeItem('u'); notify(null); }
-export async function api(action,data={}){ assertLicensed(action); return post('/api',{action,data,uid:JSON.parse(sessionStorage.getItem('u')||'null')?.uid}); }
+export async function api(action,data={}){ assertLicensed(action); return cached(action,data,()=>post('/api',{action,data,uid:JSON.parse(sessionStorage.getItem('u')||'null')?.uid})); }
 export const errorText = (e) => e.message;
 async function post(url,body){ const r = await fetch(url,{method:'POST',body:JSON.stringify(body)}); const j = await r.json(); if(!r.ok){ throw Object.assign(new Error(j.message),{details:j.details}); } return j; }
 `;

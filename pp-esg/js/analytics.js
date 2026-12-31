@@ -28,7 +28,7 @@ export function consolidate(list) {
   const total = list.length, count = ok.length;
   if (!count) return { actual: null, target: null, count, total };
   const r0 = ok[0];
-  const latest = [...new Map(ok.map((r) => [r.plantId, r])).values()];
+  const latest = [...new Map((r0.aggregation === 'first' ? [...ok].reverse() : ok).map((r) => [r.plantId, r])).values()];
   const targets = nums(ok.map((r) => r.target));
   let actual = null, target = null;
   switch (r0.aggregation) {
@@ -39,6 +39,7 @@ export function consolidate(list) {
       ok.forEach((r) => Object.entries(r.inputs).forEach(([k, v]) => { totals[k] = (totals[k] || 0) + v; }));
       actual = formula(r0.formula, totals); target = avg(targets); break;
     }
+    case 'first':
     case 'last':
       if (r0.valueType === 'number') {
         actual = sum(nums(latest.map((r) => r.value)));

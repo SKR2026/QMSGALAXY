@@ -15,7 +15,13 @@ function firestoreStore() {
   const many = (snap) => snap.docs.map((d) => ({ ...d.data(), id: d.id }));
   return {
     get: async (c, id) => data(await ref(c, id).get()),
-    query: async (c, where) => many(await q(c, where).get()),
+    // opts: { orderBy, limit } returns the newest first (indexes are in firestore.indexes.json).
+    query: async (c, where, opts = {}) => {
+      let out = q(c, where);
+      if (opts.orderBy) out = out.orderBy(opts.orderBy, 'desc');
+      if (opts.limit) out = out.limit(opts.limit);
+      return many(await out.get());
+    },
     set: (c, id, d) => ref(c, id).set({ ...d, id }),
     create: (c, id, d) => ref(c, id).create({ ...d, id }),
     delete: (c, id) => ref(c, id).delete(),

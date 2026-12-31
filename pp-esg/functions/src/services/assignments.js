@@ -90,7 +90,7 @@ async function createAssignments(ctx, { items, repeat = 1, dryRun = false, silen
       for (const userId of new Set(planned.map((a) => a[role]))) {
         const mine = planned.filter((a) => a[role] === userId);
         await notify(ctx, {
-          eventKey: `assign:${batch}:${role}`, user: L.users.get(userId), demo: mine[0].isDemo, subject: `${mine.length} KPI assignment(s) for you`,
+          eventKey: `assign:${batch}:${role}`, view: role === 'makerId' ? 'entry' : 'checking', user: L.users.get(userId), demo: mine[0].isDemo, subject: `${mine.length} KPI assignment(s) for you`,
           intro: `You have been assigned as ${role === 'makerId' ? 'Maker' : 'Checker'} for the following.`,
           list: mine.slice(0, 40).map((a) => `${L.plants.get(a.plantId).name} | ${L.kpis.get(a.kpiId).code} ${L.kpis.get(a.kpiId).name} | ${a.periodLabel} | due ${a.dueDate} | ${role === 'makerId' ? 'Not started' : 'Awaiting Maker'}`),
           action: role === 'makerId' ? 'Enter and submit the data before the due date.' : 'No action until the Maker submits.',
@@ -132,7 +132,7 @@ async function updateAssignment(ctx, d) {
   for (const [role, label] of [['makerId', 'Maker'], ['checkerId', 'Checker']]) {
     if (before[role] !== after[role]) {
       await notify(ctx, {
-        eventKey: `reassign:${after.id}:${role}:${ctx.now().toISOString()}`, user: L.users.get(after[role]), demo: after.isDemo,
+        eventKey: `reassign:${after.id}:${role}:${ctx.now().toISOString()}`, recordId: after.id, user: L.users.get(after[role]), demo: after.isDemo,
         subject: 'KPI reassigned to you', intro: `You are now the ${label} for this KPI.`,
         rows: [['Plant', L.plants.get(after.plantId).name], ['KPI', L.kpis.get(after.kpiId).name], ['Reporting period', after.periodLabel], ['Due date', after.dueDate]],
         action: 'Review it in your dashboard.',
@@ -142,18 +142,92 @@ async function updateAssignment(ctx, d) {
   return { ok: true };
 }
 
-// Hand every open assignment of one person to another (leaver / role change).
-async function reassignUser(ctx, { fromUserId, toUserId }) {
+// A user ID is the Employee ID (or the login email).
+function findUser(all, id, label) {
+  const key = u.str(id, label, { max: 200 }).toLowerCase();
+  const found = all.find((x) => x.employeeId.toLowerCase() === key) || all.find((x) => x.email === key);
+  if (!found) throw u.bad(`${label}: no user with ID "${String(id).trim()}".`);
+  return found;
+}
+
+// Why one open record cannot move to the new user (null = it can).
+function blocked(s, from, to) {
+  const maker = s.makerId === from.id, checker = s.checkerId === from.id;
+  if (maker && s.checkerId === to.id) return 'the new user is already its Checker';
+  if (checker && s.makerId === to.id) return 'the new user is already its Maker';
+  if (checker && s.submittedBy === to.id) return 'the new user submitted it and cannot check it';
+  return null;
+}
+
+// Staff replacement: every open KPI of one user moves to another, at any stage before final approval.
+// Approved records keep the name of the person who did the work.
+async function transferUser(ctx, { fromId, toId, dryRun = false, deactivate = false }) {
   c.requireRole(ctx, ROLES.SUPER);
-  const open = (await ctx.store.query(COL.submissions)).filter((s) => s.status !== STATUS.APPROVED && (s.makerId === fromUserId || s.checkerId === fromUserId));
-  let moved = 0; const skipped = [];
+  const L = await lookups(ctx);
+  const all = [...L.users.values()];
+  const from = findUser(all, fromId, 'Old user ID'), to = findUser(all, toId, 'New user ID');
+  if (from.id === to.id) throw u.bad('The old and new user IDs are the same.');
+  if (!to.active) throw u.bad(`${to.name} is inactive. Activate the account first.`);
+  if (to.roles.includes(ROLES.SUPER)) throw u.bad('A Super Admin cannot be a Maker or Checker.');
+  if (!!from.isDemo !== !!to.isDemo) throw u.bad('Demo and genuine users cannot be mixed.');
+  if (deactivate && (from.id === ctx.user.id || from.roles.includes(ROLES.SUPER))) throw u.bad('A Super Admin cannot be deactivated here.');
+
+  const held = await Promise.all(['makerId', 'checkerId'].map((key) => ctx.store.query(COL.submissions, { [key]: from.id })));
+  const open = [...new Map(held.flat().map((s) => [s.id, s])).values()].filter((s) => s.status !== STATUS.APPROVED);
+  if (!open.length && !deactivate) throw u.bad(`${from.name} has no open KPIs to transfer.`);
+  const label = (s) => `${L.plants.get(s.plantId)?.name} | ${L.kpis.get(s.kpiId)?.code} ${L.kpis.get(s.kpiId)?.name} | ${s.periodLabel}`;
+  const movable = [], skipped = [];
   for (const s of open) {
-    const d = { id: s.id, remarks: 'Bulk reassignment' };
-    if (s.makerId === fromUserId) d.makerId = toUserId;
-    if (s.checkerId === fromUserId) d.checkerId = toUserId;
-    try { await updateAssignment(ctx, d); moved++; } catch (e) { skipped.push(`${s.periodLabel}: ${e.message}`); }
+    const reason = blocked(s, from, to);
+    if (reason) skipped.push(`${label(s)}: ${reason}`); else movable.push(s);
   }
-  return { moved, skipped };
+  const asMaker = movable.filter((s) => s.makerId === from.id).length;
+  const asChecker = movable.length - asMaker;
+  const addRoles = [asMaker && ROLES.MAKER, asChecker && ROLES.CHECKER].filter((r) => r && !to.roles.includes(r));
+  const addPlants = [...new Set(movable.map((s) => s.plantId))].filter((p) => !to.plantIds.includes(p));
+  const summary = {
+    from: { name: from.name, employeeId: from.employeeId, active: from.active }, to: { name: to.name, employeeId: to.employeeId },
+    total: movable.length, asMaker, asChecker, addRoles, addPlants: addPlants.map((p) => L.plants.get(p)?.name), skipped,
+  };
+  if (dryRun) return summary;
+
+  if (addRoles.length || addPlants.length) {
+    const { id, ...record } = to;
+    const next = { ...record, roles: [...record.roles, ...addRoles], plantIds: [...record.plantIds, ...addPlants] };
+    await ctx.store.set(COL.users, id, next);
+    if (addRoles.length) await ctx.auth.revoke(id);
+    await c.audit(ctx, 'USER_UPDATE', { recordId: id, previous: { roles: to.roles, plantIds: to.plantIds }, next: { roles: next.roles, plantIds: next.plantIds }, remarks: `KPI transfer from ${from.employeeId}` });
+  }
+  const moved = [];
+  for (const { id } of movable) {
+    const done = await ctx.store.transaction(async (tx) => {
+      const a = await tx.get(COL.assignments, id);
+      const s = await tx.get(COL.submissions, id);
+      // The record may have moved on since the list was read.
+      if (!s || s.status === STATUS.APPROVED || (s.makerId !== from.id && s.checkerId !== from.id) || blocked(s, from, to)) return null;
+      const patch = s.makerId === from.id ? { makerId: to.id } : { checkerId: to.id };
+      if (a) tx.set(COL.assignments, id, { ...a, ...patch });
+      tx.set(COL.submissions, id, { ...s, ...patch, rev: s.rev + 1, updatedAt: ctx.now().toISOString() });
+      c.auditTx(ctx, tx, 'KPI_REASSIGN', { plantId: s.plantId, recordId: id, previous: { makerId: s.makerId, checkerId: s.checkerId }, next: patch, remarks: `User transfer ${from.employeeId} to ${to.employeeId}` });
+      return { ...s, ...patch };
+    });
+    if (done) moved.push(done);
+  }
+  if (moved.length) {
+    await notify(ctx, {
+      eventKey: `transfer:${u.newId()}`, view: moved.some((s) => s.makerId === to.id) ? 'entry' : 'checking', user: to, demo: !!to.isDemo, subject: `${moved.length} KPI(s) transferred to you`,
+      intro: `The open KPIs of ${from.name} are now yours.`, list: moved.slice(0, 40).map((s) => `${label(s)} | due ${s.dueDate} | ${s.makerId === to.id ? 'Maker' : 'Checker'}`),
+      action: 'Review them in your dashboard.',
+    });
+  }
+  if (deactivate && from.active) {
+    const { id, ...record } = from;
+    await ctx.auth.updateUser(id, { email: from.email, disabled: true });
+    await ctx.auth.revoke(id);
+    await ctx.store.set(COL.users, id, { ...record, active: false });
+    await c.audit(ctx, 'USER_UPDATE', { recordId: id, previous: { active: true }, next: { active: false }, remarks: `Replaced by ${to.employeeId}` });
+  }
+  return { ...summary, moved: moved.length, deactivated: !!deactivate };
 }
 
 async function deleteAssignment(ctx, { id }) {
@@ -168,4 +242,4 @@ async function deleteAssignment(ctx, { id }) {
   return { ok: true };
 }
 
-module.exports = { createAssignments, updateAssignment, reassignUser, deleteAssignment };
+module.exports = { createAssignments, updateAssignment, transferUser, deleteAssignment };

@@ -1,7 +1,7 @@
 import { api } from '../backend.js';
 import { html, state, $, has, show, table, statusPill, select, formData, yearOptions, monthOptions, fiscalYear, liveOrDemo } from '../ui.js';
 import { openRecord } from './records.js';
-import { kpiSeries } from '../analytics.js';
+import { categoryView, bindCategory, categoryRows } from './category.js';
 import { userStatusHtml, bindUserStatus } from './user-status.js';
 
 const CAT = { E: 'Environment', S: 'Social', G: 'Governance' };
@@ -31,14 +31,14 @@ function trendChart(trend) {
 }
 
 async function workDashboard(el, reload) {
-  const rows = await api('rows.list', { demo: state.demo });
+  const { rows, approved } = await api('rows.work', { demo: state.demo });
   const mine = [], cards = [];
   if (has('maker')) {
     const list = rows.filter((r) => r.makerId === state.user.id);
     const open = list.filter((r) => ['NOT_STARTED', 'DRAFT', 'RETURNED_BY_CHECKER', 'RETURNED_BY_ADMIN'].includes(r.status));
     cards.push(stat('To enter', open.length, 'O'), stat('Returned to you', open.filter((r) => r.status.startsWith('RETURNED')).length),
       stat('Overdue', open.filter((r) => r.overdue).length), stat('With Checker / Super Admin', list.filter((r) => ['SUBMITTED', 'PENDING_ADMIN'].includes(r.status)).length),
-      stat('Finally approved', list.filter((r) => r.status === 'APPROVED').length));
+      stat('Approved this year', approved));
     mine.push(...open);
   }
   if (has('checker')) {
@@ -51,58 +51,6 @@ async function workDashboard(el, reload) {
     ${table(['Plant', 'KPI', 'Period', 'Due', 'Status', ''], mine.slice(0, 50).map((r) => [r.plantName, r.kpiName, r.periodLabel, r.dueDate, statusPill(r),
       html`<button class="btn sm" data-open="${r.id}">${r.status === 'SUBMITTED' && r.checkerId === state.user.id ? 'Review' : 'Enter'}</button>`]), 'You are all caught up.')}</div>`);
   el.querySelectorAll('[data-open]').forEach((b) => { b.onclick = () => openRecord(b.dataset.open, reload); });
-}
-
-const STANDING = { on: ['On target', 'APPROVED'], near: ['Close to target', 'DRAFT'], off: ['Off target', 'late'], none: ['No target', ''] };
-const TREND = { better: ['▲ Improving', 'APPROVED'], worse: ['▼ Worsening', 'late'], stable: ['► Stable', ''], new: ['Not enough history', ''] };
-const TONE = { on: '#2e7d5a', near: '#d69e00', off: '#b42318', none: '#7b879c' };
-const monthName = (m) => `${new Date(2000, Number(m.slice(5)) - 1).toLocaleString('en', { month: 'short' })} ${m.slice(2, 4)}`;
-const pill = ([label, cls]) => html`<span class="pill ${cls}">${label}</span>`;
-
-// Monthly actual as bars (coloured by standing) with the target as a dashed line.
-function kpiChart(k) {
-  const W = 420, H = 180, L = 6, T = 20, B = 20;
-  const top = Math.max(...k.months.flatMap((m) => [m.actual, m.target]).filter((v) => typeof v === 'number'), 0) * 1.1 || 1;
-  const y = (v) => T + (1 - Math.max(v, 0) / top) * (H - T - B);
-  const slot = (W - 2 * L) / Math.max(k.months.length, 4), w = Math.min(slot * 0.6, 46);
-  const x = (i) => L + slot * i + slot / 2;
-  return html`<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${k.name} by month">
-    <line x1="${L}" x2="${W - L}" y1="${H - B}" y2="${H - B}" stroke="#cbd2de"/>
-    ${k.months.map((m, i) => (typeof m.actual !== 'number' ? '' : html`<rect x="${x(i) - w / 2}" y="${y(m.actual)}" width="${w}" height="${H - B - y(m.actual)}" rx="3"
-        fill="${TONE[m.standing]}" fill-opacity="${m.count < m.total ? 0.4 : 0.85}"><title>${monthName(m.month)}: ${show(m.actual)} ${k.unit}, target ${show(m.target)}, ${m.count} of ${m.total} approved</title></rect>
-      <text x="${x(i)}" y="${y(Math.max(m.actual, m.target ?? 0)) - 5}" text-anchor="middle">${show(m.actual)}${m.count < m.total ? '*' : ''}</text>`))}
-    ${k.months.map((m, i) => (typeof m.target !== 'number' ? '' : html`<line x1="${x(i) - slot / 2 + 3}" x2="${x(i) + slot / 2 - 3}" y1="${y(m.target)}" y2="${y(m.target)}" stroke="#0b2545" stroke-width="1.6" stroke-dasharray="5 3"/>`))}
-    ${k.months.map((m, i) => html`<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${monthName(m.month)}</text>`)}</svg>`;
-}
-
-function kpiCard(k) {
-  const head = html`<h2><small class="note">${k.code}</small><br>${k.name}</h2>`;
-  if (!k.last) return html`<div class="card kpi">${head}<div class="empty">No finally approved data yet.</div></div>`;
-  const numeric = typeof k.last.actual === 'number';
-  const scale = Math.max(...k.plants.map((p) => (typeof p.value === 'number' ? p.value : 0)), 0) || 1;
-  return html`<div class="card kpi" style="border-top:4px solid ${TONE[k.standing]}">${head}
-    <p>${pill(STANDING[k.standing])} ${pill(TREND[k.trend])}</p>
-    <div class="now"><b>${show(k.last.actual)}</b> ${k.unit}<span class="note">${monthName(k.last.month)}${k.last.count < k.last.total ? ` (only ${k.last.count} of ${k.last.total} entries approved)` : ''}${typeof k.last.target === 'number' ? ` · target ${show(k.last.target)}` : ''}${numeric ? ` · ${k.direction === 'lower' ? 'lower' : 'higher'} is better` : ''}${k.change === undefined || k.change === null ? '' : ` · ${k.change > 0 ? '+' : ''}${k.change}% on earlier months`}</span></div>
-    ${numeric ? kpiChart(k) : html`<div class="checks">${k.months.map((m) => html`<span class="pill ${m.standing === 'on' ? 'APPROVED' : m.standing === 'off' ? 'late' : ''}">${monthName(m.month)}: ${show(m.actual)}</span>`)}</div>`}
-    ${k.plants.length > 1 ? html`<div class="note">By plant, ${monthName(k.last.month)}</div>${k.plants.map((p) => (typeof p.value === 'number'
-      ? html`<div class="hbar"><span>${p.name}</span><div class="bar" title="target ${show(p.target)}"><i style="width:${(Math.max(p.value, 0) / scale) * 100}%;background:${TONE[p.standing]}"></i></div><span>${show(p.value)}</span></div>`
-      : html`<div class="note">${p.name}: ${show(p.value)}</div>`))}` : ''}</div>`;
-}
-
-function categoryTab(rows, key) {
-  const list = kpiSeries(rows, key);
-  if (!list.length) return html`<div class="card"><div class="empty">No ${CAT[key]} KPIs for this selection.</div></div>`;
-  const attention = list.filter((k) => k.last && (k.standing === 'off' || k.trend === 'worse'));
-  const n = (test) => list.filter(test).length;
-  return html`<div class="grid">
-      ${stat('On target', n((k) => k.standing === 'on'), 'E')}${stat('Close to target', n((k) => k.standing === 'near'))}
-      ${stat('Off target', n((k) => k.standing === 'off'))}${stat('Worsening', n((k) => k.trend === 'worse'))}${stat('No approved data', n((k) => !k.last))}
-    </div>
-    <div class="card"><h2>Needs management attention</h2>${table(['KPI', 'Latest', 'Target', 'Standing', 'Trend'],
-      attention.map((k) => [html`<b>${k.code}</b> ${k.name}`, `${show(k.last.actual)} ${k.unit} (${monthName(k.last.month)})`, show(k.last.target), pill(STANDING[k.standing]), pill(TREND[k.trend])]),
-      'No KPI is off target or worsening.')}</div>
-    <p class="note">Finally approved data only. Dashed line = target. Faded bar with * = not every entry for that month is approved yet. Trend compares the latest month with the average of up to three earlier months, for the same plants; changes under 2% count as stable.</p>
-    <div class="kpis">${list.map(kpiCard)}</div>`;
 }
 
 const TABS = [['', 'Overview'], ['E', 'Environment'], ['S', 'Social'], ['G', 'Governance'], ['users', 'Submission status']];
@@ -133,7 +81,7 @@ export async function dashboardView(el, reload) {
   const f = (state.filters.dashboard ||= { year: fiscalYear() });
   const tab = state.filters.dashboardTab || '';
   if (tab === 'users') {
-    let rows = await api('rows.list', { demo: state.demo, year: f.year, plantId: f.plantId });
+    let rows = await api('rows.list', { demo: state.demo, year: f.year, plantId: f.plantId, slim: 'people' });
     // Here a month means the entries of that reporting month only.
     if (f.month) rows = rows.filter((r) => Number(r.periodEnd.slice(5)) === Number(f.month));
     el.innerHTML = String(html`${tabBar(tab)}${pillBar(f)}${userStatusHtml(rows)}`);
@@ -143,16 +91,11 @@ export async function dashboardView(el, reload) {
     return;
   }
   if (tab) {
-    let rows = await api('rows.list', { demo: state.demo, year: f.year, plantId: f.plantId });
-    if (f.month) {
-      // A chosen month means "position as of that month", so earlier months stay for the trend.
-      const m = Number(f.month);
-      const upTo = `${m >= state.company.fiscalYearStart ? Number(f.year) : Number(f.year) + 1}-${String(m).padStart(2, '0')}`;
-      rows = rows.filter((r) => r.periodEnd <= upTo);
-    }
-    el.innerHTML = String(html`${tabBar(tab)}${pillBar(f)}${f.month ? html`<p class="note">Position up to the selected month.</p>` : ''}${categoryTab(rows, tab)}`);
+    const { rows, factors } = await categoryRows(f, tab);
+    el.innerHTML = String(html`${tabBar(tab)}${pillBar(f)}${f.month ? html`<p class="note">Position up to the selected month.</p>` : ''}${categoryView(rows, factors, tab)}`);
     bindTabs(el, reload);
     bindPills(el, f, reload);
+    bindCategory(el, tab, reload);
     return;
   }
   const d = await api('dashboard', { ...f, demo: state.demo });

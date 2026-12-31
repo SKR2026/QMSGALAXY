@@ -17,7 +17,26 @@ Unit, value type and formula are fixed once data exists; create a new KPI instea
 To correct an approved record: open it from **All Submissions** → *Reopen for correction* with a reason.
 
 ## Changing people
-**KPI Assignment → Change** for one record, or **Reassign a user's open work** when someone leaves. Then deactivate the user.
+**KPI Assignment → Change** for one record.
+
+When someone is replaced: **User Management** (or **KPI Assignment**) → **Transfer KPIs by user ID**. Create the new user first, type the old and new Employee ID, press **Check**, then **Confirm transfer**.
+- Every record not yet finally approved moves, including those waiting with the Checker or Super Admin.
+- The new user is given the Maker/Checker role and plant access needed; the check lists this before you confirm.
+- A record where the new user would be both Maker and Checker stays where it is and is listed.
+- Tick *deactivate* to close the old login in the same step. Approved records keep the old name.
+
+## Sub-menus and graphs
+Dashboard → Environment / Social / Governance has one sub-menu per topic, with views by location, month, quarter and year.
+1. **ESG KPI Master → Load ESG graph-list KPIs** adds the data KPIs behind the graph list. Deactivate those you do not report.
+2. **KPI Assignment**: the *Sub-menu* box narrows the KPI list.
+3. A KPI's **Sub-menu** and **Pie chart** fields decide where it appears. Slices are written `Chart name=Slice`.
+
+## Conversion factors
+Only the Super Admin can add, change or delete them (**Conversion Factors**). Energy (GJ) and GHG (tCO2e) are calculated from approved source figures with the factor in force for that month.
+- Nothing is applied until you save it. Check the suggested figures against your bills and reporting standard; fuel densities are assumptions and fuel emissions are CO2 only.
+- For a new year, add a new factor with its starting month. Do not overwrite the old one.
+- Do not give a factor to two KPIs that record the same energy (for example *Electricity consumption* and *Electricity purchased*), or it is counted twice.
+- Calculated GJ and tCO2e appear on the dashboard only; they are not in the PDF/Excel reports and do not affect scores.
 
 ## Reports, audit, mail
 **Reports**: twelve report types in PDF and Excel. **Audit Trail**: who did what, with old and new values.
@@ -39,3 +58,24 @@ Sign in again first (needed within 5 minutes).
 
 ## Bulk upload of past data
 *Bulk Upload → Past data*: for periods already ended. Saved as finally approved without Maker/Checker review; replaces the existing figure for the same plant, KPI and period.
+
+## Notification bell
+The bell at the top shows each user their own notifications (assignments, submissions, returns, approvals, reminders), whether or not email is switched on. Click one to open the record.
+
+## BRSR report
+**BRSR Report** (Super Admin, Management, Plant Admin): Section A, Section B and the nine principles of Section C, for the chosen year and the one before, with PDF and Excel download.
+- Figures fill from finally approved KPI data. Text items are typed by the Super Admin with **Enter responses for this section**.
+- Enter turnover under Section A to get intensity figures (shown per INR crore, company-wide view only).
+- Items with nothing to show are marked *Not reported*.
+- It lists the essential indicators, not the leadership indicators. It is a working draft: some SEBI tables need more detail than the KPIs hold, and there is no XBRL file. Check it against the current SEBI format before filing.
+
+## Sankey Flow and Net-Zero Tracker
+- **Sankey Flow**: energy, GHG, water and waste flows for one year, from approved data. Energy and GHG need conversion factors.
+- **Net-Zero Tracker**: the Super Admin sets base year, target year and percentage reduction. Each completed year is compared with a straight-line pathway. Emissions come from your conversion factors; if none apply to the base year, from ENV-005 and ENV-006. Offsets are not counted.
+
+## Running for many years
+- Lists show 100 records a page, and approval queues read only what is waiting, so old years do not slow them.
+- The Dashboard reads the chosen year and the year before. It grows with entries per year, not with total history.
+- Screens reuse figures for up to a minute. Your own changes show at once; other people's within a minute.
+- The in-app backup reads the whole database and large files stay in Storage only. As data grows, rely on scheduled Firestore backups (DEPLOYMENT.md §6).
+- Evidence files are the main storage growth.
