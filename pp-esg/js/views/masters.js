@@ -2,7 +2,7 @@
 import { allRows } from './records.js';
 import { api } from '../backend.js';
 import { MENUS, menuOf, menusFor } from '../esg.js';
-import { bindBulkDelete, html, state, $, has, show, run, table, openDrawer, closeDrawer, formData, input, select, options, checks, statusPill, liveOrDemo, yearOptions, fiscalYear, toast, pager, bindPager, bindSearch } from '../ui.js';
+import { bindBulkDelete, html, state, $, has, show, run, table, openDrawer, closeDrawer, formData, input, select, options, checks, statusPill, liveOrDemo, yearOptions, fiscalYear, toast, pager, bindPager, bindSearch, withProgress } from '../ui.js';
 
 const ROLE_LABEL = { superadmin: 'Super Admin', maker: 'Maker', checker: 'Checker', management: 'Management', plantadmin: 'Plant Admin', developer: 'Developer' };
 const yesNo = (v) => (v === false ? 'Inactive' : 'Active');
@@ -142,10 +142,10 @@ export async function assignView(el, reload) {
     stopSelected.onclick = async () => {
       const ids = ticks.filter((x) => x.checked).map((x) => x.dataset.sched);
       if (!confirm(`Delete ${ids.length} recurring assignment(s)? No new periods will open for them. Entries already opened stay.`)) return;
-      if (await run(stopSelected, async () => { for (const id of ids) await api('schedules.stop', { id }); }, `${ids.length} deleted.`)) reload();
+      if (await run(stopSelected, () => withProgress('Deleting', async (bar) => { for (const [i, id] of ids.entries()) { bar.set(i, ids.length); await api('schedules.stop', { id }); } bar.set(ids.length, ids.length); }), `${ids.length} deleted.`)) reload();
     };
   }
-  el.querySelectorAll('[data-stop]').forEach((b) => { b.onclick = async () => { if (confirm('Stop opening new periods for this KPI?') && await run(b, () => api('schedules.stop', { id: b.dataset.stop }), 'Stopped.')) reload(); }; });
+  el.querySelectorAll('[data-stop]').forEach((b) => { b.onclick = async () => { if (confirm('Stop opening new periods for this KPI?') && await run(b, () => withProgress('Deleting', () => api('schedules.stop', { id: b.dataset.stop })), 'Stopped.')) reload(); }; });
   el.exportData = async () => [
     { name: 'Assignments', head: ['Plant', 'KPI code', 'KPI', 'Period', 'Maker', 'Checker', 'Due', 'Target', 'Status'],
       body: (await allRows({ demo: state.demo, year: f.year, plantId: f.plantId })).map((r) => [r.plantName, r.kpiCode, r.kpiName, r.periodLabel, r.makerName, r.checkerName, r.dueDate, r.target ?? '', r.statusLabel]) },
@@ -154,7 +154,7 @@ export async function assignView(el, reload) {
   ];
   $('form', el).onchange = (e) => { state.filters.assign = formData(e.currentTarget); reload(); };
   bindPager(el, f, reload);
-  el.querySelectorAll('[data-del]').forEach((b) => { b.onclick = async () => { if (confirm('Remove this assignment?') && await run(b, () => api('assignments.delete', { id: b.dataset.del }), 'Removed.')) reload(); }; });
+  el.querySelectorAll('[data-del]').forEach((b) => { b.onclick = async () => { if (confirm('Remove this assignment?') && await run(b, () => withProgress('Deleting', () => api('assignments.delete', { id: b.dataset.del })), 'Removed.')) reload(); }; });
   bind(el, (id) => {
     const r = rows.find((x) => x.id === id);
     editor(`${r.kpiCode} · ${r.plantName} · ${r.periodLabel}`, html`${select('makerId', 'Maker', people('maker', r.plantId), r.makerId)}${select('checkerId', 'Checker', people('checker', r.plantId), r.checkerId)}

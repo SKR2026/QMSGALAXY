@@ -175,11 +175,20 @@ async function preview(ctx, { type, base64 }) {
 }
 
 // Imports only when every row is valid. Data rows follow the normal workflow and locking.
-async function commit(ctx, { type, base64, fileName, submit, approve }) {
+// The app sends "from" and "count" to take a few rows at a time and show progress. The first call
+// checks the whole file; later ones check only their own rows.
+async function commit(ctx, { type, base64, fileName, submit, approve, job, from, count }) {
   const t = spec(ctx, type);
-  const { items, errors } = await parse(ctx, type, await readRows(base64, t.columns));
-  if (errors.length) throw u.bad('Fix the errors and upload again. Nothing was imported.', errors);
-  const failures = [];
+  const data = await readRows(base64, t.columns);
+  const batched = count !== undefined && type !== 'assignments';
+  const start = batched ? Math.max(0, Math.trunc(Number(from)) || 0) : 0;
+  const end = batched ? Math.min(data.length, start + Math.min(100, Math.max(1, Math.trunc(Number(count)) || 20))) : data.length;
+  const slice = data.slice(start, end);
+  let { items, errors } = await parse(ctx, type, start ? slice : data);
+  if (errors.length && !start) throw u.bad('Fix the errors and upload again. Nothing was imported.', errors);
+  const rows = new Set(slice.map((r) => r.row));
+  items = items.filter((i) => rows.has(i.row));
+  const failures = errors.map(({ row, message }) => ({ row, message }));
   let imported = 0;
   if (type === 'assignments') imported = (await createAssignments(ctx, { items: items.map((i) => i.payload) })).count;
   else {
@@ -203,10 +212,15 @@ async function commit(ctx, { type, base64, fileName, submit, approve }) {
       } catch (e) { failures.push({ row, message: e.message }); }
     }
   }
-  const id = u.newId();
-  await ctx.store.set(COL.imports, id, { type, fileName: u.str(fileName, 'File name', { required: false }), rows: items.length, imported, failures, userId: ctx.user.id, userName: ctx.user.name, timestamp: ctx.now().toISOString() });
-  await c.audit(ctx, 'DATA_IMPORT', { recordId: id, next: { type, imported, failed: failures.length } });
-  return { imported, failures };
+  // One history record for the whole file, added to after each batch.
+  const id = batched && /^[\w-]{8,64}$/.test(job || '') ? `${ctx.user.id}_${job}` : u.newId();
+  const before = start ? await ctx.store.get(COL.imports, id) : null;
+  const record = { type, fileName: u.str(fileName, 'File name', { required: false }), rows: (before?.rows || 0) + items.length + errors.length,
+    imported: (before?.imported || 0) + imported, failures: [...(before?.failures || []), ...failures], userId: ctx.user.id, userName: ctx.user.name, timestamp: ctx.now().toISOString() };
+  await ctx.store.set(COL.imports, id, record);
+  const next = end < data.length ? end : null;
+  if (next === null) await c.audit(ctx, 'DATA_IMPORT', { recordId: id, next: { type, imported: record.imported, failed: record.failures.length } });
+  return { imported, failures, next, total: data.length };
 }
 
 async function history(ctx) {

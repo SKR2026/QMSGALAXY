@@ -481,3 +481,27 @@ test('the Super Admin can approve directly and act as Checker; others cannot', a
   const out = await w.sa('final.bulk', { direct: true, items: [{ id: w.id('2026-09'), rev: (await w.get('2026-09')).rev }, { id: w.id('2026-10'), rev: 0 }] });
   assert.deepEqual([out.approved, out.failures.length], [1, 1]);
 });
+
+test('a bulk upload can be taken in batches, with one history record', async () => {
+  const w = await world();
+  const ExcelJS = require('../functions/node_modules/exceljs');
+  const t = await w.sa('import.template', { type: 'plants' });
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(Buffer.from(t.base64, 'base64'));
+  for (let n = 1; n <= 5; n++) wb.worksheets[0].addRow([`BATCH${n}`, `Batch plant ${n}`, 'Pune']);
+  const base64 = Buffer.from(await wb.xlsx.writeBuffer()).toString('base64');
+  const job = 'batch-test-0001';
+  const seen = [];
+  let from = 0, imported = 0;
+  do {
+    const out = await w.sa('import.commit', { type: 'plants', base64, job, from, count: 2 });
+    imported += out.imported; assert.equal(out.failures.length, 0); assert.equal(out.total, 5);
+    from = out.next; seen.push(from);
+  } while (from);
+  assert.deepEqual(seen, [2, 4, null]);
+  assert.equal(imported, 5);
+  const history = (await w.sa('import.history')).filter((h) => h.type === 'plants');
+  assert.equal(history.length, 1);
+  assert.equal(history[0].rows, 5);
+  assert.equal(history[0].imported, 5);
+});

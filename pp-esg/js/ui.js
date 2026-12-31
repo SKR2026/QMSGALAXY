@@ -19,6 +19,41 @@ export function toast(message, isError) {
   setTimeout(() => el.remove(), isError ? 9000 : 4000);
 }
 
+// A blocking progress bar for deleting and uploading. With a total it shows how far the work has got;
+// without one (a single step on the server) it moves and counts the seconds.
+export function progress(title) {
+  const el = document.createElement('div');
+  el.className = 'progress';
+  el.innerHTML = String(html`<div role="dialog" aria-modal="true" aria-label="${title}" tabindex="-1"><b>${title}</b>
+    <div class="bar" role="progressbar" aria-label="${title}" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+    <p><span></span><span></span></p><p class="note">Please keep this page open.</p></div>`);
+  document.body.append(el);
+  const bar = el.querySelector('.bar'), [left, right] = el.querySelectorAll('p span');
+  const stay = (e) => { e.preventDefault(); e.returnValue = ''; };
+  window.addEventListener('beforeunload', stay);
+  const started = Date.now();
+  let known = false;
+  const seconds = () => { if (!known) right.textContent = `${Math.round((Date.now() - started) / 1000)} s`; };
+  const timer = setInterval(seconds, 1000);
+  const focused = document.activeElement;
+  el.firstElementChild.focus();
+  const set = (done, total, note) => {
+    known = total > 0;
+    const percent = known ? Math.min(100, Math.round((done / total) * 100)) : 0;
+    bar.classList.toggle('moving', !known);
+    bar.firstElementChild.style.width = known ? `${percent}%` : '';
+    if (known) bar.setAttribute('aria-valuenow', percent); else bar.removeAttribute('aria-valuenow');
+    left.textContent = note || (known ? `${done} of ${total}` : 'Working…');
+    if (known) right.textContent = `${percent}%`; else seconds();
+  };
+  set(0, 0);
+  return { set, close() { clearInterval(timer); window.removeEventListener('beforeunload', stay); el.remove(); focused?.focus?.(); } };
+}
+export async function withProgress(title, fn) {
+  const bar = progress(title);
+  try { return await fn(bar); } finally { bar.close(); }
+}
+
 // Runs an action with a busy button and consistent success / error messages.
 export async function run(button, fn, success) {
   if (button) button.disabled = true;
@@ -105,13 +140,18 @@ export function bindBulkDelete(el, action, what, reload) {
     if (typed === null) return;
     let deleted = 0;
     const failures = [];
-    const ok = await run(from, async () => {
-      for (let i = 0; i < ids.length; i += 200) {
-        const out = await backend.api(action, { ids: ids.slice(i, i + 200), confirm: typed });
+    // Small batches, so the bar moves as records go.
+    const size = Math.min(50, Math.max(1, Math.ceil(ids.length / 20)));
+    const ok = await run(from, () => withProgress('Deleting', async (bar) => {
+      bar.set(0, ids.length);
+      for (let i = 0; i < ids.length; i += size) {
+        const out = await backend.api(action, { ids: ids.slice(i, i + size), confirm: typed });
         deleted += out.deleted; failures.push(...(out.failures || []));
+        bar.set(Math.min(i + size, ids.length), ids.length);
       }
-    });
+    }));
     if (ok) toast(`${deleted} deleted.${failures.length ? ` Not deleted: ${failures.slice(0, 3).map((f) => `${f.name}: ${f.message}`).join(' ')}${failures.length > 3 ? ` And ${failures.length - 3} more.` : ''}` : ''}`, !!failures.length);
+    if (!ok && deleted) toast(`Stopped after deleting ${deleted} of ${ids.length}.`, true);
     if (deleted) reload(true);
   };
   button.onclick = () => remove(button, chosen());

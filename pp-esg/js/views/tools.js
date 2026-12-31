@@ -1,6 +1,6 @@
 // Bulk upload, reports, audit trail and settings.
 import { api, signOut } from '../backend.js';
-import { html, state, $, has, run, table, formData, input, select, download, readBase64, toast, liveOrDemo, yearOptions, monthOptions, fiscalYear } from '../ui.js';
+import { html, state, $, has, run, table, formData, input, select, download, readBase64, toast, withProgress, liveOrDemo, yearOptions, monthOptions, fiscalYear } from '../ui.js';
 
 // Kept in memory only, so it can be shown once after the demo data is added.
 let demoPassword = '';
@@ -27,14 +27,27 @@ export async function bulkView(el, reload) {
     const file = form.elements.file.files[0];
     if (!file) { toast('Choose a file first.', true); return; }
     const payload = { type: form.elements.type.value, base64: await readBase64(file), fileName: file.name, submit: !!formData(form).submit, approve: !!formData(form).approve };
-    const p = await api('import.preview', payload);
+    const p = await withProgress('Uploading and checking the file', () => api('import.preview', payload));
     result.innerHTML = String(html`${p.errors.length ? html`<div class="errors"><b>${p.errors.length} row(s) need fixing. Nothing will be imported until they are fixed.</b>${table(['Row', 'Problem'], p.errors.map((x) => [x.row, x.message]))}</div>` : ''}
       <h2 style="margin-top:14px">${p.valid.length} valid row(s)</h2>${table(['Row', 'Will import'], p.valid.map((x) => [x.row, x.summary]))}
       ${!p.errors.length && p.valid.length ? html`<div class="actions"><button class="btn ok" id="commit">Confirm and import</button></div>` : ''}`);
     const commit = $('#commit', el);
     if (commit) commit.onclick = async () => {
-      const out = await run(commit, () => api('import.commit', payload));
-      if (out) { toast(`${out.imported} row(s) imported.${out.failures.length ? ` ${out.failures.length} need attention, see history.` : ''}`, !!out.failures.length); reload(true); }
+      // Rows go in batches so the bar can show how far the import is. Assignments go in one step, to send one email per person.
+      const total = { imported: 0, failures: 0 };
+      const ok = await run(commit, () => withProgress('Importing', async (bar) => {
+        const job = crypto.randomUUID();
+        let from = 0;
+        do {
+          const out = await api('import.commit', payload.type === 'assignments' ? payload : { ...payload, job, from, count: 20 });
+          total.imported += out.imported; total.failures += out.failures.length;
+          from = out.next;
+          if (out.total) bar.set(from ?? out.total, out.total);
+        } while (from);
+      }));
+      if (ok) toast(`${total.imported} row(s) imported.${total.failures ? ` ${total.failures} need attention, see history.` : ''}`, !!total.failures);
+      else if (total.imported) toast(`Stopped after ${total.imported} row(s). Check Import history before uploading again.`, true);
+      if (ok || total.imported) reload(true);
     };
   });
 }
@@ -118,7 +131,7 @@ export async function settingsView(el, reload) {
   submit('#company', async (v) => {
     const file = $('#logo', el).files[0];
     if (file) v.logo = `data:${file.type};base64,${await readBase64(file)}`;
-    await api('company.save', v);
+    await (file ? withProgress('Uploading the logo', () => api('company.save', v)) : api('company.save', v));
   }, 'Company settings saved.');
   submit('#system', (v) => api('system.save', v), 'Settings saved.');
   submit('#unit', (v) => api('units.save', v), 'Unit added.');
@@ -130,7 +143,7 @@ export async function settingsView(el, reload) {
     const refresh = !!state.demoExists, label = addDemo.textContent;
     if (refresh && !confirm('Replace all demo records, including anything you typed into them? Live data is not touched.')) return;
     addDemo.textContent = 'Adding demo data…';
-    if (await run(addDemo, () => api('demo.generate', { password, refresh }), 'Demo data added.')) {
+    if (await run(addDemo, () => withProgress(refresh ? 'Replacing demo data' : 'Uploading demo data', () => api('demo.generate', { password, refresh })), 'Demo data added.')) {
       state.filters = {};
       demoPassword = password;
       state.demo = true;
@@ -143,7 +156,7 @@ export async function settingsView(el, reload) {
     backupId = b.id;
     if (b.base64) download(b); else toast(`Backup is large: it is in Cloud Storage as backups/${b.id}.json`);
   }, 'Backup taken.');
-  submit('#resetDemo', (v) => api('reset.run', { mode: 'demo', confirm: v.confirm, options: v }), 'Demo data cleared.');
-  submit('#resetFull', (v) => api('reset.run', { mode: 'full', confirm: v.confirm, backupId, options: v }), 'System reset complete.');
+  submit('#resetDemo', (v) => withProgress('Deleting demo data', () => api('reset.run', { mode: 'demo', confirm: v.confirm, options: v })), 'Demo data cleared.');
+  submit('#resetFull', (v) => withProgress('Resetting the system', () => api('reset.run', { mode: 'full', confirm: v.confirm, backupId, options: v })), 'System reset complete.');
   $('#relog', el).onclick = () => signOut();
 }

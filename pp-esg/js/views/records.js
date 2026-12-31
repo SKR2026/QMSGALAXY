@@ -1,6 +1,6 @@
 // Lists of submissions and the record panel used by Maker, Checker and Super Admin.
 import { api } from '../backend.js';
-import { html, state, $, has, show, run, table, statusPill, openDrawer, closeDrawer, download, readBase64, formData, toast, bindBulkDelete, select, yearOptions, fiscalYear, pager, bindPager, bindSearch } from '../ui.js';
+import { html, state, $, has, show, run, table, statusPill, openDrawer, closeDrawer, download, readBase64, formData, toast, bindBulkDelete, select, yearOptions, fiscalYear, pager, bindPager, bindSearch, withProgress } from '../ui.js';
 
 const EDITABLE = ['NOT_STARTED', 'DRAFT', 'RETURNED_BY_CHECKER', 'RETURNED_BY_ADMIN'];
 
@@ -180,14 +180,14 @@ export async function openRecord(id, reload) {
   const message = { save: 'Draft saved.', submit: 'Submitted to Checker.', approve: 'Approved.', return: 'Returned for correction.', direct: 'Approved and locked.', reopen: 'Unlocked.', ask: 'Unlock request sent.', unlock: 'Unlocked. The Maker can now edit it.', refuse: 'Request rejected.' };
   panel.querySelectorAll('[data-do]').forEach((b) => { b.onclick = () => run(b, actions[b.dataset.do], message[b.dataset.do]); });
   panel.querySelectorAll('[data-get]').forEach((b) => { b.onclick = () => run(b, async () => download(await api('doc.download', { documentId: b.dataset.get }))); });
-  panel.querySelectorAll('[data-remove]').forEach((b) => { b.onclick = () => run(b, async () => { await api('doc.remove', { id, documentId: b.dataset.remove }); await openRecord(id, reload); }); });
+  panel.querySelectorAll('[data-remove]').forEach((b) => { b.onclick = () => run(b, async () => { await withProgress('Deleting the document', () => api('doc.remove', { id, documentId: b.dataset.remove })); await openRecord(id, reload); }); });
   const file = $('#file', panel);
   if (file) file.onchange = () => run(null, async () => {
     const chosen = file.files[0];
     if (!chosen) return;
     if (chosen.size > state.system.maxFileMB * 1024 * 1024) { toast(`Files must be ${state.system.maxFileMB} MB or smaller.`, true); return; }
     await api('entry.save', values()); // keep typed figures while attaching
-    await api('doc.upload', { id, name: chosen.name, base64: await readBase64(chosen) });
+    await withProgress(`Uploading ${chosen.name}`, async () => api('doc.upload', { id, name: chosen.name, base64: await readBase64(chosen) }));
     toast('Document attached.');
     await openRecord(id, reload);
   });

@@ -1,6 +1,6 @@
 // Conversion factors (Super Admin only; the server enforces this too).
 import { api } from '../backend.js';
-import { bindBulkDelete, html, state, $, show, run, table, openDrawer, closeDrawer, formData, input, select, liveOrDemo } from '../ui.js';
+import { bindBulkDelete, html, state, $, show, run, table, openDrawer, closeDrawer, formData, input, select, liveOrDemo, withProgress } from '../ui.js';
 
 const num = (v) => (v === null || v === undefined ? '—' : String(v));
 const SCOPE = { 0: 'None', 1: 'Scope 1', 2: 'Scope 2' };
@@ -39,5 +39,5 @@ export async function factorsView(el, reload) {
   $('#add', el).onclick = () => edit({}, 'Add factor');
   el.querySelectorAll('[data-edit]').forEach((b) => { b.onclick = () => edit(saved[b.dataset.edit], 'Edit factor'); });
   el.querySelectorAll('[data-use]').forEach((b) => { b.onclick = () => edit(pending[b.dataset.use], 'Review suggested factor'); });
-  el.querySelectorAll('[data-del]').forEach((b) => { b.onclick = async () => { if (confirm('Delete this factor? Figures that used it will be recalculated.') && await run(b, () => api('factors.delete', { id: b.dataset.del }), 'Deleted.')) reload(); }; });
+  el.querySelectorAll('[data-del]').forEach((b) => { b.onclick = async () => { if (confirm('Delete this factor? Figures that used it will be recalculated.') && await run(b, () => withProgress('Deleting', () => api('factors.delete', { id: b.dataset.del })), 'Deleted.')) reload(); }; });
 }
