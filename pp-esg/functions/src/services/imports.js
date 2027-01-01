@@ -124,7 +124,7 @@ async function parse(ctx, type, data, demo) {
       } else if (type === 'users') {
         const mail = u.email(v[2]);
         const roles = list(v[6].toLowerCase());
-        if (roles.includes(ROLES.SUPER) || roles.includes(ROLES.DEV)) throw u.bad('Create Super Admins and the Developer one at a time, not by upload.');
+        if (roles.includes(ROLES.SUPER) || roles.includes(ROLES.DEV)) throw u.bad('Create Super Admins one at a time, not by upload.');
         payload = { employeeId: u.str(v[0], 'Employee ID'), name: u.str(v[1], 'Employee name'), email: mail, plantIds: plantIds(v[3]), department: v[4], designation: v[5], roles, reportingManager: v[7], active: yes(v[8]) };
         if (!roles.length) throw u.bad('Role is required.');
         roles.forEach((r) => u.oneOf(r, Object.values(ROLES), 'Role'));

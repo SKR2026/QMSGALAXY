@@ -81,8 +81,16 @@ export async function auditView(el, reload) {
 
 export async function emailsView(el) {
   const log = await api('notifications.list');
-  el.innerHTML = String(html`<div class="card"><h2>Email notification log</h2><p class="note">The latest 100 emails, newest first.</p>${table(['When', 'To', 'Subject', 'Status', 'Error'],
+  el.innerHTML = String(html`${has('developer') ? html`<div class="card"><h2>Developer notification</h2>
+    <label class="switch"><input type="checkbox" role="switch" id="devMail" ${state.system.developerApprovalMail ? 'checked' : ''}><span></span>Also email the Developer when a Checker approves an entry</label>
+    <p class="note">Only you can see this switch. If there is no other active Super Admin, you get these emails even when it is off.</p></div>` : ''}<div class="card"><h2>Email notification log</h2><p class="note">The latest 100 emails, newest first.</p>${table(['When', 'To', 'Subject', 'Status', 'Error'],
     log.slice(0, 100).map((n) => [new Date(n.createdAt).toLocaleString('en-IN'), n.to, n.subject, n.status, n.error]), 'No emails sent yet.')}</div>`);
+  const toggle = $('#devMail', el);
+  if (toggle) toggle.onchange = async () => {
+    const on = toggle.checked;
+    if (await run(toggle, () => api('developer.mail', { on }), `Developer email switched ${on ? 'on' : 'off'}.`)) state.system.developerApprovalMail = on;
+    else toggle.checked = !on;
+  };
 }
 
 export async function settingsView(el, reload) {

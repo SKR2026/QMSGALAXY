@@ -39,14 +39,15 @@ export async function plantsView(el, reload) {
 
 export async function usersView(el, reload) {
   const users = (await api('users.list')).filter((u) => u.roles.includes('superadmin') || !!u.isDemo === state.demo);
-  const developer = users.find((u) => u.roles.includes('developer'));
+  // Others are not told who the Developer is: the server marks that account only as "locked".
+  const developer = users.find((u) => u.locked || u.roles.includes('developer'));
   // Developer is offered only while there is no such account, or on that account itself.
-  const roleList = (u) => Object.entries(ROLE_LABEL).filter(([r]) => (r === 'developer' ? has('superadmin') && (!developer || developer.id === u.id) : has('superadmin') || ['maker', 'checker'].includes(r)));
-  const locked = (u) => u.roles.includes('developer') && !has('developer');
+  const roleList = (u) => Object.entries(ROLE_LABEL).filter(([r]) => (r === 'developer' ? has('superadmin') && (!developer || (has('developer') && developer.id === u.id)) : has('superadmin') || ['maker', 'checker'].includes(r)));
+  const locked = (u) => u.locked || (u.roles.includes('developer') && !has('developer'));
   el.innerHTML = String(html`<div class="actions" style="margin:0 0 12px"><button class="btn" data-edit="">Add user</button>${has('superadmin') ? html`<button type="button" class="btn alt" id="transfer">Transfer KPIs by user ID</button>` : ''}</div><div class="card">${has('superadmin') ? html`<div class="actions" style="margin:0 0 10px"><label class="checks"><span><input type="checkbox" id="pickAll">Select all</span></label>
       <button type="button" class="btn danger sm" id="deleteSelected" disabled>Delete selected</button></div>` : ''}${table([...(has('superadmin') ? [''] : []), 'Employee ID', 'Name', 'Email', 'Roles', 'Plants', 'Status', ''],
-    users.map((u) => [...(has('superadmin') ? [u.id === state.user.id || u.roles.includes('developer') ? '' : html`<input type="checkbox" data-pick="${u.id}" aria-label="Select ${u.name}">`] : []), u.employeeId, u.name, u.email, u.roles.map((r) => ROLE_LABEL[r]).join(', '), u.plantIds.map(plantName).join(', '), yesNo(u.active),
-      locked(u) ? html`<span class="note">Protected</span>` : has('superadmin') || u.roles.every((r) => ['maker', 'checker'].includes(r))
+    users.map((u) => [...(has('superadmin') ? [u.id === state.user.id || u.locked || u.roles.includes('developer') ? '' : html`<input type="checkbox" data-pick="${u.id}" aria-label="Select ${u.name}">`] : []), u.employeeId, u.name, u.email, u.roles.map((r) => ROLE_LABEL[r]).join(', '), u.plantIds.map(plantName).join(', '), yesNo(u.active),
+      locked(u) ? '' : has('superadmin') || u.roles.every((r) => ['maker', 'checker'].includes(r))
         ? html`<button class="btn alt sm" data-edit="${u.id}">Edit</button> <button class="btn alt sm" data-reset="${u.id}">Reset password</button> ${has('superadmin') && u.id !== state.user.id && !u.roles.includes('developer') ? html`<button class="btn danger sm" data-delete="${u.id}">Delete</button>` : ''}` : '']))}</div>`);
   if (has('superadmin')) {
     bindBulkDelete(el, 'users.delete', 'user(s)', reload);

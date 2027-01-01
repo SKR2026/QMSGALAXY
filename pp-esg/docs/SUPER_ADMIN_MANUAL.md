@@ -37,7 +37,6 @@ Only the Super Admin can add, change or delete them (**Conversion Factors**). En
 - For a new year, add a new factor with its starting month. Do not overwrite the old one.
 - Do not give a factor to two KPIs that record the same energy (for example *Electricity consumption* and *Electricity purchased*), or it is counted twice.
 - **KPI Assignment**: choose plant, KPIs, Maker, Checker, a frequency (monthly, quarterly, half-yearly or yearly), a start month and the due day. New periods then open by themselves until you press **Stop**.
-- **Developer account**: one account with every Super Admin function. Create it in **User Management** (tick **Developer**). After that the Super Admin cannot edit, deactivate, reset or delete it. Its actions appear in the Audit Trail like anyone else's.
 - **Excel / PDF**: the buttons at the top export the lists on the open screen (all pages, current filters). Charts are not included. **Reports** and **BRSR Report** keep their own buttons.
 - **KPI search**: *All Submissions* or *ESG KPI Master* → type a code or name.
 - **Entering for a Maker**: **Data Entry** lists every open entry (filter by plant, Maker, KPI). **Bulk Upload → KPI data** does the same by Excel. It is marked as entered by you, goes to the Checker, and you can then approve it. Approved entries must be unlocked first.

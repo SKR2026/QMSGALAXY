@@ -258,7 +258,9 @@ async function auditTrail(ctx, f = {}) {
   if (f.userId) where.userId = f.userId;
   if (f.recordId) where.recordId = f.recordId;
   const newest = await ctx.store.query(COL.audit, where, { orderBy: 'id', limit: 500 });
-  return { total: newest.length, rows: newest };
+  if (c.has(ctx.user, ROLES.DEV)) return { total: newest.length, rows: newest };
+  const rows = newest.filter((r) => r.action !== 'DEVELOPER_SETTING').map(c.hideDeveloper);
+  return { total: rows.length, rows };
 }
 
 async function notificationLog(ctx) {

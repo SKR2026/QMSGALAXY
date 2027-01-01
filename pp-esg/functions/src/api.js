@@ -36,7 +36,7 @@ async function bootstrap(ctx) {
     const mine = new Set((await Promise.all(own)).flat().filter((s) => c.canSee(ctx.user, s)).map((s) => s.kpiId));
     visible = kpis.filter((k) => mine.has(k.id));
   }
-  return { user: ctx.user, company, system, units: m.unitList(system.units, kpis), plants, kpis: visible, periods, demoExists, statusLabels: STATUS_LABEL, categories: CATEGORIES };
+  return { user: ctx.user, company, system: c.has(ctx.user, ROLES.DEV) ? system : c.hideDeveloper(system), units: m.unitList(system.units, kpis), plants, kpis: visible, periods, demoExists, statusLabels: STATUS_LABEL, categories: CATEGORIES };
 }
 async function sessionStart(ctx) {
   await c.audit(ctx, 'LOGIN', { recordId: ctx.user.id });
@@ -55,7 +55,7 @@ const ROUTES = {
   'factors.list': [ANY, fac.listFactors], 'factors.save': [[SUPER], fac.saveFactor], 'factors.delete': [[SUPER], fac.deleteFactor],
   'brsr.get': [[SUPER, MGMT, PLANT], brsr.build], 'brsr.export': [[SUPER, MGMT, PLANT], brsr.exportBrsr], 'brsr.save': [[SUPER], brsr.save],
   'inbox.list': [ANY, inbox.list], 'inbox.read': [ANY, inbox.read],
-  'periods.save': [[SUPER], m.savePeriod], 'company.save': [[SUPER], m.saveCompany], 'system.save': [[SUPER], m.saveSystem],
+  'periods.save': [[SUPER], m.savePeriod], 'company.save': [[SUPER], m.saveCompany], 'system.save': [[SUPER], m.saveSystem], 'developer.mail': [[ROLES.DEV], m.saveDeveloperMail],
   'assignments.create': [[SUPER], a.createAssignments], 'assignments.update': [[SUPER], a.updateAssignment],
   'assignments.transfer': [[SUPER], a.transferUser], 'assignments.delete': [[SUPER], a.deleteAssignment],
   'entry.save': [[MAKER, SUPER], w.saveEntry], 'entry.submit': [[MAKER, SUPER], w.submit],

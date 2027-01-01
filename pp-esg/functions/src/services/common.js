@@ -57,6 +57,14 @@ async function systemSettings(ctx) {
   };
 }
 
+// The Developer role is known only to the Developer: everyone else sees an ordinary Super Admin.
+function hideDeveloper(value) {
+  if (Array.isArray(value)) return value.filter((x) => x !== ROLES.DEV).map(hideDeveloper);
+  if (!value || Object.getPrototypeOf(value) !== Object.prototype) return value;
+  return Object.fromEntries(Object.entries(value).filter(([k]) => k !== 'developerApprovalMail').map(([k, v]) => [k,
+    k === 'role' && typeof v === 'string' ? v.split(',').filter((r) => r !== ROLES.DEV).join(',') : hideDeveloper(v)]));
+}
+
 const byId = (rows) => new Map(rows.map((r) => [r.id, r]));
 
-module.exports = { audit, auditTx, has, isSuper, visiblePlants, canSee, restricted, requireRole, companySettings, systemSettings, byId };
+module.exports = { audit, auditTx, has, isSuper, visiblePlants, canSee, restricted, requireRole, companySettings, systemSettings, byId, hideDeveloper };

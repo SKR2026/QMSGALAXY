@@ -88,11 +88,13 @@ async function parties(ctx, s) {
   // Approval mail goes to the Super Admins who run the system; the Developer gets it only if there is no one else.
   const supers = users.filter((x) => x.active && x.roles.includes(ROLES.SUPER));
   const running = supers.filter((x) => !x.roles.includes(ROLES.DEV));
-  return { plant, kpi, maker, checker, admins: running.length ? running : supers };
+  return { plant, kpi, maker, checker, supers, admins: running.length ? running : supers };
 }
 async function mail(ctx, s, to, subject, intro, action, remarks) {
   const p = await parties(ctx, s);
-  const targets = to === 'admins' ? p.admins : [p[to]];
+  // The Developer can switch on a copy of the "Checker has approved" mail.
+  const targets = to === 'approvers' ? ((await c.systemSettings(ctx)).developerApprovalMail ? p.supers : p.admins)
+    : to === 'admins' ? p.admins : [p[to]];
   for (const user of targets) {
     await notify(ctx, { eventKey: `wf:${s.id}:${s.rev}:${subject}`, recordId: s.id, user, demo: s.isDemo, subject: `${subject}: ${p.kpi.code} ${s.periodLabel}`, intro, action,
       rows: [...submissionRows(s, p.plant, p.kpi), ['Remarks', remarks]],
@@ -177,7 +179,7 @@ async function checkerDecision(ctx, d) {
   });
   if (approve) {
     await mail(ctx, s, 'maker', 'Checker approved', 'Your submission has been verified and sent to the Super Admin.', 'None. Await final approval.', remarks);
-    await mail(ctx, s, 'admins', 'Awaiting final approval', 'A Checker-approved submission awaits your final approval.', 'Review and approve or return it.', remarks);
+    await mail(ctx, s, 'approvers', 'Awaiting final approval', 'A Checker-approved submission awaits your final approval.', 'Review and approve or return it.', remarks);
   } else {
     await mail(ctx, s, 'maker', 'Returned by Checker', 'Your submission has been returned for correction.', 'Correct the data and submit again.', remarks);
   }

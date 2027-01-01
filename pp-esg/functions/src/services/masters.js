@@ -53,7 +53,7 @@ function cleanUser(d) {
 
 // Plant Admins may only manage Maker/Checker accounts inside their own plants.
 function checkUserScope(actor, target, current = target) {
-  if (current.roles.includes(ROLES.DEV) && !c.has(actor, ROLES.DEV)) throw u.denied('Only the Developer can change the Developer account.');
+  if (current.roles.includes(ROLES.DEV) && !c.has(actor, ROLES.DEV)) throw u.denied('This account is protected. Only its owner can change it.');
   if (c.isSuper(actor)) return;
   if (!c.has(actor, ROLES.PLANT)) throw u.denied();
   if (target.roles.some((r) => !PLANT_ADMIN_MAY_GRANT.includes(r))) throw u.denied('Plant Admins can manage only Maker and Checker accounts.');
@@ -95,7 +95,10 @@ async function saveUser(ctx, d) {
     // One account only. While there is none, a Super Admin may create it; afterwards only the Developer holds it.
     if (!c.isSuper(ctx.user)) throw u.denied();
     if (user.isDemo) throw u.bad('A demo account cannot be the Developer.');
-    if (all.some((x) => x.id !== d.id && x.roles.includes(ROLES.DEV))) throw u.bad('There is already a Developer account.');
+    if (all.some((x) => x.id !== d.id && x.roles.includes(ROLES.DEV))) {
+      if (!c.has(ctx.user, ROLES.DEV)) throw u.denied();
+      throw u.bad('There is already a Developer account.');
+    }
   }
   if (existing?.roles.includes(ROLES.DEV) && (!user.active || !user.roles.includes(ROLES.DEV))) throw u.bad('The Developer account cannot be deactivated or lose the Developer role.');
   if (existing && existing.roles.includes(ROLES.SUPER) && (!user.active || !user.roles.includes(ROLES.SUPER))) {
@@ -130,7 +133,9 @@ async function listUsers(ctx) {
   c.requireRole(ctx, ROLES.SUPER, ROLES.PLANT);
   const all = await ctx.store.query(COL.users);
   const mine = c.isSuper(ctx.user) ? all : all.filter((x) => x.plantIds.some((p) => ctx.user.plantIds.includes(p)) && !x.roles.includes(ROLES.SUPER));
-  return mine.sort((a, b) => a.name.localeCompare(b.name));
+  const shown = c.has(ctx.user, ROLES.DEV) ? mine
+    : mine.map((x) => (x.roles.includes(ROLES.DEV) ? { ...c.hideDeveloper(x), locked: true } : x));
+  return shown.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 async function adminPasswordReset(ctx, { id }) {
@@ -306,6 +311,7 @@ async function saveSystem(ctx, d) {
   const int = (v, l, min, max) => { const n = u.num(v, l); if (!Number.isInteger(n) || n < min || n > max) throw u.bad(`${l} must be between ${min} and ${max}.`); return n; };
   const next = {
     ...(prev.units ? { units: prev.units } : {}),
+    ...(prev.developerApprovalMail ? { developerApprovalMail: true } : {}),
     reminderDaysBefore: int(d.reminderDaysBefore, 'Reminder days before due date', 0, 30),
     overdueEveryDays: int(d.overdueEveryDays, 'Overdue reminder interval', 1, 30),
     maxFileMB: int(d.maxFileMB, 'Maximum file size (MB)', 1, 5),
@@ -315,4 +321,12 @@ async function saveSystem(ctx, d) {
   return { ok: true };
 }
 
-module.exports = { savePlant, listPlants, saveUser, listUsers, adminPasswordReset, forgotPassword, saveKpi, listKpis, cleanKpi, savePeriod, listPeriods, saveCompany, saveSystem, unitList, currentUnits, pickUnit, saveUnits, saveKpiFromForm };
+async function saveDeveloperMail(ctx, d) {
+  c.requireRole(ctx, ROLES.DEV);
+  const on = d.on === true;
+  await ctx.store.set(COL.system, 'main', { ...((await ctx.store.get(COL.system, 'main')) || {}), developerApprovalMail: on });
+  await c.audit(ctx, 'DEVELOPER_SETTING', { next: { developerApprovalMail: on } });
+  return { on };
+}
+
+module.exports = { saveDeveloperMail, savePlant, listPlants, saveUser, listUsers, adminPasswordReset, forgotPassword, saveKpi, listKpis, cleanKpi, savePeriod, listPeriods, saveCompany, saveSystem, unitList, currentUnits, pickUnit, saveUnits, saveKpiFromForm };

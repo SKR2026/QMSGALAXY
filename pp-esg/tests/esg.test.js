@@ -404,10 +404,10 @@ test('the Developer has Super Admin functions and the Super Admin cannot touch t
   const person = { employeeId: 'DEV', name: 'Dev', email: 'dev@co.com', roles: ['developer'] };
   const dev = (await w.sa('users.save', person)).id;
   assert.deepEqual((await w.deps.store.get('users', dev)).roles, ['superadmin', 'developer']);
-  await rejects(w.sa('users.save', { ...person, employeeId: 'D2', email: 'd2@co.com' }), /already/);
-  await rejects(w.sa('users.save', { ...person, id: dev, roles: ['maker'], plantIds: [w.P1] }), /Developer/);
-  await rejects(w.sa('users.save', { ...person, id: dev, roles: ['superadmin'], active: false }), /Developer/);
-  await rejects(w.sa('users.reset', { id: dev }), /Developer/);
+  await rejects(w.sa('users.save', { ...person, employeeId: 'D2', email: 'd2@co.com' }), /permission/i);
+  await rejects(w.sa('users.save', { ...person, id: dev, roles: ['maker'], plantIds: [w.P1] }), /protected/);
+  await rejects(w.sa('users.save', { ...person, id: dev, roles: ['superadmin'], active: false }), /protected/);
+  await rejects(w.sa('users.reset', { id: dev }), /protected/);
   assert.equal((await w.sa('users.delete', { ids: [dev], confirm: 'DELETE' })).deleted, 0);
   // the Developer can do what a Super Admin does, and manage the Super Admin
   assert.ok(await w.call(dev, 'audit.list', {}));
@@ -504,4 +504,23 @@ test('a bulk upload can be taken in batches, with one history record', async () 
   assert.equal(history.length, 1);
   assert.equal(history[0].rows, 5);
   assert.equal(history[0].imported, 5);
+});
+
+test('only the Developer can see the Developer role and switch its approval mail', async () => {
+  const w = await world();
+  const person = { employeeId: 'DEVX', name: 'Sushil', email: 'sushil@co.com', roles: ['developer'] };
+  const dev = (await w.sa('users.save', person)).id;
+  const asDev = (action, data) => w.call(dev, action, data);
+  const other = (await w.sa('users.list')).find((x) => x.id === dev);
+  assert.deepEqual([other.roles, other.locked], [['superadmin'], true]);
+  assert.deepEqual((await asDev('users.list')).find((x) => x.id === dev).roles, ['superadmin', 'developer']);
+  await assert.rejects(w.sa('users.save', { ...person, id: dev, name: 'X' }), /protected/);
+  await assert.rejects(w.sa('developer.mail', { on: true }));
+  await asDev('developer.mail', { on: true });
+  await asDev('session.start');
+  assert.equal((await asDev('bootstrap')).system.developerApprovalMail, true);
+  assert.ok(!('developerApprovalMail' in (await w.sa('bootstrap')).system));
+  assert.ok(!/developer/i.test(JSON.stringify((await w.sa('audit.list')).rows)));
+  await w.sa('system.save', { reminderDaysBefore: 3, overdueEveryDays: 3, maxFileMB: 5 });
+  assert.equal((await asDev('bootstrap')).system.developerApprovalMail, true);
 });
