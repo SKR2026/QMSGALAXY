@@ -8,6 +8,7 @@ const { handle } = require('./src/api');
 const { daily } = require('./src/services/admin');
 const { sendDigests } = require('./src/services/notify');
 const { runSchedules } = require('./src/services/schedules');
+const { autoImport } = require('./src/services/vems');
 const fb = require('./src/adapters/firebase');
 
 initializeApp();
@@ -21,7 +22,7 @@ const REGION = 'asia-south1';
 
 let cached;
 function deps() {
-  cached ||= { store: fb.firestoreStore(), files: fb.storageFiles() };
+  cached ||= { store: fb.firestoreStore(), files: fb.storageFiles(), vems: fb.vemsReader };
   const appUrl = APP_URL.value();
   return {
     ...cached,
@@ -48,6 +49,8 @@ exports.dailyReminders = onSchedule({ schedule: '0 8 * * *', timeZone: 'Asia/Kol
   async () => {
     // New periods are opened first, so that today's reminders include them.
     logger.info('schedules', { opened: await runSchedules({ ...deps(), user: null }) });
+    // A VEMS problem must not stop the reminders.
+    try { logger.info('vems', await autoImport({ ...deps(), user: null })); } catch (e) { logger.error('vems import failed', { error: e.message }); }
     logger.info('reminders', await daily({ ...deps(), user: null }));
   });
 

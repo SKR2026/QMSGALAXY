@@ -14,6 +14,7 @@ const adm = require('./services/admin');
 const mailer = require('./services/notify');
 const sch = require('./services/schedules');
 const del = require('./services/deletions');
+const vems = require('./services/vems');
 const fac = require('./services/factors');
 const brsr = require('./services/brsr');
 const inbox = require('./services/inbox');
@@ -52,6 +53,7 @@ const ROUTES = {
   'schedules.create': [[SUPER], sch.createSchedules], 'schedules.list': [[SUPER], sch.listSchedules], 'schedules.stop': [[SUPER], sch.stopSchedule],
   'mail.pending': [[SUPER, ROLES.MAKER, ROLES.CHECKER], mailer.myPending], 'mail.send': [[SUPER, ROLES.MAKER, ROLES.CHECKER], mailer.sendMine],
   'kpis.save': [[SUPER], m.saveKpiFromForm], 'units.save': [[SUPER], m.saveUnits], 'kpis.library': [[SUPER], adm.loadLibrary],
+  'vems.status': [[SUPER], vems.status], 'vems.save': [[SUPER], vems.save], 'vems.import': [[SUPER], vems.importMonth],
   'factors.list': [ANY, fac.listFactors], 'factors.save': [[SUPER], fac.saveFactor], 'factors.delete': [[SUPER], fac.deleteFactor],
   'brsr.get': [[SUPER, MGMT, PLANT], brsr.build], 'brsr.export': [[SUPER, MGMT, PLANT], brsr.exportBrsr], 'brsr.save': [[SUPER], brsr.save],
   'inbox.list': [ANY, inbox.list], 'inbox.read': [ANY, inbox.read],

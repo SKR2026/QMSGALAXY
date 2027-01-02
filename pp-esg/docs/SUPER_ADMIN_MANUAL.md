@@ -102,3 +102,10 @@ A material bought from a supplier has an average **Scope 3** factor in Conversio
 - **Supplier's own factor**: enter the weight, the supplier's factor, the supplier name and document, and (if the supplier supplied only part) the quantity from that supplier.
 
 The supplier's factor replaces the average for that quantity; the rest uses the average, so nothing is counted twice. One entry holds one supplier factor: for several suppliers, enter their weighted average and combined quantity. Attach the supplier's declaration as the supporting document. Own fuel and electricity (Scope 1 and 2) always use the factors set by the Super Admin.
+
+## Vehicle fuel from VEMS
+1. Create KPIs for vehicle Diesel, Petrol (L or KL) and CNG (kg or MT), add their Scope 1 factors and assign them monthly.
+2. **Bulk Upload → VEMS link settings**: choose the KPIs, match the plants, choose which vehicles count, save.
+3. Choose a month that has ended, press **Preview**, then **Import as drafts**. The Maker reviews and submits as usual.
+
+A figure typed by a person, and a submitted or approved entry, are never replaced. With automatic filling on, last month's untouched drafts are refreshed every morning.

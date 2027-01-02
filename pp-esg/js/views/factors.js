@@ -15,7 +15,7 @@ const TIMES = { 'l>kl': 1000, 'kl>l': 0.001, 'kg>mt': 1000, 'mt>kg': 0.001 };
 const times = (from, to) => (from.toLowerCase() === to.toLowerCase() ? 1 : TIMES[`${from}>${to}`.toLowerCase()]);
 const scaled = (v, n) => (v === null ? null : Number((v * n).toPrecision(10)));
 const NEW = 'new';
-const CATEGORY_OF = (code) => (/^(ENG|GRID)-/.test(code) ? 'Energy' : /^(WM)-/.test(code) ? 'Water and waste' : 'Emissions');
+const CATEGORY_OF = (code) => (/^(ENG|GRID)-/.test(code) ? 'Energy' : /^WM-/.test(code) ? 'Water and waste' : 'Emissions');
 
 // One row per source. The Super Admin ticks rows, and each is saved on an existing KPI or on a new one.
 function defaultsDrawer(defaults, kpis, factors, reload) {

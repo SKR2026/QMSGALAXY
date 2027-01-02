@@ -5,6 +5,7 @@ const { getStorage } = require('firebase-admin/storage');
 const { getAuth } = require('firebase-admin/auth');
 const nodemailer = require('nodemailer');
 const crypto = require('crypto');
+const { initializeApp, getApps } = require('firebase-admin/app');
 
 function firestoreStore() {
   const db = getFirestore();
@@ -66,4 +67,16 @@ function gmailMailer(user, pass) {
   };
 }
 
-module.exports = { firestoreStore, storageFiles, firebaseAuth, gmailMailer };
+// Read-only view of the VEMS project. Access is granted once with IAM (see docs/DEPLOYMENT.md).
+function vemsReader(projectId) {
+  const name = `vems-${projectId}`;
+  const db = getFirestore(getApps().find((a) => a.name === name) || initializeApp({ projectId }, name));
+  const list = async (query) => (await query.get()).docs.map((d) => ({ ...d.data(), id: d.id }));
+  return {
+    plants: () => list(db.collection('vems_plants')),
+    vehicles: () => list(db.collection('vems_vehicles')),
+    expenses: (from, to) => list(db.collection('vems_expenses').where('date', '>=', from).where('date', '<=', to)),
+  };
+}
+
+module.exports = { vemsReader, firestoreStore, storageFiles, firebaseAuth, gmailMailer };

@@ -112,3 +112,13 @@ The security headers in `firebase.json` do not apply on your own host (`index.ht
 In CLMS: Applications → Register, Unique Application ID `esg-management`, URL `https://www.qmsgalaxy.com`,
 policy Read-only or Full lock, then set Migration stage to Live. The connection is `public/js/clms.js`.
 Enforcement is in the browser only; if CLMS cannot be reached and nothing is cached, the app keeps working.
+
+## VEMS fuel import (one-time access)
+ESG reads vehicle fuel from the VEMS project (`skr-mom`). Run once in Cloud Shell, as an Owner of `skr-mom`:
+
+```
+SA="$(gcloud projects describe skr-esg --format='value(projectNumber)')-compute@developer.gserviceaccount.com"
+gcloud projects add-iam-policy-binding skr-mom --member="serviceAccount:$SA" --role=roles/datastore.viewer
+```
+
+This lets the ESG server read (not change) the whole Firestore database of `skr-mom`. The ESG code reads only `vems_plants`, `vems_vehicles` and `vems_expenses`. To withdraw it, run the second command with `remove-iam-policy-binding`.

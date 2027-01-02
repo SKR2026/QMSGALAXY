@@ -1,5 +1,6 @@
 // Bulk upload, reports, audit trail and settings.
 import { api, signOut } from '../backend.js';
+import { vemsCard } from './vems.js';
 import { html, state, $, has, run, table, formData, input, select, download, readBase64, toast, withProgress, liveOrDemo, yearOptions, monthOptions, fiscalYear } from '../ui.js';
 
 // Kept in memory only, so it can be shown once after the demo data is added.
@@ -21,6 +22,7 @@ export async function bulkView(el, reload) {
     </form>${has('superadmin') ? html`<p class="note">Upload in this order: Plants → Users → KPI master → Assignments or Past data. Past data is for periods already ended: it is saved as finally approved without Maker/Checker review, and replaces an existing figure for the same plant, KPI and period. Up to 500 rows a file.</p><p class="note">KPI data: choose a plant or Maker, download the template, fill the values and upload. Rows left blank are skipped. The figures go to the Checker when you tick Submit.</p>` : ''}<div class="actions"><button class="btn alt" id="tpl">Download template</button><button class="btn" id="preview">Check and preview</button></div><div id="result"></div></div>
     <div class="card"><h2>Import history</h2>${table(['When', 'Who', 'Type', 'File', 'Imported', 'Problems'], history.map((h) => [new Date(h.timestamp).toLocaleString('en-IN'), h.userName, IMPORTS[h.type], h.fileName, `${h.imported} of ${h.rows}`, h.failures.map((f) => `Row ${f.row}: ${f.message}`).join(' ')]))}</div>`);
   const form = $('form', el), result = $('#result', el);
+  if (has('superadmin') && !state.demo) vemsCard(el);
   form.onchange = () => { result.innerHTML = ''; };
   $('#tpl', el).onclick = (e) => run(e.target, async () => download(await api('import.template', { type: form.elements.type.value, plantId: form.elements.plantId?.value, makerId: form.elements.makerId?.value, demo: state.demo })));
   $('#preview', el).onclick = (e) => run(e.target, async () => {

@@ -303,3 +303,41 @@ test("a supplier's factor is refused for own fuel, and clearing it returns to th
   await w.sa('entry.save', { id, value: 10, supplierFactor: '', supplierQty: '', supplierRef: '' });
   assert.equal((await w.deps.store.get('esg_submissions', id)).supplierFactor, null);
 });
+
+test('VEMS fuel fills open monthly entries as drafts and never replaces typed or approved figures', async () => {
+  const w = await world();
+  const expenses = [
+    { vehicleId: 'v1', plantId: 'A', category: 'Diesel', fuelQty: 400, date: '2026-11-03' },
+    { vehicleId: 'v1', plantId: 'A', category: 'Fuel', fuelQty: 600, date: '2026-11-20' },
+    { vehicleId: 'v2', plantId: 'A', category: 'Diesel', fuelQty: 999, date: '2026-11-08' }, // employee owned
+    { vehicleId: 'v1', plantId: 'Z', category: 'Diesel', fuelQty: 5, date: '2026-11-08' },
+    { vehicleId: 'v1', plantId: 'A', category: 'Maintenance', date: '2026-11-08' },
+  ];
+  w.deps.vems = () => ({
+    plants: async () => [{ id: 'A', name: 'Yamuna Nagar' }],
+    vehicles: async () => [{ id: 'v1', fuel: 'Diesel', ownerType: 'Company Owned' }, { id: 'v2', fuel: 'Diesel', ownerType: 'Employee Owned' }],
+    expenses: async () => expenses,
+  });
+  const kpi = (await w.sa('kpis.save', { code: 'VEH-DSL', name: 'Vehicle diesel', category: 'E', unit: 'KL', direction: 'lower', frequency: 'monthly' })).id;
+  await w.sa('assignments.create', { items: [{ plantId: w.P1, kpiId: kpi, makerId: w.maker, checkerId: w.checker, periodKey: '2026-11', dueDate: '2026-12-10' }] });
+  await w.sa('vems.save', { projectId: 'skr-mom', plants: { A: w.P1 }, kpis: { Diesel: kpi }, owners: ['Company Owned', 'Leased'] });
+  const entry = async () => (await w.deps.store.query('esg_submissions', { kpiId: kpi }))[0];
+
+  const preview = await w.sa('vems.import', { month: '2026-11', dryRun: true });
+  assert.deepEqual([preview.rows[0].value, preview.written, (await entry()).value], [1, 0, null]);
+  assert.equal(preview.left.length, 2);
+  assert.equal((await w.sa('vems.import', { month: '2026-11' })).written, 1);
+  assert.deepEqual([(await entry()).value, (await entry()).status], [1, 'DRAFT']);
+
+  expenses.push({ vehicleId: 'v1', plantId: 'A', category: 'Diesel', fuelQty: 500, date: '2026-11-29' });
+  await w.sa('vems.import', { month: '2026-11' }); // an untouched draft follows VEMS
+  assert.equal((await entry()).value, 1.5);
+
+  await w.sa('entry.save', { id: (await entry()).id, value: 9 });
+  assert.match((await w.sa('vems.import', { month: '2026-11' })).rows[0].result, /Typed figure 9 kept/);
+  await w.sa('entry.approve', { id: (await entry()).id });
+  assert.match((await w.sa('vems.import', { month: '2026-11' })).rows[0].result, /not changed/);
+  assert.equal((await entry()).value, 9);
+  await rejects(w.sa('vems.import', { month: '2026-12' }), /has ended/);
+  await rejects(w.call(w.maker, 'vems.import', { month: '2026-11' }), /permission|allowed|not/i);
+});
