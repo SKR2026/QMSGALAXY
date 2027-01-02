@@ -140,6 +140,7 @@ try:
         other = dict(cfg, **page.evaluate("fetch('/__test/admin', {method:'POST', body: JSON.stringify({action:'rotateKey', data:{applicationId:'kpi-portal', kind:'public'}})}).then(r => r.json()).then(r => ({publicKey: r.result.value}))"))
         branded("<form><input type=email><input type=password><button>Sign in</button></form>")
         check(page.locator("form > [data-clms-powered]").count() == 1, "branding appears in a login window")
+        check(page.locator("form > [data-clms-powered] a[href='https://qmsgalaxy.com'][target=_blank]").count() == 1, "branding links to the website")
         page.evaluate("document.body.innerHTML = \"<aside style='width:200px;height:100vh'>Menu</aside><main>x</main>\"")
         page.wait_for_timeout(200)
         check(page.locator("aside > [data-clms-powered]").count() == 1, "branding follows the app to its sidebar")

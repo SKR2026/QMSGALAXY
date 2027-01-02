@@ -2,6 +2,8 @@
 const LOGO = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/;
 export const validLogo = (s) => (typeof s === 'string' && LOGO.test(s) ? s : '');
 
+const SITE = 'https://qmsgalaxy.com'; // opened when the logo is clicked
+
 const el = (tag, css, text) => {
   const e = document.createElement(tag);
   e.style.cssText = css;
@@ -20,7 +22,13 @@ function fill(box, logo) {
     mark.onerror = () => mark.replaceWith(wordmark()); // e.g. the app's CSP blocks data: images
     mark.src = logo;
   }
-  box.replaceChildren(el('span', 'font:500 10px/14px system-ui,sans-serif;letter-spacing:1.2px;text-transform:uppercase;opacity:.65', 'Powered by'), mark);
+  // Inline styles stop the host app's link styles (padding, colour, underline) from applying.
+  const link = el('a', 'display:block;width:auto;margin:0;padding:0;background:none;border:0;color:inherit;text-decoration:none;cursor:pointer');
+  link.href = link.title = SITE;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.append(mark);
+  box.replaceChildren(el('span', 'font:500 10px/14px system-ui,sans-serif;letter-spacing:1.2px;text-transform:uppercase;opacity:.65', 'Powered by'), link);
 }
 
 // Text colour is inherited, so it reads on both light login cards and dark sidebars.
