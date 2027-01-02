@@ -866,6 +866,7 @@ body:has(#vAdmShell:not(.h)) :is(button,input,select,textarea){font-family:inher
       <div><div style="font-size:15px;font-weight:700" id="vPgTtl">Dashboard</div><div style="font-size:11px;color:var(--tx3)" id="vPgSub">Overview</div></div>
       </div>
       <div style="display:flex;gap:7px;align-items:center">
+        <span class="clmsStatus" style="display:none;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap"></span>
         <div id="vLicBadge" onclick="goPage('settings')" title="Licence validity" style="cursor:pointer;display:flex;align-items:center;gap:5px;padding:3px 11px;border-radius:7px;border:1px solid var(--bd);background:var(--bg2);font-size:11px;font-weight:600;line-height:1.4;user-select:none;white-space:nowrap"></div>
         <!-- BELL NOTIFICATION -->
         <div class="nbell" id="vBell" onclick="toggleNotifPanel()" title="Notifications">
@@ -898,7 +899,8 @@ body:has(#vAdmShell:not(.h)) :is(button,input,select,textarea){font-family:inher
   <div id="vMobHamburger" onclick="mobDrawerOpen()">☰</div>
   <div id="vMobPageTitle">Dashboard</div>
   <div id="vMobHeaderRight">
-    <div id="vLicBadgeMob" onclick="goPage('settings')" title="Licence validity" style="cursor:pointer;display:flex;align-items:center;gap:4px;padding:2px 8px;border-radius:6px;border:1px solid var(--bd);background:var(--bg3);font-size:10px;font-weight:600;white-space:nowrap;user-select:none"></div>
+    <span class="clmsStatus" style="display:none;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap"></span>
+        <div id="vLicBadgeMob" onclick="goPage('settings')" title="Licence validity" style="cursor:pointer;display:flex;align-items:center;gap:4px;padding:2px 8px;border-radius:6px;border:1px solid var(--bd);background:var(--bg3);font-size:10px;font-weight:600;white-space:nowrap;user-select:none"></div>
     <div class="nbell" id="vBellMob" onclick="toggleNotifPanel()" title="Notifications" style="width:32px;height:32px">
       <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10 2a6 6 0 00-6 6v3l-1.5 2.5h15L16 11V8a6 6 0 00-6-6z"/><path d="M8 16a2 2 0 004 0"/></svg>
       <div class="nbadge h" id="vBellBadgeMob">0</div>
@@ -12380,5 +12382,100 @@ function epBioRemove() {
     </div>
   </div>
 </div>
+<!-- ═══ CLMS (Centralized Licensing Management System) ═══ -->
+<script>
+(function () {
+  // Change these only if your CLMS address or Application ID differ.
+  const CLMS_URL = 'https://skr-clms.web.app';
+  const CLMS_APP_ID = 'exampro';
+  const CACHE = 'clms:config:' + CLMS_APP_ID;
+  const BLOCKED_MSG = 'The license is not active. Changes cannot be saved and emails cannot be sent.';
+
+  // Candidate exam links and the result portal are not license-checked (same rule as boot()).
+  const params = new URLSearchParams(location.search);
+  if (params.get('exam') || params.get('results') === '1' || params.get('results') === 'true') return;
+
+  const blocked = () => ['read_only', 'restricted', 'full_lock'].includes(document.documentElement.dataset.clmsMode);
+  let warned = 0;
+  function refuse() {
+    if (Date.now() - warned > 3000) { warned = Date.now(); toast(BLOCKED_MSG, 'er'); }
+    return Promise.reject(new Error(BLOCKED_MSG));
+  }
+
+  // Refuse database writes, new admin logins and emails while the license is not active.
+  function guard(target, name) {
+    const original = target && target[name];
+    if (typeof original !== 'function') return;
+    target[name] = function () { return blocked() ? refuse() : original.apply(this, arguments); };
+  }
+  const fs = firebase.firestore;
+  ['set', 'update', 'delete'].forEach(n => guard(fs.DocumentReference.prototype, n));
+  guard(fs.CollectionReference.prototype, 'add');
+  guard(fs.WriteBatch.prototype, 'commit');
+  guard(fs.Firestore.prototype, 'runTransaction');
+
+  const realFetch = window.fetch;
+  window.fetch = function (url) {
+    return blocked() && String(url).includes('accounts:signUp') ? refuse() : realFetch.apply(this, arguments);
+  };
+  const sendMail = window._m365SendMail;
+  window._m365SendMail = function (subject, body, to, onOk, onErr) {
+    if (blocked()) { refuse().catch(() => {}); if (onErr) onErr(BLOCKED_MSG); return; }
+    return sendMail.apply(this, arguments);
+  };
+
+  const boxes = () => document.querySelectorAll('.clmsStatus');
+  function paint(text, bg, fg, tip, onClick) {
+    boxes().forEach(el => {
+      el.textContent = text;
+      el.title = tip;
+      el.style.background = bg;
+      el.style.color = fg;
+      el.style.display = 'inline-block';
+      el.style.cursor = onClick ? 'pointer' : '';
+      el.onclick = onClick || null;
+    });
+  }
+  function problem(reason) {
+    const msg = 'CLMS is not connected.\n\nReason: ' + reason + '\nApplication ID: ' + CLMS_APP_ID
+      + '\nThis app\'s address (must be in Allowed origins): ' + location.origin;
+    console.warn('[CLMS] ' + msg);
+    paint('⚠ CLMS NOT CONNECTED', '#fef3c7', '#92400e', msg, () => alert(msg));
+  }
+
+  document.addEventListener('clms:status', e => {
+    const d = e.detail, b = d.badge || {};
+    if (b.enabled === false) { boxes().forEach(el => { el.style.display = 'none'; }); return; }
+    const color = b.color || '#6b7280';
+    const till = d.status === 'active' && d.expiryDate
+      ? 'till ' + new Date(d.expiryDate + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+      : b.shortText || b.text;
+    paint('LICENSE · ' + till, color, color === '#facc15' || color === '#f97316' ? '#111827' : '#fff', 'CLMS: ' + b.text);
+  });
+
+  async function start() {
+    let config = null;
+    try {
+      const res = await realFetch(CLMS_URL + '/api/v1/config?app=' + encodeURIComponent(CLMS_APP_ID));
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      config = await res.json();
+      try { localStorage.setItem(CACHE, JSON.stringify(config)); } catch (e) {}
+    } catch (e) {
+      try { config = JSON.parse(localStorage.getItem(CACHE)); } catch (_) {}
+      if (!config) return problem('the settings request was refused or did not load (' + e.message + '). Check that the application is registered with this ID and that this address is allowed.');
+    }
+    // The app draws the status itself, so the SDK's own floating badge is turned off.
+    window.clms = CLMS.init(Object.assign({}, config, { apiBase: CLMS_URL + '/api', badge: { slot: '#clms-badge-off' } }));
+    if (!(await window.clms.ready)) problem('the license check failed or its reply could not be verified.');
+  }
+
+  // Loaded without blocking: if CLMS is unreachable the app still works.
+  const tag = document.createElement('script');
+  tag.src = CLMS_URL + '/sdk/clms-sdk.js';
+  tag.onload = () => start().catch(e => problem(e.message));
+  tag.onerror = () => problem('the CLMS script could not be loaded.');
+  document.body.appendChild(tag);
+})();
+</script>
 </body>
 </html>
