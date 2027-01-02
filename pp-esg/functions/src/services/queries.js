@@ -9,6 +9,14 @@ const c = require('./common');
 const round = (n, d = 2) => (n === null || n === undefined ? null : Math.round(n * 10 ** d) / 10 ** d);
 
 // All submissions the user may see, joined with names. Demo and genuine data are never combined.
+const { takesSupplierFactor } = require('./factors');
+
+// The conversion factor in force for a KPI on a date.
+async function factorOf(ctx, kpi, date) {
+  return (await ctx.store.query(COL.factors, { kpiId: kpi.id })).filter((f) => f.unit === kpi.unit && f.from <= date)
+    .sort((a, b) => b.from.localeCompare(a.from))[0] || null;
+}
+
 async function rows(ctx, f = {}) {
   const where = { isDemo: !!f.demo };
   if (f.year) where.fiscalYear = Number(f.year);
@@ -236,6 +244,7 @@ async function detail(ctx, { id }) {
   const [row] = (await rows(ctx, { demo: s.isDemo, year: s.fiscalYear, plantId: s.plantId, kpiId: s.kpiId })).filter((r) => r.id === id);
   const kpi = await ctx.store.get(COL.kpis, s.kpiId);
   const hide = c.restricted(ctx.user, s);
+  const factor = await factorOf(ctx, kpi, s.periodEnd);
   const docs = hide ? [] : await ctx.store.query(COL.documents, { submissionId: id });
   const versions = hide ? [] : (await ctx.store.query(COL.versions, { submissionId: id })).sort((a, b) => b.version - a.version);
   const history = (await ctx.store.query(COL.approvals, { submissionId: id })).sort((a, b) => a.id.localeCompare(b.id));
@@ -247,7 +256,7 @@ async function detail(ctx, { id }) {
       .filter((x) => x.id === id || OPEN.includes(x.status)).sort((a, b) => a.periodStart.localeCompare(b.periodStart))
       .map((x) => ({ id: x.id, label: x.periodLabel, status: STATUS_LABEL[x.status] }))
     : [];
-  return { row, kpi, periods, documents: docs.filter((d) => referenced.has(d.id)).map(({ path, ...d }) => ({ ...d, current: s.documentIds.includes(d.id) })), versions,
+  return { row, kpi, periods, averageFactor: takesSupplierFactor(factor) ? factor.ghg : null, documents: docs.filter((d) => referenced.has(d.id)).map(({ path, ...d }) => ({ ...d, current: s.documentIds.includes(d.id) })), versions,
     history: hide ? history.map((h) => ({ ...h, remarks: '' })) : history };
 }
 
@@ -268,4 +277,4 @@ async function notificationLog(ctx) {
   return (await ctx.store.query(COL.notifications, {}, { orderBy: 'createdAt', limit: 300 })).map(({ content, ...n }) => n);
 }
 
-module.exports = { rows, page, work, dashboard, detail, auditTrail, notificationLog, consolidate, achievement, scores, kpiTable, counts };
+module.exports = { factorOf, rows, page, work, dashboard, detail, auditTrail, notificationLog, consolidate, achievement, scores, kpiTable, counts };

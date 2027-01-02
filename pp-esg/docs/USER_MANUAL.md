@@ -28,3 +28,6 @@ The **Dashboard** shows charts for the KPIs you check, and **My actions** lists 
 
 ## Plant Admin
 Monitor your plant's submissions and dashboard, and manage Maker and Checker accounts for your plant. No approval rights.
+
+## Materials: average or supplier factor
+For a purchased material, the entry screen asks **Emission factor to use**. Keep **Average** unless the supplier has given you their own figure. A figure in kg CO2e per kg is the same number as tCO2e per MT.

@@ -12,6 +12,7 @@ const round = (n) => (n === null ? null : Math.round(n * 1000) / 1000);
 const codeOf = (code) => String(code).replace(/^DEMO-/, '');
 
 // The factor in force for a period: same KPI and unit, latest start month not after the period.
+const { emissionsOf } = require('./factors');
 const factorFor = (factors, kpiId, unit, month) => factors.filter((x) => x.kpiId === kpiId && x.unit === unit && x.from <= month)
   .sort((a, b) => b.from.localeCompare(a.from))[0];
 
@@ -42,7 +43,7 @@ async function flow(ctx, d) {
       const f = factorFor(factors, r.kpiId, r.unit, r.periodEnd);
       if (!f || !(f[kind] > 0)) continue;
       if (kind === 'ghg' && !(f.scope > 0)) continue;
-      const amount = r.value * f[kind];
+      const amount = kind === 'ghg' ? emissionsOf(r, f) : r.value * f[kind];
       const group = kind === 'ghg' ? `Scope ${f.scope}` : f.renewable ? 'Renewable' : 'Non-renewable';
       add(r.kpiName, group, amount);
       add(group, kind === 'ghg' ? 'Total emissions' : 'Total energy', amount);
@@ -88,7 +89,7 @@ async function netZero(ctx, d) {
   const sourceIds = [...new Set(factors.filter((f) => f.scope > 0 && f.ghg > 0 && K.has(f.kpiId) && !!K.get(f.kpiId).isDemo === demo).map((f) => f.kpiId))];
   const calculated = await totals(sourceIds, (s) => {
     const f = factorFor(factors, s.kpiId, K.get(s.kpiId).unit, s.periodEnd);
-    return f && f.scope > 0 && f.ghg > 0 ? { scope: f.scope, value: s.value * f.ghg } : null;
+    return f && f.scope > 0 && f.ghg > 0 ? { scope: f.scope, value: emissionsOf(s, f) } : null;
   });
   const scopeOf = { 'ENV-005': 1, 'ENV-006': 2 };
   const reportedIds = kpis.filter((k) => scopeOf[codeOf(k.code)] && !!k.isDemo === demo).map((k) => k.id);

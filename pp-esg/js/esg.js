@@ -65,6 +65,13 @@ export function tonnesPer(factors, row) {
   return fixed ?? factorFor(factors, row)?.mass ?? null;
 }
 
+// A purchased material (Scope 3) may carry the supplier's own factor. Same rule as on the server.
+export function emissionsOf(r, f) {
+  if (!(f.scope === 3 && f.ghg > 0) || typeof r.supplierFactor !== 'number') return r.value * f.ghg;
+  const covered = Math.min(r.supplierQty ?? r.value, r.value);
+  return covered * r.supplierFactor + (r.value - covered) * f.ghg;
+}
+
 // Approved source figures converted with the factor in force for their month.
 // measure: 'energy' (GJ) or 'ghg' (tCO2e). missing = KPIs that have a factor, but none for some month.
 export function converted(rows, factors, measure) {
@@ -74,7 +81,7 @@ export function converted(rows, factors, measure) {
     if (r.status !== 'APPROVED' || typeof r.value !== 'number' || !known.has(r.kpiId)) continue;
     const f = factorFor(factors, r);
     if (!f || typeof f[measure] !== 'number') { missing.add(r.kpiName); continue; }
-    items.push({ ...r, amount: r.value * f[measure], scope: f.scope, renewable: f.renewable });
+    items.push({ ...r, amount: measure === 'ghg' ? emissionsOf(r, f) : r.value * f[measure], scope: f.scope, renewable: f.renewable });
   }
   return { items, missing: [...missing] };
 }

@@ -274,3 +274,32 @@ test('an unsent password email is reported, not shown as sent', async () => {
   w.deps.mailer.send = async () => { throw new Error('bad password'); };
   await rejects(w.sa('users.reset', { id: w.checker }), /Gmail did not accept/);
 });
+
+test("a supplier's factor replaces the average for a purchased material, and nothing is counted twice", async () => {
+  const w = await world();
+  await w.sa('units.save', { add: 'MT' }).catch(() => {});
+  const kpi = (await w.sa('kpis.save', { code: 'MAT-PBT', name: 'PBT bought', category: 'E', unit: 'MT', valueType: 'number', direction: 'lower', frequency: 'monthly' })).id;
+  await w.sa('factors.save', { kpiId: kpi, from: '2024-04', ghg: 4, scope: '3', source: 'average' });
+  await w.sa('assignments.create', { items: [{ plantId: w.P1, kpiId: kpi, makerId: w.maker, checkerId: w.checker, periodKey: '2026-11', dueDate: '2026-12-10' }] });
+  const id = (await w.deps.store.query('esg_submissions', { kpiId: kpi }))[0].id;
+  const total = async () => (await w.sa('insights.netzero')).years.find((y) => y.year === 2026).scope3;
+  const figures = { id, value: 100, supplierFactor: 2.5, supplierQty: 60, supplierRef: 'Acme, declaration 12' };
+  await rejects(w.sa('entry.save', { ...figures, supplierQty: 200 }), /between 0 and the value/);
+  await rejects(w.sa('entry.save', { ...figures, supplierRef: '' }), /required/);
+  await w.sa('entry.save', figures);
+  await w.sa('entry.save', { id, value: 100 }); // an older screen sends no supplier fields: they stay
+  assert.equal((await w.sa('rows.detail', { id })).averageFactor, 4);
+  await w.sa('entry.approve', { id });
+  assert.equal(await total(), 310); // 60 x 2.5 + 40 x 4
+  assert.equal((await w.sa('insights.flow', { kind: 'ghg', year: 2026 })).links.at(-1).value, 310);
+});
+
+test("a supplier's factor is refused for own fuel, and clearing it returns to the average", async () => {
+  const w = await world();
+  await w.sa('factors.save', { kpiId: w.kpi, from: '2024-04', ghg: 2.6, scope: '1', source: 'test' });
+  const id = w.id;
+  assert.equal((await w.sa('rows.detail', { id })).averageFactor, null);
+  await rejects(w.sa('entry.save', { id, value: 10, supplierFactor: 1, supplierRef: 'x' }), /purchased material/);
+  await w.sa('entry.save', { id, value: 10, supplierFactor: '', supplierQty: '', supplierRef: '' });
+  assert.equal((await w.deps.store.get('esg_submissions', id)).supplierFactor, null);
+});

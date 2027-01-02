@@ -47,8 +47,8 @@ export async function recordsView(el, key, reload) {
   const pending = canMail ? (await api('mail.pending')).count : 0;
   const unlocks = key === 'final' && has('superadmin') ? (await api('rows.page', { scope: 'unlock', demo: state.demo })).rows : [];
   // The export covers every page of the current selection, not only the one shown.
-  el.exportData = async () => [{ name: view.title, head: ['Plant', 'KPI code', 'KPI', 'Period', 'Due', 'Value', 'Unit', 'Target', 'Status', 'Log date'],
-    body: (await allRows(query)).map((r) => [r.plantName, r.kpiCode, r.kpiName, r.periodLabel, r.dueDate, r.value ?? '', r.unit, r.target ?? '', `${r.statusLabel}${r.overdue ? ' (overdue)' : ''}`, logDate(r.loggedAt)]) }];
+  el.exportData = async () => [{ name: view.title, head: ['Plant', 'KPI code', 'KPI', 'Period', 'Due', 'Value', 'Unit', 'Target', 'Status', 'Log date', 'Supplier factor (tCO2e)', 'Supplier quantity', 'Supplier and document'],
+    body: (await allRows(query)).map((r) => [r.plantName, r.kpiCode, r.kpiName, r.periodLabel, r.dueDate, r.value ?? '', r.unit, r.target ?? '', `${r.statusLabel}${r.overdue ? ' (overdue)' : ''}`, logDate(r.loggedAt), r.supplierFactor ?? '', r.supplierFactor == null ? '' : r.supplierQty ?? r.value, r.supplierRef || '']) }];
   const words = String(f.search || '').trim().toLowerCase();
   const stale = words && rows.some((r) => !`${r.kpiCode} ${r.kpiName}`.toLowerCase().includes(words));
   el.innerHTML = String(html`
@@ -115,7 +115,15 @@ export async function openRecord(id, reload) {
       <div class="wide note">Calculated as: ${kpi.formula}. Result: <b>${show(r.value)} ${kpi.unit}</b></div>`;
     if (kpi.valueType === 'boolean') return select('value', `${kpi.name}?`, [['Yes', 'Yes'], ['No', 'No']], r.value, 'Select');
     if (kpi.valueType === 'text') return html`<label class="wide">Details<textarea name="value" rows="4">${r.value}</textarea></label>`;
-    return html`<label>Value (${kpi.unit})<input name="value" inputmode="decimal" value="${r.value ?? ''}"></label>`;
+    const value = html`<label>Value (${kpi.unit})<input name="value" inputmode="decimal" value="${r.value ?? ''}"></label>`;
+    if (d.averageFactor === null) return value;
+    const own = typeof r.supplierFactor === 'number';
+    return html`${value}
+      ${select('basis', 'Emission factor to use', [['average', `Average: ${d.averageFactor} tCO2e per ${kpi.unit}`], ['supplier', "Supplier's own factor"]], own ? 'supplier' : 'average')}
+      <label data-supplier>Supplier's factor (tCO2e per ${kpi.unit})<input name="supplierFactor" inputmode="decimal" value="${r.supplierFactor ?? ''}"></label>
+      <label data-supplier>Quantity from this supplier (${kpi.unit})<input name="supplierQty" inputmode="decimal" value="${r.supplierQty ?? ''}" placeholder="Blank = the whole value"></label>
+      <label class="wide" data-supplier>Supplier name and document<input name="supplierRef" maxlength="300" value="${r.supplierRef || ''}"></label>
+      <div class="wide note" data-supplier>The supplier's factor replaces the average for this quantity. Any remaining quantity uses the average.${kpi.unit === 'MT' ? ' A figure in kg CO2e per kg is the same number as tCO2e per MT.' : ''}</div>`;
   };
 
   const panel = openDrawer(html`
@@ -128,6 +136,7 @@ export async function openRecord(id, reload) {
       <form class="form" id="entry">${field()}<label class="wide">Remarks<textarea name="remarks" rows="2">${r.remarks}</textarea></label></form>`
       : html`<p style="font-size:22px;margin:6px 0"><b>${show(r.value)}</b> ${r.value === null ? '' : kpi.unit}</p>
         ${Object.entries(r.inputs || {}).map(([k, v]) => html`<div class="note">${kpi.inputs.find((i) => i.key === k)?.label || k}: ${show(v)}</div>`)}
+        ${typeof r.supplierFactor === 'number' ? html`<div class="note"><b>Supplier's factor: ${r.supplierFactor} tCO2e per ${kpi.unit}</b> for ${r.supplierQty ?? r.value} ${kpi.unit} (${r.supplierRef})${d.averageFactor === null ? '' : `. Average: ${d.averageFactor}`}</div>` : ''}
         ${r.remarks ? html`<p>Maker remarks: ${r.remarks}</p>` : ''}`}
     <h2 style="margin-top:18px">Supporting documents ${kpi.evidenceRequired ? '(required)' : ''}</h2>
     ${table(['File', 'Size', ''], d.documents.map((doc) => [doc.current ? doc.name : `${doc.name} (earlier version)`, `${Math.ceil(doc.size / 1024)} KB`, html`<button class="btn alt sm" data-get="${doc.id}">Download</button> ${canEdit && doc.current ? html`<button class="btn alt sm" data-remove="${doc.id}">Remove</button>` : ''}`]), 'No documents attached.')}
@@ -160,10 +169,16 @@ export async function openRecord(id, reload) {
       openRecord(month.value, reload);
     };
   }
+  const basis = $('[name=basis]', panel);
+  const showSupplier = () => panel.querySelectorAll('[data-supplier]').forEach((x) => { x.style.display = basis.value === 'supplier' ? '' : 'none'; });
+  if (basis) { basis.onchange = showSupplier; showSupplier(); }
   const values = () => {
     const raw = formData($('#entry', panel));
     const inputs = Object.fromEntries(Object.entries(raw).filter(([k]) => k.startsWith('in_')).map(([k, v]) => [k.slice(3), v]));
-    return { id, rev, value: raw.value, inputs, remarks: raw.remarks };
+    const own = raw.basis === 'supplier';
+    if (own && !String(raw.supplierFactor).trim()) throw new Error("Enter the supplier's factor, or choose the average.");
+    const supplier = basis ? { supplierFactor: own ? raw.supplierFactor : '', supplierQty: own ? raw.supplierQty : '', supplierRef: own ? raw.supplierRef : '' } : {};
+    return { id, rev, value: raw.value, inputs, remarks: raw.remarks, ...supplier };
   };
   const done = () => { closeDrawer(); reload(); };
   const actions = {

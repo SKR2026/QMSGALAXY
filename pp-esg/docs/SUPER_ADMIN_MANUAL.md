@@ -95,3 +95,10 @@ Once a conversion factor is saved, the app calculates these from the source figu
 ## Load default factors
 
 **Conversion Factors → Load default factors** lists the built-in figures: fuels, electricity and refrigerants, other countries' grids, water and waste, raw materials, transport, downstream use, commuting and business travel. Tick what you need, choose the KPI that holds each quantity (or let it create one), and press **Save ticked factors**. Saved figures are never overwritten. Figures marked "CarbonOps GHG calculator" come from the file supplied by the company and should be verified before reporting. Scope 3 factors add to total GHG emissions.
+
+## Supplier factors for purchased materials
+A material bought from a supplier has an average **Scope 3** factor in Conversion Factors. When entering data for such a KPI, choose **Emission factor to use**:
+- **Average**: enter only the weight.
+- **Supplier's own factor**: enter the weight, the supplier's factor, the supplier name and document, and (if the supplier supplied only part) the quantity from that supplier.
+
+The supplier's factor replaces the average for that quantity; the rest uses the average, so nothing is counted twice. One entry holds one supplier factor: for several suppliers, enter their weighted average and combined quantity. Attach the supplier's declaration as the supporting document. Own fuel and electricity (Scope 1 and 2) always use the factors set by the Super Admin.

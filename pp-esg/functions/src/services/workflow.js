@@ -5,6 +5,8 @@ const u = require('../core/util');
 const { compile } = require('../core/formula');
 const c = require('./common');
 const { notify, submissionRows } = require('./notify');
+const { takesSupplierFactor } = require('./factors');
+const { factorOf } = require('./queries');
 
 const FILE_TYPES = {
   pdf: ['application/pdf', '25504446'], png: ['image/png', '89504e47'], jpg: ['image/jpeg', 'ffd8ff'], jpeg: ['image/jpeg', 'ffd8ff'],
@@ -46,21 +48,38 @@ function computeValue(kpi, d, { complete }) {
   return { inputs, value };
 }
 
+// The optional supplier's figure for a purchased material. A screen that does not send it leaves it unchanged.
+async function supplierData(ctx, tx, s, kpi, d, value) {
+  if (d.supplierFactor === undefined) return {};
+  const none = { supplierFactor: null, supplierQty: null, supplierRef: '' };
+  if (d.supplierFactor === '' || d.supplierFactor === null) return none;
+  if (!takesSupplierFactor(await factorOf(ctx, kpi, s.periodEnd))) throw u.bad('A supplier factor can be entered only for a purchased material (a Scope 3 factor).');
+  const factor = u.num(d.supplierFactor, "Supplier's factor");
+  if (factor < 0) throw u.bad("Supplier's factor cannot be negative.");
+  const blank = d.supplierQty === '' || d.supplierQty === null || d.supplierQty === undefined;
+  const qty = blank ? null : u.num(d.supplierQty, 'Quantity from this supplier');
+  if (qty !== null && (qty < 0 || (value !== null && qty > value))) throw u.bad('The quantity from this supplier must be between 0 and the value entered.');
+  return { supplierFactor: factor, supplierQty: qty, supplierRef: u.str(d.supplierRef, 'Supplier name and document', { max: 300 }) };
+}
+
 async function saveEntry(ctx, d) {
   return ctx.store.transaction(async (tx) => {
     const s = await load(ctx, tx, d.id);
     ensureMaker(ctx, s); ensureRev(s, d.rev);
     const kpi = await tx.get(COL.kpis, s.kpiId);
     const { inputs, value } = computeValue(kpi, d, { complete: false });
+    const supplier = await supplierData(ctx, tx, s, kpi, d, value);
     const now = ctx.now().toISOString();
     // The log date: set by the server when figures are entered or changed, never taken from the screen.
-    const changed = value !== s.value || JSON.stringify(inputs) !== JSON.stringify(s.inputs);
-    const next = { ...s, inputs, value, remarks: u.str(d.remarks, 'Remarks', { required: false, max: 1000 }),
+    const changed = value !== s.value || JSON.stringify(inputs) !== JSON.stringify(s.inputs)
+      || Object.entries(supplier).some(([k, v]) => v !== (s[k] ?? (k === 'supplierRef' ? '' : null)));
+    const next = { ...s, ...supplier, inputs, value, remarks: u.str(d.remarks, 'Remarks', { required: false, max: 1000 }),
       ...(changed || !s.loggedAt ? { loggedAt: now, loggedBy: ctx.user.id, enteredBy: onBehalf(ctx, s) } : {}),
       status: s.status === STATUS.NOT_STARTED ? STATUS.DRAFT : s.status, rev: s.rev + 1, updatedAt: now };
     tx.set(COL.submissions, s.id, next);
     c.auditTx(ctx, tx, s.status === STATUS.NOT_STARTED ? 'DATA_CREATE' : 'DATA_UPDATE', { plantId: s.plantId, recordId: s.id,
-      previous: { value: s.value, inputs: s.inputs }, next: { value, inputs } });
+      previous: { value: s.value, inputs: s.inputs, supplierFactor: s.supplierFactor ?? null, supplierQty: s.supplierQty ?? null },
+      next: { value, inputs, supplierFactor: next.supplierFactor ?? null, supplierQty: next.supplierQty ?? null } });
     return { rev: next.rev, value };
   });
 }
@@ -111,6 +130,7 @@ async function submit(ctx, d) {
     const checker = await tx.get(COL.users, s.checkerId);
     if (!checker?.active) throw u.conflict('The assigned Checker is inactive. Ask the Super Admin to reassign.');
     const { inputs, value } = computeValue(kpi, s, { complete: true });
+    if (s.supplierQty > value) throw u.bad('The quantity from the supplier is more than the value entered.');
     if (kpi.evidenceRequired && !s.documentIds.length) throw u.bad('Attach a supporting document before submitting.');
     const returned = [STATUS.RETURNED_BY_CHECKER, STATUS.RETURNED_BY_ADMIN].includes(s.status);
     const now = ctx.now().toISOString();
@@ -118,7 +138,7 @@ async function submit(ctx, d) {
       submittedAt: now, submittedBy: ctx.user.id, enteredBy: onBehalf(ctx, s) || s.enteredBy || null, checkedAt: null, checkedBy: null, approvedAt: null, approvedBy: null, returnRemarks: '', updatedAt: now };
     tx.set(COL.submissions, s.id, next);
     // Immutable snapshot of exactly what was submitted.
-    tx.create(COL.versions, `${s.id}__v${next.version}`, { submissionId: s.id, version: next.version, value, inputs, remarks: s.remarks,
+    tx.create(COL.versions, `${s.id}__v${next.version}`, { submissionId: s.id, version: next.version, value, inputs, remarks: s.remarks, supplierFactor: s.supplierFactor ?? null, supplierQty: s.supplierQty ?? null, supplierRef: s.supplierRef || '',
       documentIds: s.documentIds, target: s.target, submittedBy: ctx.user.id, submittedByName: ctx.user.name, submittedAt: now, isDemo: !!s.isDemo });
     record(ctx, tx, next, returned || s.version > 0 ? 'resubmit' : 'submit', s.status, s.remarks);
     return next;
@@ -143,7 +163,7 @@ async function approveDirect(ctx, d) {
       submittedAt: now, submittedBy: ctx.user.id, checkedAt: null, checkedBy: null, approvedAt: now, approvedBy: ctx.user.id,
       returnRemarks: '', unlockPending: false, unlockRequest: null, updatedAt: now };
     tx.set(COL.submissions, s.id, next);
-    tx.create(COL.versions, `${s.id}__v${next.version}`, { submissionId: s.id, version: next.version, value, inputs, remarks: s.remarks,
+    tx.create(COL.versions, `${s.id}__v${next.version}`, { submissionId: s.id, version: next.version, value, inputs, remarks: s.remarks, supplierFactor: s.supplierFactor ?? null, supplierQty: s.supplierQty ?? null, supplierRef: s.supplierRef || '',
       documentIds: s.documentIds, target: s.target, submittedBy: ctx.user.id, submittedByName: ctx.user.name, submittedAt: now, isDemo: !!s.isDemo });
     record(ctx, tx, next, 'direct-approve', s.status, remarks);
     return next;

@@ -1,4 +1,12 @@
 'use strict';
+// A purchased material (Scope 3) may use the supplier's own factor instead of the average one.
+const takesSupplierFactor = (f) => !!f && f.scope === 3 && f.ghg > 0;
+// tCO2e of one entry. The supplier's factor REPLACES the average for the quantity it covers, so nothing counts twice.
+function emissionsOf(s, f) {
+  if (!takesSupplierFactor(f) || typeof s.supplierFactor !== 'number') return s.value * f.ghg;
+  const covered = Math.min(s.supplierQty ?? s.value, s.value);
+  return covered * s.supplierFactor + (s.value - covered) * f.ghg;
+}
 // Conversion factors (quantity -> GJ, tCO2e, tonnes). Only the Super Admin may change them.
 // A factor applies from its "from" month until a later one, so past figures do not move
 // when a new year's factor is added.
@@ -102,4 +110,4 @@ async function deleteFactor(ctx, { id }) {
   return { ok: true };
 }
 
-module.exports = { calculatedIds, SUGGESTED, listFactors, saveFactor, deleteFactor, SUGGESTED };
+module.exports = { takesSupplierFactor, emissionsOf, calculatedIds, SUGGESTED, listFactors, saveFactor, deleteFactor, SUGGESTED };
