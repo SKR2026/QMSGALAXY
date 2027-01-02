@@ -539,3 +539,16 @@ test('totals calculated from factors cannot be assigned', async () => {
   await w.sa('factors.delete', { id: factor });
   assert.equal((await assign(s1)).count, 1);
 });
+
+test('every default factor can be saved, including Scope 3', async () => {
+  const w = await world();
+  const { defaults } = await w.sa('factors.list');
+  assert.ok(defaults.length > 90);
+  assert.equal(new Set(defaults.map((d) => d.code)).size, defaults.length);
+  for (const [i, d] of defaults.entries()) {
+    if (!['kWh', 'KL', 'L', 'kg', 'MT', 'SCM'].includes(d.unit)) await w.sa('units.save', { add: d.unit }).catch(() => {});
+    const { id } = await w.sa('kpis.save', { code: d.code, name: `Default ${i}`, category: 'E', unit: d.unit, valueType: 'number', direction: 'lower' });
+    for (const v of d.values) await w.sa('factors.save', { ...v, kpiId: id, scope: String(v.scope) });
+  }
+  assert.ok((await w.sa('factors.list')).factors.some((f) => f.scope === 3));
+});

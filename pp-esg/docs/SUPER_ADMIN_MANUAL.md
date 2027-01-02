@@ -91,3 +91,7 @@ The bell at the top shows each user their own notifications (assignments, submis
 ## Calculated totals are not assigned
 
 Once a conversion factor is saved, the app calculates these from the source figures and leaves them out of KPI Assignment: ENV-001 total energy, ENV-002 renewable energy, ENV-004 fuel consumption, ENV-005 Scope 1, ENV-006 Scope 2 and ENV-008 carbon footprint. Each is left out only after a factor that feeds it is saved. Scope 3 (ENV-007) is still assigned and entered. Delete any assignments of these made earlier.
+
+## Load default factors
+
+**Conversion Factors → Load default factors** lists the built-in figures: fuels, electricity and refrigerants, other countries' grids, water and waste, raw materials, transport, downstream use, commuting and business travel. Tick what you need, choose the KPI that holds each quantity (or let it create one), and press **Save ticked factors**. Saved figures are never overwritten. Figures marked "CarbonOps GHG calculator" come from the file supplied by the company and should be verified before reporting. Scope 3 factors add to total GHG emissions.

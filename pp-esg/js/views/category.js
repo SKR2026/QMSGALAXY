@@ -71,7 +71,7 @@ function conversionCards(rows, factors, measure, top) {
   const out = [chartCard(`${title} (${unit}), ${viewName()}`, trendBars(items, sumAmount, unit, top), note),
     chartCard(`${title} by source`, donut(slices(items, (r) => r.kpiName), unit))];
   if (measure === 'energy') out.push(chartCard('Renewable and non-renewable energy', donut(slices(items, (r) => (r.renewable ? 'Renewable' : 'Non-renewable')), unit)));
-  else out.push(chartCard('Scope 1 and Scope 2', donut(slices(items.filter((r) => r.scope), (r) => `Scope ${r.scope}`), unit)));
+  else out.push(chartCard('By emission scope', donut(slices(items.filter((r) => r.scope), (r) => `Scope ${r.scope}`), unit)));
   return out;
 }
 

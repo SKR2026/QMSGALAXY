@@ -29,7 +29,7 @@ const CALCULATED = {
   'ENV-004': (f) => f.energy > 0 && f.scope === 1,
   'ENV-005': (f) => f.ghg > 0 && f.scope === 1,
   'ENV-006': (f) => f.ghg > 0 && f.scope === 2,
-  'ENV-008': (f) => f.ghg > 0 && f.scope > 0,
+  'ENV-008': (f) => f.ghg > 0 && (f.scope === 1 || f.scope === 2),
 };
 
 // IDs of the KPIs not to be assigned. A KPI with its own factor is a source figure, so it stays.
@@ -42,6 +42,13 @@ function calculatedIds(factors, kpis) {
     return feeds && !own.has(k.id) && sources.some((f) => !!f.isDemo === !!k.isDemo && feeds(f));
   }).map((k) => k.id));
 }
+
+// The default list shown by "Load default factors". "match" finds the likely KPI when the code differs.
+const DEFAULTS = [
+  ['ENG-ELEC', 'Grid electricity purchased', 'kWh'], ['ENG-DSL', 'Diesel', 'KL'], ['ENG-PET', 'Petrol', 'KL'], ['ENG-LPG', 'LPG', 'kg'],
+  ['ENG-PNG', 'PNG / natural gas', 'SCM'], ['ENG-SOL', 'Solar electricity', 'kWh'], ['WST-UOIL', 'Used oil (weight only)', 'L'],
+].map(([code, label, unit]) => ({ code, label, unit, group: 'Fuels, electricity and refrigerants', values: SUGGESTED[code] }))
+  .concat(require('./factor-library'));
 
 async function listFactors(ctx) {
   const [saved, kpis] = await Promise.all([ctx.store.query(COL.factors), ctx.store.query(COL.kpis)]);
@@ -56,7 +63,7 @@ async function listFactors(ctx) {
     }
   }
   return { factors: saved.sort((a, b) => a.kpiId.localeCompare(b.kpiId) || a.from.localeCompare(b.from)), suggestions,
-    calculated: [...calculatedIds(saved, kpis)] };
+    calculated: [...calculatedIds(saved, kpis)], defaults: c.isSuper(ctx.user) ? DEFAULTS : [] };
 }
 
 async function saveFactor(ctx, d) {
@@ -73,12 +80,12 @@ async function saveFactor(ctx, d) {
   };
   const factor = {
     kpiId: kpi.id, from, unit: kpi.unit, energy: value(d.energy, 'GJ per unit'), ghg: value(d.ghg, 'tCO2e per unit'), mass: value(d.mass, 'Tonnes per unit'),
-    scope: Number(u.oneOf(String(d.scope ?? '0'), ['0', '1', '2'], 'Scope')), renewable: d.renewable === true,
+    scope: Number(u.oneOf(String(d.scope ?? '0'), ['0', '1', '2', '3'], 'Scope')), renewable: d.renewable === true,
     source: u.str(d.source, 'Source of the factor', { max: 300 }), isDemo: !!kpi.isDemo,
     updatedBy: ctx.user.name, updatedAt: ctx.now().toISOString(),
   };
   if (factor.energy === null && factor.ghg === null && factor.mass === null) throw u.bad('Enter at least one factor.');
-  if (factor.ghg > 0 && !factor.scope) throw u.bad('Choose Scope 1 or Scope 2 for a factor with emissions.');
+  if (factor.ghg > 0 && !factor.scope) throw u.bad('Choose Scope 1, 2 or 3 for a factor with emissions.');
   const id = `${kpi.id}_${from}`;
   const previous = await ctx.store.get(COL.factors, id);
   await ctx.store.set(COL.factors, id, factor);

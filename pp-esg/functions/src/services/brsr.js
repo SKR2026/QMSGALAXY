@@ -111,7 +111,7 @@ const PRINCIPLES = [
     item(6, 'Air emissions other than greenhouse gases', ['NOX', 'SOX', 'PM', 'POP', 'VOC'].map((k) => sum(k === 'NOX' ? 'NOx' : k === 'SOX' ? 'SOx' : k, 'MT', `AIR-${k}`))),
     item(7, 'Scope 1 and Scope 2 greenhouse gas emissions and intensity', [calc('Scope 1 from source figures', 'tCO2e', scope(1)), calc('Scope 2 from source figures', 'tCO2e', scope(2)),
       sum('Scope 1 as reported (ENV-005)', 'tCO2e', 'ENV-005'), sum('Scope 2 as reported (ENV-006)', 'tCO2e', 'ENV-006'),
-      perCrore('Scope 1 and 2 intensity from source figures', 'tCO2e', (d) => d.converted('ghg', (f) => f.scope > 0))]),
+      perCrore('Scope 1 and 2 intensity from source figures', 'tCO2e', (d) => d.converted('ghg', (f) => f.scope === 1 || f.scope === 2))]),
     item(8, 'Projects to reduce greenhouse gas emissions'),
     item(9, 'Waste generated, recovered and disposed of', [sum('Plastic waste', 'kg', 'WST-PLAS'), sum('E-waste', 'kg', 'WST-EWST'), sum('Hazardous waste', 'MT', 'ENV-012'), sum('Non-hazardous waste', 'MT', 'ENV-013'),
       sum('Total hazardous and non-hazardous', 'MT', ['ENV-012', 'ENV-013']), sum('Recycled', 'MT', 'WST-RECY'), sum('Reused or recovered', 'MT', 'WST-REUS'),
