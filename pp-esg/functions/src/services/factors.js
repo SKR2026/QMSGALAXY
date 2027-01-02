@@ -21,6 +21,28 @@ const SUGGESTED = {
   'WST-UOIL': [{ from: '2024-04', energy: null, ghg: null, mass: 0.0009, scope: 0, renewable: false, source: 'Assumed used-oil density 0.9 kg/L' }],
 };
 
+// Totals in the standard KPI list that the app works out from the source figures. Each one stops being
+// assignable once a factor that feeds it is saved.
+const CALCULATED = {
+  'ENV-001': (f) => f.energy > 0,
+  'ENV-002': (f) => f.energy > 0 && f.renewable,
+  'ENV-004': (f) => f.energy > 0 && f.scope === 1,
+  'ENV-005': (f) => f.ghg > 0 && f.scope === 1,
+  'ENV-006': (f) => f.ghg > 0 && f.scope === 2,
+  'ENV-008': (f) => f.ghg > 0 && f.scope > 0,
+};
+
+// IDs of the KPIs not to be assigned. A KPI with its own factor is a source figure, so it stays.
+function calculatedIds(factors, kpis) {
+  const K = c.byId(kpis);
+  const sources = factors.filter((f) => K.get(f.kpiId)?.active);
+  const own = new Set(factors.map((f) => f.kpiId));
+  return new Set(kpis.filter((k) => {
+    const feeds = CALCULATED[k.code.replace(/^DEMO-/, '')];
+    return feeds && !own.has(k.id) && sources.some((f) => !!f.isDemo === !!k.isDemo && feeds(f));
+  }).map((k) => k.id));
+}
+
 async function listFactors(ctx) {
   const [saved, kpis] = await Promise.all([ctx.store.query(COL.factors), ctx.store.query(COL.kpis)]);
   const suggestions = [];
@@ -33,7 +55,8 @@ async function listFactors(ctx) {
       }
     }
   }
-  return { factors: saved.sort((a, b) => a.kpiId.localeCompare(b.kpiId) || a.from.localeCompare(b.from)), suggestions };
+  return { factors: saved.sort((a, b) => a.kpiId.localeCompare(b.kpiId) || a.from.localeCompare(b.from)), suggestions,
+    calculated: [...calculatedIds(saved, kpis)] };
 }
 
 async function saveFactor(ctx, d) {
@@ -72,4 +95,4 @@ async function deleteFactor(ctx, { id }) {
   return { ok: true };
 }
 
-module.exports = { SUGGESTED, listFactors, saveFactor, deleteFactor, SUGGESTED };
+module.exports = { calculatedIds, SUGGESTED, listFactors, saveFactor, deleteFactor, SUGGESTED };

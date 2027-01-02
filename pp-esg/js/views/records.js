@@ -61,8 +61,8 @@ export async function recordsView(el, key, reload) {
       ${select('plantId', 'Plant', state.plants.filter((p) => !!p.isDemo === state.demo).map((p) => [p.id, p.name]), f.plantId, 'All plants')}
       ${select('status', 'Status', [...Object.entries(state.statusLabels), ['OVERDUE', 'Overdue']], f.status, 'All statuses')}
       ${onBehalf ? select('makerId', 'Maker', makers.map((x) => [x.id, `${x.employeeId} ${x.name}`]), f.makerId, 'All Makers') : ''}
-      ${key === 'all' || onBehalf ? html`<label>Search KPI<input type="search" name="search" value="${f.search || ''}" placeholder="Type code or name" list="kpiList"></label>
-      <datalist id="kpiList">${state.kpis.filter((k) => !!k.isDemo === state.demo).map((k) => html`<option value="${k.code} ${k.name}"></option>`)}</datalist>` : ''}
+      <label>Search KPI<input type="search" name="search" value="${f.search || ''}" placeholder="Type code or name" list="kpiList"></label>
+      <datalist id="kpiList">${state.kpis.filter((k) => !!k.isDemo === state.demo).map((k) => html`<option value="${k.code} ${k.name}"></option>`)}</datalist>
     </form>
     ${canMail ? html`<div class="actions" style="margin:0 0 10px"><button type="button" class="btn" id="sendMail" ${pending ? '' : 'disabled'}>Send email notification${pending ? ` (${pending})` : ''}</button>
       <span class="note">${pending ? 'One consolidated email to the next level. If you do not press it, it goes within 2 hours.' : 'No new entries waiting to be emailed.'}</span></div>` : ''}

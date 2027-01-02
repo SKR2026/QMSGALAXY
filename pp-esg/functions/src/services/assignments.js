@@ -6,11 +6,12 @@ const u = require('../core/util');
 const periods = require('../core/periods');
 const c = require('./common');
 const { notify } = require('./notify');
+const { calculatedIds } = require('./factors');
 
 async function lookups(ctx) {
-  const [plants, users, kpis, customs, company] = await Promise.all([
-    ctx.store.query(COL.plants), ctx.store.query(COL.users), ctx.store.query(COL.kpis), ctx.store.query(COL.periods), c.companySettings(ctx)]);
-  return { plants: c.byId(plants), users: c.byId(users), kpis: c.byId(kpis), customs, company };
+  const [plants, users, kpis, customs, company, factors] = await Promise.all([ctx.store.query(COL.plants), ctx.store.query(COL.users),
+    ctx.store.query(COL.kpis), ctx.store.query(COL.periods), c.companySettings(ctx), ctx.store.query(COL.factors)]);
+  return { plants: c.byId(plants), users: c.byId(users), kpis: c.byId(kpis), customs, company, calculated: calculatedIds(factors, kpis) };
 }
 
 function checkPeople(L, plant, maker, checker) {
@@ -38,6 +39,7 @@ async function createAssignments(ctx, { items, repeat = 1, dryRun = false, silen
       const maker = L.users.get(item.makerId), checker = L.users.get(item.checkerId);
       if (!plant?.active) throw u.bad('Select an active plant.');
       if (!kpi?.active) throw u.bad('Select an active KPI.');
+      if (L.calculated.has(kpi.id)) throw u.bad(`${kpi.code} is calculated automatically from your conversion factors, so it is not assigned.`);
       if (kpi.plantIds.length && !kpi.plantIds.includes(plant.id)) throw u.bad(`${kpi.code} is not applicable to ${plant.name}.`);
       checkPeople(L, plant, maker, checker);
       const demo = !!plant.isDemo;

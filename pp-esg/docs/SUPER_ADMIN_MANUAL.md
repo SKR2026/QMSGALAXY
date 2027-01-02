@@ -87,3 +87,7 @@ The bell at the top shows each user their own notifications (assignments, submis
 - The server keeps record lists in memory until something changes. If you edit data in the Firebase console, allow ten minutes.
 - The in-app backup reads the whole database and large files stay in Storage only. As data grows, rely on scheduled Firestore backups (DEPLOYMENT.md §6).
 - Evidence files are the main storage growth.
+
+## Calculated totals are not assigned
+
+Once a conversion factor is saved, the app calculates these from the source figures and leaves them out of KPI Assignment: ENV-001 total energy, ENV-002 renewable energy, ENV-004 fuel consumption, ENV-005 Scope 1, ENV-006 Scope 2 and ENV-008 carbon footprint. Each is left out only after a factor that feeds it is saved. Scope 3 (ENV-007) is still assigned and entered. Delete any assignments of these made earlier.

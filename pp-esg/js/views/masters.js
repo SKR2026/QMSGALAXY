@@ -194,12 +194,16 @@ function transferDrawer(reload) {
   };
 }
 
-function newAssignment(plants, people, reload) {
+async function newAssignment(plants, people, reload) {
+  // Totals the app calculates from saved conversion factors are left out of the list.
+  const { calculated = [] } = await api('factors.list');
+  const skipped = liveOrDemo(state.kpis).filter((k) => calculated.includes(k.id));
   const panel = openDrawer(html`<h2>Assign KPIs</h2><form class="form">
     ${select('plantId', 'Plant', plants.map((p) => [p.id, p.name]), '', 'Select')}
     ${select('category', 'ESG category', Object.entries(state.categories), '', 'All')}<label>Sub-menu<select name="menu"></select></label>
     <div class="wide"><div class="note">KPIs (tick one or many)</div><div class="checks" id="kpis" style="max-height:220px;overflow:auto">Select a plant first.</div>
-      <button type="button" class="link" id="all">Select all shown</button></div>
+      <button type="button" class="link" id="all">Select all shown</button>
+      ${skipped.length ? html`<div class="note">Not listed, because the app calculates them from your conversion factors: ${skipped.map((k) => k.code).join(', ')}.</div>` : ''}</div>
     <label>Maker<select name="makerId"></select></label><label>Checker<select name="checkerId"></select></label>
     ${select('frequency', 'Frequency', Object.entries(FREQUENCY), 'monthly')}
     ${input('startMonth', 'Start from', new Date().toISOString().slice(0, 7), 'type="month" required')}
@@ -209,7 +213,7 @@ function newAssignment(plants, people, reload) {
   const form = $('form', panel);
   const refresh = () => {
     const { plantId, category, menu } = form.elements;
-    const usable = liveOrDemo(state.kpis).filter((k) => k.active && (!category.value || k.category === category.value) && (!k.plantIds.length || k.plantIds.includes(plantId.value)));
+    const usable = liveOrDemo(state.kpis).filter((k) => k.active && !calculated.includes(k.id) && (!category.value || k.category === category.value) && (!k.plantIds.length || k.plantIds.includes(plantId.value)));
     const menus = [...new Set(usable.map(menuOf))].sort(), chosen = menus.includes(menu.value) ? menu.value : '';
     menu.innerHTML = String(html`<option value="">All</option>${menus.map((m) => html`<option value="${m}" ${m === chosen ? 'selected' : ''}>${m}</option>`)}`);
     const kpis = usable.filter((k) => !chosen || menuOf(k) === chosen);

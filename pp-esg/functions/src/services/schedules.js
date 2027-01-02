@@ -24,6 +24,7 @@ function problemWith(L, s) {
   const plant = L.plants.get(s.plantId), kpi = L.kpis.get(s.kpiId), maker = L.users.get(s.makerId), checker = L.users.get(s.checkerId);
   if (!plant?.active) return 'The plant is inactive.';
   if (!kpi?.active) return 'The KPI is inactive.';
+  if (L.calculated.has(kpi.id)) return `${kpi.code} is now calculated automatically from your conversion factors. Delete this recurring assignment.`;
   if (kpi.plantIds.length && !kpi.plantIds.includes(plant.id)) return `${kpi.code} is not applicable to ${plant.name}.`;
   if (!!maker?.isDemo !== !!plant.isDemo || !!checker?.isDemo !== !!plant.isDemo || (kpi.isDemo && !plant.isDemo)) return 'Demo and genuine records cannot be mixed.';
   try { checkPeople(L, plant, maker, checker); } catch (e) { return e.message; }

@@ -524,3 +524,18 @@ test('only the Developer can see the Developer role and switch its approval mail
   await w.sa('system.save', { reminderDaysBefore: 3, overdueEveryDays: 3, maxFileMB: 5 });
   assert.equal((await asDev('bootstrap')).system.developerApprovalMail, true);
 });
+
+test('totals calculated from factors cannot be assigned', async () => {
+  const w = await world();
+  const base = { category: 'E', subCategory: 'Emissions', frequency: 'monthly', direction: 'lower', valueType: 'number' };
+  const s1 = (await w.sa('kpis.save', { ...base, code: 'ENV-005', name: 'Scope 1', unit: 'tCO2e' })).id;
+  const s2 = (await w.sa('kpis.save', { ...base, code: 'ENV-006', name: 'Scope 2', unit: 'tCO2e' })).id;
+  const assign = (kpiId) => w.sa('assignments.create', { items: [{ plantId: w.P1, kpiId, makerId: w.maker, checkerId: w.checker, periodKey: '2026-10', dueDate: '2026-11-10' }], dryRun: true });
+  assert.equal((await assign(s1)).count, 1);
+  const factor = (await w.sa('factors.save', { kpiId: w.kpi, from: '2024-04', energy: 35.7, ghg: 2.6, scope: '1', source: 'test' })).id;
+  assert.deepEqual((await w.sa('factors.list')).calculated, [s1]);
+  await rejects(assign(s1), /calculated automatically/);
+  assert.equal((await assign(s2)).count, 1);
+  await w.sa('factors.delete', { id: factor });
+  assert.equal((await assign(s1)).count, 1);
+});
