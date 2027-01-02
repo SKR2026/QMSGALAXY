@@ -1105,18 +1105,6 @@
 </head>
 <body>
 
-<!-- ── LICENSE LOCK OVERLAY ── -->
-<div id="license-lock">
-  <div class="ll-card">
-    <div class="ll-icon" id="ll-icon">🔒</div>
-    <div class="ll-title" id="ll-title">License Revoked</div>
-    <div class="ll-sub">CarbonOps — Access Restricted</div>
-    <div class="ll-msg">Your CarbonOps license has been deactivated.<br>All features are currently disabled.</div>
-    <div class="ll-detail" id="ll-detail">Please contact your administrator or developer to reinstate access.</div>
-    <div class="ll-contact">CarbonOps Licensing · contact your system administrator</div>
-  </div>
-</div>
-
 <!-- ============ LOGIN ============ -->
 <div id="login-screen">
   <div class="login-box">
@@ -1263,8 +1251,8 @@
         </div>
       </div>
     </div>
-    <!-- License Expiry Badge — visible to admin only, populated by checkLicense() -->
-    <div id="license-badge" title="CarbonOps License Status"></div>
+    <!-- License status from CLMS -->
+    <div id="license-badge" title="License status"></div>
     <!-- Profile Dropdown -->
     <div class="profile-dropdown" id="profile-dropdown">
       <div class="user-chip" onclick="toggleProfileMenu(event)">
@@ -2898,169 +2886,99 @@ function enterApp(){
 }
 
 /* ===================================================================
-   LICENSE EXPIRY BADGE  — reads from carbonops_licenses collection
-   Visible in topbar for admin users only
+   LICENSE  — CLMS (Centralized Licensing Management System)
+   Change CLMS_APP_ID if this app is registered in CLMS under another ID.
 =================================================================== */
-async function checkLicense(){
-  // Only admins see the badge
-  if (!state.user || (state.user.role !== 'admin' && state.user.role !== 'superadmin')) return;
-  if (!fbDb) return;
+const CLMS_URL = 'https://skr-clms.web.app';
+const CLMS_APP_ID = 'carbonops-ghg';
+const CLMS_CACHE = 'clms:config:' + CLMS_APP_ID;
 
+// Controls that only view or export. They keep working when the license is Read-only.
+const CLMS_VIEW = '#login-user,#login-pass,.login-btn,.nav-item,[onclick^="renderPage"],[onclick^="export"],[onclick^="setDashboard"],'
+  + '[onclick^="setTableYear"],[onclick^="clearDashboardFilter"],[onclick^="renderUserStatusFiltered"],[onclick^="switchPlant"],[onclick^="setTheme"],'
+  + '[onclick^="togglePlantMenu"],[onclick^="toggleProfileMenu"],[onclick^="toggleThemeMenu"],[onclick^="toggleNotifPanel"],[onclick^="backupAll"],'
+  + '[onclick^="loadMoreAudit"],[onclick^="powerLogout"],[onclick^="doLogout"],[onclick^="doForgotPassword"]';
+let clmsStatus = null;
+
+function checkLicense(){   // draws the status in the top bar
   const badge = document.getElementById('license-badge');
   if (!badge) return;
-
-  // Show a loading state
-  badge.className = 'lb-none';
-  badge.textContent = '⏳ Checking license…';
+  if (!clmsStatus){ badge.style.display = 'none'; return; }
+  if (badge.textContent === clmsStatus.text) return;
+  badge.className = clmsStatus.cls;
+  badge.textContent = clmsStatus.text;
+  badge.title = clmsStatus.tip;
   badge.style.display = 'flex';
-
-  try {
-    // Look for the most recent active license
-    let snap;
-    try {
-      snap = await fbDb.collection('carbonops_licenses')
-        .where('isActive','==',true)
-        .orderBy('expiryDate','desc')
-        .limit(1)
-        .get();
-    } catch(e){
-      // Index not ready — fall back to unordered fetch
-      snap = await fbDb.collection('carbonops_licenses')
-        .where('isActive','==',true)
-        .limit(1)
-        .get();
-    }
-
-    if (snap.empty){
-      // Check if any license exists at all (even revoked)
-      const anySnap = await fbDb.collection('carbonops_licenses').limit(1).get();
-      if (!anySnap.empty){
-        const l = anySnap.docs[0].data();
-        if (!l.isActive){
-          showLicenseBadge('revoked', null, l);
-          return;
-        }
-      }
-      showLicenseBadge('none', null, null);
-      return;
-    }
-
-    const lic  = snap.docs[0].data();
-    const licId = snap.docs[0].id;
-
-    // Parse expiry
-    let exp = null;
-    if (lic.expiryDate){
-      exp = lic.expiryDate?.toDate ? lic.expiryDate.toDate()
-          : new Date(lic.expiryDate);
-    }
-
-    if (!exp){
-      // No expiry set — permanent license
-      showLicenseBadge('valid', null, lic);
-      return;
-    }
-
-    const daysLeft = Math.ceil((exp - new Date()) / 86400000);
-
-    if      (daysLeft < 0)   showLicenseBadge('expired',  daysLeft, lic);
-    else if (daysLeft <= 30) showLicenseBadge('soon',     daysLeft, lic);
-    else                     showLicenseBadge('valid',    daysLeft, lic);
-
-  } catch(e){
-    // Silently hide badge if Firestore is unreachable
-    console.warn('[License] check failed:', e.message);
-    document.getElementById('license-badge').style.display = 'none';
-  }
 }
+new MutationObserver(() => {
+  document.querySelectorAll(CLMS_VIEW).forEach(el => { if (!el.hasAttribute('data-clms-allow')) el.setAttribute('data-clms-allow', ''); });
+  checkLicense();
+}).observe(document.body, { childList: true, subtree: true });
 
-function lockApp(title, icon, detail){
-  const overlay = document.getElementById('license-lock');
-  if (!overlay) return;
-  document.getElementById('ll-title').textContent  = title;
-  document.getElementById('ll-icon').textContent   = icon;
-  document.getElementById('ll-detail').textContent = detail;
-  overlay.classList.add('active');
-  // Hide the main app content so nothing is accessible behind the overlay
-  const appEl = document.getElementById('app');
-  if (appEl) appEl.style.pointerEvents = 'none';
-}
-
-function showLicenseBadge(status, daysLeft, lic){
-  const badge = document.getElementById('license-badge');
-  if (!badge) return;
-
-  const company = lic?.company ? ` · ${lic.company}` : '';
-  const plan    = lic?.plan    ? ` [${lic.plan.toUpperCase()}]` : '';
-
-  // ── Parse + format expiry date for display (e.g. "15 Jan 2026") ──
-  let expDate = null;
-  if (lic?.expiryDate){
-    expDate = lic.expiryDate?.toDate ? lic.expiryDate.toDate()
-            : new Date(lic.expiryDate);
-    if (isNaN(expDate.getTime())) expDate = null;
-  }
-  const expStr = expDate
-    ? expDate.toLocaleDateString('en-GB', { day:'2-digit', month:'short', year:'numeric' })
-    : null;
-
-  const config = {
-    valid:   {
-      cls:   'lb-valid',
-      label: expStr === null
-               ? `✓ License Valid · No Expiry${plan}`
-               : `✓ Valid · Expires ${expStr}${plan}`,
-      tip:   `License active${company}${expStr !== null ? ` — expires on ${expStr}` : ' — no expiry'}`
-    },
-    soon:    {
-      cls:   'lb-soon',
-      label: `⚠ Expires ${expStr || 'soon'}${plan}`,
-      tip:   `License expiring soon${company} — expires on ${expStr || 'unknown date'} — please renew`
-    },
-    expired: {
-      cls:   'lb-expired',
-      label: expStr ? `✕ Expired ${expStr}${plan}` : `✕ License Expired${plan}`,
-      tip:   `License expired${expStr ? ` on ${expStr}` : ''}${company} — contact your developer to renew`
-    },
-    revoked: {
-      cls:   'lb-revoked',
-      label: `✕ License Revoked`,
-      tip:   `License has been revoked — contact your developer`
-    },
-    none:    {
-      cls:   'lb-none',
-      label: `⚫ No License`,
-      tip:   `No active license found — contact your developer`
-    },
+// Nothing is saved while the license is not active. Sign-in records and the audit trail are still written.
+const clmsBlocked = () => ['read_only', 'restricted', 'full_lock'].includes(document.documentElement.dataset.clmsMode);
+function clmsGuard(proto, method){
+  const original = proto && proto[method];
+  if (!original) { console.warn('[CLMS] cannot guard ' + method); return; }
+  proto[method] = function(...args){
+    const path = this.path || '';
+    const uid = firebase.auth().currentUser?.uid;
+    const exempt = /(^|\/)audit(\/|$)/.test(path) || (uid && path.endsWith('users/' + uid));
+    if (clmsBlocked() && !exempt){
+      toast('The license is not active. Changes are not saved.', 'err');
+      return Promise.reject(new Error('The license is not active.'));
+    }
+    return original.apply(this, args);
   };
-
-  const { cls, label, tip } = config[status] || config.none;
-  badge.className    = cls;
-  badge.textContent  = label;
-  badge.title        = tip;
-  badge.style.display = 'flex';
-
-  // ── ENFORCE LICENSE — lock the app for revoked/expired/none ──
-  if (status === 'revoked'){
-    lockApp(
-      'License Revoked',
-      '🔒',
-      `This CarbonOps license has been revoked${company}. All features are disabled. Contact your administrator to restore access.`
-    );
-  } else if (status === 'expired'){
-    lockApp(
-      'License Expired',
-      '⏰',
-      `This license expired ${Math.abs(daysLeft)} day${Math.abs(daysLeft)===1?'':'s'} ago${company}. Please contact your developer to renew.`
-    );
-  } else if (status === 'none'){
-    lockApp(
-      'No Active License',
-      '⚫',
-      'No valid CarbonOps license was found for this installation. Contact your developer to issue a license.'
-    );
-  }
 }
+if (window.firebase?.firestore){
+  const fs = firebase.firestore;
+  clmsGuard(fs.DocumentReference?.prototype, 'set');
+  clmsGuard(fs.DocumentReference?.prototype, 'update');
+  clmsGuard(fs.DocumentReference?.prototype, 'delete');
+  clmsGuard(fs.CollectionReference?.prototype, 'add');
+  clmsGuard(fs.WriteBatch?.prototype, 'commit');
+}
+
+function clmsProblem(reason){
+  const tip = 'CLMS is not connected. ' + reason + ' Application ID: ' + CLMS_APP_ID + '. Allowed origin needed: ' + location.origin;
+  console.warn('[CLMS] ' + tip);
+  clmsStatus = { text: '⚠ CLMS not connected', cls: 'lb-soon', tip };
+  checkLicense();
+}
+document.addEventListener('clms:status', e => {
+  const d = e.detail, b = d.badge || {};
+  if (b.enabled === false){ clmsStatus = null; checkLicense(); return; }
+  const till = d.status === 'active' && d.expiryDate
+    ? 'till ' + new Date(d.expiryDate + 'T00:00:00').toLocaleDateString('en-GB', { day:'2-digit', month:'short', year:'numeric' })
+    : (b.shortText || b.text);
+  const mode = document.documentElement.dataset.clmsMode;
+  clmsStatus = { text: 'LICENSE · ' + till, tip: 'CLMS: ' + b.text,
+    cls: ['read_only','restricted','full_lock'].includes(mode) || d.status === 'expired' ? 'lb-expired' : d.status === 'active' ? 'lb-valid' : 'lb-soon' };
+  checkLicense();
+});
+
+async function clmsStart(){
+  let config;
+  try {
+    const res = await fetch(CLMS_URL + '/api/v1/config?app=' + encodeURIComponent(CLMS_APP_ID));
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    config = await res.json();
+    try { localStorage.setItem(CLMS_CACHE, JSON.stringify(config)); } catch(e){}
+  } catch(e){
+    try { config = JSON.parse(localStorage.getItem(CLMS_CACHE)); } catch(_){}
+    if (!config) return clmsProblem('Settings did not load (' + e.message + ').');
+  }
+  // The app draws the status itself, so the SDK's floating badge is turned off.
+  window.clms = window.CLMS.init({ ...config, apiBase: CLMS_URL + '/api', badge: { slot: '#clms-badge-off' } });
+  if (!(await window.clms.ready)) clmsProblem('The license check failed or could not be verified.');
+}
+// Loaded without blocking: if CLMS is unreachable the app still works.
+const clmsTag = document.createElement('script');
+clmsTag.src = CLMS_URL + '/sdk/clms-sdk.js';
+clmsTag.onload = () => clmsStart().catch(e => clmsProblem(e.message));
+clmsTag.onerror = () => clmsProblem('The CLMS script could not be loaded.');
+document.body.appendChild(clmsTag);
 
 function powerLogout(){
   closeProfileMenu && closeProfileMenu();
