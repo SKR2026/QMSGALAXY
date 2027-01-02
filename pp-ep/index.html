@@ -1697,6 +1697,7 @@ var CFG = {
   logo:       "📋",
   resultsPublished: false,
   resultMode: "single",
+  examGapDays: 30, // Super Admin setting: days before an employee can retake the same exam (0 = no limit)
   portalPeriod: { mode: "all", year: "", month: "", dates: [] }, // Super Admin-controlled default period shown on the employee-facing Toppers/Analytics view
   publishedPlants: {},
   bulkAccess: {},
@@ -2155,6 +2156,7 @@ function applySettingsSnap(snap) {
   if (d.companyEmail) CFG.companyEmail = d.companyEmail;
   if (d.resultsPublished !== undefined) CFG.resultsPublished = d.resultsPublished;
   if (d.resultMode !== undefined) CFG.resultMode = d.resultMode;
+  if (d.examGapDays !== undefined) CFG.examGapDays = d.examGapDays;
   if (d.portalPeriod !== undefined) CFG.portalPeriod = d.portalPeriod || { mode:'all', year:'', month:'', dates:[] };
   if (d.publishedPlants !== undefined) CFG.publishedPlants = d.publishedPlants || {};
   if (d.bulkAccess !== undefined) CFG.bulkAccess = d.bulkAccess || {};
@@ -2225,6 +2227,7 @@ function saveSettings(cb) {
     companyName: CFG.company, companyEmail: CFG.companyEmail||'',
     resultsPublished: CFG.resultsPublished||false,
     resultMode: CFG.resultMode||'single',
+    examGapDays: CFG.examGapDays,
     portalPeriod: CFG.portalPeriod||{ mode:'all', year:'', month:'', dates:[] },
     publishedPlants: CFG.publishedPlants||{},
     bulkAccess: CFG.bulkAccess||{},
@@ -7785,6 +7788,16 @@ function renderSettings() {
       '<button class="b bp bsm" onclick="saveCompanyCfg()">💾 Save Company Settings</button>'+
     '</div></div></div>'+
 
+    // ── Exam Retake Gap ──
+    '<div style="max-width:820px;margin-bottom:16px">'+
+    '<div class="card"><div class="ch"><span class="ct">📅 Gap Between Exams</span><span class="bk ba" style="font-size:10px">⭐ Super Admin Only</span></div><div class="cb">'+
+      '<div class="fg"><label class="fl" for="cfgExamGapDays">Number of days between 2 attempts of the same exam by an employee</label>'+
+        '<input class="fi" id="cfgExamGapDays" type="number" min="0" max="3650" step="1" value="'+esc(String(CFG.examGapDays))+'">'+
+        '<div style="font-size:11px;color:var(--tx3);margin-top:4px">Counted from the date of the last submission. Example: 30 days after a submission on 1 March allows the next attempt from 31 March. Enter 0 for no limit.</div>'+
+      '</div>'+
+      '<button class="b bp bsm" onclick="saveExamGap()">💾 Save Exam Gap</button>'+
+    '</div></div></div>'+
+
     // ── Admin Account Security ──
     '<div style="max-width:820px;margin-bottom:16px">'+
     '<div class="card"><div class="ch"><span class="ct">🔒 Admin Account Security</span><span class="bk bb" style="font-size:10px">Account</span></div><div class="cb">'+
@@ -8876,6 +8889,21 @@ function saveCompanyCfg() {
     renderSettings();
   });
 }
+function saveExamGap() {
+  if (!isSuperAdmin()) { toast('Only Super Admin can change this setting.','er'); return; }
+  var raw = String(val('cfgExamGapDays')).trim();
+  var days = Number(raw);
+  if (!/^\d+$/.test(raw) || days > 3650) { toast('Enter a whole number of days from 0 to 3650','wn'); return; }
+  CFG.examGapDays = days;
+  saveSettings(function(){
+    toast(days ? 'Exam gap set to '+days+' day'+(days===1?'':'s') : 'Exam gap removed','ok');
+    renderSettings();
+  });
+}
+// First date on which a retake is allowed (midnight, local time)
+function nextAttemptDate(submitted, gapDays) {
+  return new Date(submitted.getFullYear(), submitted.getMonth(), submitted.getDate() + gapDays);
+}
 function togglePublishResults() {
   CFG.resultsPublished = !CFG.resultsPublished;
   saveSettings(function(){
@@ -9048,32 +9076,40 @@ function doEntry() {
   }
   var btn = G('vEntBtn'); if (btn) { btn.disabled=true; btn.textContent='Starting…'; }
   hide('vEntErr');
-  // ── Same exam title: once per calendar month restriction ──────
+  // ── Same exam: minimum gap in days (Super Admin setting) ──────
   var now = new Date();
-  var curYear = now.getFullYear(), curMonth = now.getMonth();
-  DB().collection('attempts').where('examId','==',S.exam.id).get()
-  .then(function(aSnap){
-      // Find attempt for this exam by this employee — only current month matters
-      var matchDoc = null, matchDocInProgress = null;
+  Promise.all([
+    DB().collection('attempts').where('examId','==',S.exam.id).get(),
+    DB().collection('settings').doc('config').get()
+  ])
+  .then(function(res){
+      var aSnap = res[0];
+      var cfg = res[1].exists ? res[1].data() : {};
+      var gapDays = cfg.examGapDays !== undefined ? cfg.examGapDays : 30;
+      // Find attempt for this exam by this employee — only those still inside the gap matter
+      var matchDoc = null, matchDocInProgress = null, nextDate = null;
       aSnap.docs.forEach(function(d){
         var dat = d.data();
         var storedCode = (dat.employeeCode||'').toUpperCase().trim();
         if (storedCode !== ec.toUpperCase()) return;
         if (dat.status === 'in_progress') { matchDocInProgress = d; return; }
         if (dat.status === 'completed') {
-          // Only treat as a block if submitted THIS calendar month
+          // Block only while the gap since this submission has not passed
           var ts = dat.submittedAt;
           if (ts) {
             var dt = ts.toDate ? ts.toDate() : new Date(ts);
-            if (dt.getFullYear() === curYear && dt.getMonth() === curMonth) matchDoc = d;
+            var allowedFrom = nextAttemptDate(dt, gapDays);
+            if (gapDays > 0 && now < allowedFrom && (!nextDate || allowedFrom > nextDate)) { matchDoc = d; nextDate = allowedFrom; }
           }
         }
       });
-      // Resume in-progress from any month first
+      // Otherwise resume an in-progress attempt, however old
       if (!matchDoc && matchDocInProgress) matchDoc = matchDocInProgress;
       if (matchDoc) {
         var att = Object.assign({id:matchDoc.id}, matchDoc.data());
         if (att.status==='completed') {
+          var nextMsg = '<div style="font-size:13px;color:var(--tx2);margin-top:8px">You can attempt this exam again from <strong>'+
+            nextDate.toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'})+'</strong>.</div>';
           var isPass = att.result==='pass';
           var allowView = S.exam && (S.exam.allowResultView !== false);
           var _rcp = S.exam && receiptOn(S.exam);
@@ -9083,6 +9119,7 @@ function doEntry() {
               '<div style="font-size:15px;font-weight:700;color:var(--am)">Exam Already Submitted</div>'+
               '<div style="font-size:13px;color:var(--tx2);margin-top:8px">Your response has been recorded.<br>'+(_rcp?'':'Results will be shared by the administrator.')+'</div>'+
             (_rcp?'<div style="margin-top:12px">'+ansReviewBtn(att.id,S.exam)+'</div>':'')+
+            nextMsg+
             '</div>');
             return;
           }
@@ -9091,6 +9128,7 @@ function doEntry() {
             '<div style="font-size:15px;font-weight:700;color:'+(isPass?'var(--gn)':'var(--rd)')+'">'+
               (isPass?'You already passed this exam!':'You have already submitted this exam')+'</div>'+
             '<div style="font-size:13px;color:var(--tx2);margin-top:6px">Score: <strong>'+(att.percentage||0)+'%</strong> · '+(att.result||'').toUpperCase()+'</div>'+
+            nextMsg+
           '</div>');
           return;
         }
