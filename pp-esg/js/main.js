@@ -159,6 +159,7 @@ function shell() {
       <div class="who"><div class="themes" role="group" aria-label="Sidebar colour">
         ${Object.entries(THEMES).map(([key, [colour, name]]) => html`<button type="button" data-theme="${key}" style="background:${colour}" title="${name} sidebar" aria-label="${name} sidebar"></button>`)}</div>
         <span class="label">${state.user.name}</span></div></aside>
+    <div class="shade"></div>
     <main><div class="top"><div><button class="btn alt sm menu" aria-label="Menu">☰ Menu</button> <h1 id="title"></h1></div>
       <div class="tools"><div id="exporters" hidden><button type="button" class="btn alt sm" data-export="xlsx">Excel</button> <button type="button" class="btn alt sm" data-export="pdf">PDF</button></div>
         ${state.demoExists && !state.user.isDemo ? html`<label class="note">Data <select id="dataset" style="width:auto"><option value="">Live</option><option value="1" ${state.demo ? 'selected' : ''}>Demo</option></select></label>` : ''}
@@ -170,7 +171,13 @@ function shell() {
   $('#logout').onclick = () => backend.signOut();
   document.querySelectorAll('[data-export]').forEach((b) => { b.onclick = () => { if (shown) exportScreen(b, shown.holder, shown.title, b.dataset.export); }; });
   bindBell((view) => { history.pushState({ view }, '', location.pathname); render(); }, render);
-  $('#collapse').onclick = () => { look.mini = !look.mini; pref.set('mini', look.mini ? '1' : ''); applyLook(); };
+  // On a phone the sidebar slides over the page, so this button and a tap outside close it.
+  const closeMenu = () => $('aside').classList.remove('open');
+  $('#collapse').onclick = () => {
+    if (matchMedia('(max-width:860px)').matches) return closeMenu();
+    look.mini = !look.mini; pref.set('mini', look.mini ? '1' : ''); applyLook();
+  };
+  $('.shade').onclick = closeMenu;
   document.querySelectorAll('[data-theme]').forEach((b) => { b.onclick = () => { look.theme = b.dataset.theme; pref.set('theme', look.theme); applyLook(); }; });
   applyLook();
   $('.menu').onclick = () => $('aside').classList.toggle('open');
