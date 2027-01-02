@@ -2,7 +2,7 @@
 const LOGO = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/;
 export const validLogo = (s) => (typeof s === 'string' && LOGO.test(s) ? s : '');
 
-const SITE = 'https://qmsgalaxy.com'; // opened when the logo is clicked
+const SITE = 'https://www.qmsgalaxy.com/'; // opened when the logo is clicked
 
 const el = (tag, css, text) => {
   const e = document.createElement(tag);
